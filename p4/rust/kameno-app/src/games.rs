@@ -130,7 +130,12 @@ pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind:
         crate::music::rescan();
         return;
     }
+    if kind == crate::files::Kind::Group {
+        crate::library::GROUPS_CHANGED.store(true, Ordering::Release);
+        return;
+    }
     if let Some(system) = kind.game() {
+        set_file(name);
         start_rom(fs, name, SaveName::for_game(name, system), len, kind).await;
     }
 }
@@ -273,6 +278,19 @@ pub fn running_system() -> Option<GameSystem> {
     } else {
         None
     }
+}
+
+/// The file last started, by its full name.
+static FILE: Mutex<CriticalSectionRawMutex, core::cell::Cell<crate::files::TrackName>> =
+    Mutex::new(core::cell::Cell::new(crate::files::TrackName::EMPTY));
+
+pub fn set_file(name: &[u8]) {
+    FILE.lock(|file| file.set(crate::files::TrackName::new(name).unwrap_or(crate::files::TrackName::EMPTY)));
+}
+
+/// The file of the game that is running.
+pub fn running_file() -> Option<crate::files::TrackName> {
+    running_system().map(|_| FILE.lock(|file| file.get()))
 }
 
 static ROM_NAME: Mutex<CriticalSectionRawMutex, core::cell::Cell<Option<(GameSystem, SaveName)>>> =

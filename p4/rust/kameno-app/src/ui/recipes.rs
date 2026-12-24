@@ -8,7 +8,9 @@ use frame_ui::screens::recipes::{self, Action, Target};
 use frame_ui::touch::Event;
 use platform::board::Display;
 
+use super::groups::Of;
 use super::{Input, Mode};
+use crate::files::TrackName;
 use crate::recipes::Cook;
 
 #[derive(Default)]
@@ -18,14 +20,21 @@ pub struct Screen {
     press: Option<Target>,
     /// Read the card's list again.
     pub stale: bool,
+    /// Then show those with this tag.
+    tag: Option<TrackName>,
     /// The half second last drawn, while a timer runs.
     tick: u32,
     rang: bool,
 }
 
 impl Screen {
-    fn cook(&mut self) -> &mut Cook {
+    pub fn cook(&mut self) -> &mut Cook {
         self.cook.get_or_insert_with(crate::recipes::new)
+    }
+
+    /// Show the recipes with this tag once they are listed again.
+    pub fn show_tagged(&mut self, tag: TrackName) {
+        self.tag = Some(tag);
     }
 
     /// No recipe is open or being written.
@@ -88,6 +97,7 @@ impl Screen {
                     Action::Load(i) => crate::recipes::load(cook, i).await,
                     Action::Save => crate::recipes::save(cook).await,
                     Action::Delete => crate::recipes::delete(cook).await,
+                    Action::Tags => return Some(Mode::Groups(Of::Recipes)),
                     Action::Pictures => {
                         crate::photo::show_recipe(cook.book.viewed());
                         return Some(Mode::Photo);
@@ -103,6 +113,9 @@ impl Screen {
     pub async fn frame(&mut self, display: &mut Display, now_ms: u32, dirty: &mut bool) {
         if core::mem::take(&mut self.stale) {
             crate::recipes::refresh(self.cook()).await;
+            if let Some(tag) = self.tag.take() {
+                self.cook().book.show_tagged(tag.as_str());
+            }
             *dirty = true;
         }
         let press = self.press;

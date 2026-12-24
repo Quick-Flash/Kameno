@@ -34,6 +34,8 @@ pub struct Model<'a> {
     /// The album's name, and how many there are.
     pub album: &'a str,
     pub albums: usize,
+    /// The photo can be put in albums.
+    pub add: bool,
     /// Buttons that are there only with a text: the order of the photos,
     /// and whose sound a video has.
     pub order: Option<&'a str>,
@@ -52,8 +54,10 @@ pub enum Target {
     Next,
     Brightness,
     Volume,
-    /// The next album.
+    /// Choose the album.
     Album,
+    /// Choose the albums this photo is in.
+    Add,
     /// The song list.
     Songs,
     Order,
@@ -71,7 +75,8 @@ pub enum Action {
     Brightness(u8),
     /// Percent.
     Volume(u8),
-    NextAlbum,
+    Albums,
+    PhotoAlbums,
     /// Open the song list.
     Songs,
     /// The next choice of each.
@@ -101,6 +106,7 @@ const TRACK_H: i32 = 300;
 const SONGS: Rect = Rect::new(TEXT_X - 10, 0, PREVIOUS_X - BUTTON_R - TEXT_X - 8, 104);
 /// The album, order and sound buttons, along the bottom (over the photo's caption).
 const ALBUM: Rect = Rect::new(24, 470, 280, 72);
+const ADD: Rect = Rect::new(24, 386, 280, 72);
 const ORDER: Rect = Rect::new(320, 470, 220, 72);
 const SOUND: Rect = Rect::new(556, 470, 252, 72);
 
@@ -122,6 +128,7 @@ fn target_rect(t: Target) -> Rect {
         Target::Brightness => PANEL,
         Target::Volume => VOLUME_PANEL,
         Target::Album => ALBUM,
+        Target::Add => ADD,
         Target::Songs => SONGS,
         Target::Order => ORDER,
         Target::Sound => SOUND,
@@ -131,7 +138,7 @@ fn target_rect(t: Target) -> Rect {
 /// Whether (x, y) is on the overlay's bar or panel (a touch there is not a
 /// swipe of the photo).
 pub fn covers(x: i32, y: i32) -> bool {
-    [BAR, PANEL, VOLUME_PANEL, ALBUM, ORDER, SOUND].iter().any(|r| r.contains(x, y))
+    [BAR, PANEL, VOLUME_PANEL, ALBUM, ADD, ORDER, SOUND].iter().any(|r| r.contains(x, y))
 }
 
 /// Opaque: blending would read the frame buffer back, slowly (PSRAM) and
@@ -169,6 +176,9 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     if m.albums > 1 {
         chooser(c, ALBUM, "Album", m.album, m.pressed == Some(Target::Album));
     }
+    if m.add {
+        chooser(c, ADD, "This photo", "Put in album", m.pressed == Some(Target::Add));
+    }
     for (r, what, name, target) in [
         (ORDER, "Order", m.order, Target::Order),
         (SOUND, "Video sound", m.sound, Target::Sound),
@@ -192,8 +202,7 @@ pub fn sliders(c: &mut Canvas<'_>, m: &Model<'_>) {
     sun(c, PANEL.x + PANEL.w / 2, PANEL.bottom() - 34, theme::TEXT);
 }
 
-/// A button that steps through choices: what it is, the current choice,
-/// and an arrow to the next.
+/// A button for choosing: what it is, the current choice, and an arrow.
 fn chooser(c: &mut Canvas<'_>, r: Rect, what: &str, name: &str, pressed: bool) {
     c.round_rect(r, 24, if pressed { theme::CARD_HI } else { theme::BG_BOTTOM }, 255);
     c.text(&SMALL, r.x + 22, r.y + 28, theme::MUTED, what);
@@ -268,11 +277,12 @@ fn sun(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
 /// The control at (x, y); music buttons only when there is music, the
 /// album button only when there is another to switch to.
 pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
-    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume, Target::Songs, Target::Album, Target::Order, Target::Sound]
+    [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume, Target::Songs, Target::Album, Target::Add, Target::Order, Target::Sound]
         .into_iter()
         .filter(|&t| match t {
             Target::Home | Target::Brightness | Target::Volume => true,
             Target::Album => m.albums > 1,
+            Target::Add => m.add,
             Target::Order => m.order.is_some(),
             Target::Sound => m.sound.is_some(),
             Target::Songs => m.songs && m.music != Music::Empty,
@@ -291,7 +301,8 @@ pub fn action(pressed: Target, y: i32) -> Action {
         Target::Next => Action::Next,
         Target::Brightness => Action::Brightness(slider_percent(y).max(5)),
         Target::Volume => Action::Volume(slider_percent(y)),
-        Target::Album => Action::NextAlbum,
+        Target::Album => Action::Albums,
+        Target::Add => Action::PhotoAlbums,
         Target::Songs => Action::Songs,
         Target::Order => Action::Order,
         Target::Sound => Action::Sound,
@@ -317,6 +328,7 @@ mod tests {
             songs: true,
             album: "Nature",
             albums: 3,
+            add: true,
             order: Some("Shuffled"),
             sound: Some("The video"),
             pressed: Some(Target::PlayPause),
@@ -367,7 +379,8 @@ mod tests {
         assert!(covers(10, 10) && covers(960, 300) && !covers(500, 300));
         assert_eq!(target(&m, ALBUM.x + 10, ALBUM.y + 10), Some(Target::Album));
         assert_eq!(target(&Model { albums: 1, ..m }, ALBUM.x + 10, ALBUM.y + 10), None);
-        assert_eq!(action(Target::Album, 0), Action::NextAlbum);
+        assert_eq!(action(Target::Album, 0), Action::Albums);
+        assert_eq!(target(&m, ADD.x + 10, ADD.y + 10), Some(Target::Add));
         assert_eq!(target(&m, ORDER.x + 10, ORDER.y + 10), Some(Target::Order));
         assert_eq!(target(&m, SOUND.x + 10, SOUND.y + 10), Some(Target::Sound));
         assert_eq!(target(&m, SONGS.x + 10, SONGS.y + 10), Some(Target::Songs));

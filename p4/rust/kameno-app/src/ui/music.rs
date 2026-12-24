@@ -10,6 +10,7 @@ use frame_ui::screens::music::{self, Action, Target};
 use frame_ui::touch::Event;
 use platform::board::{Display, FrameBuffer};
 
+use super::groups::Of;
 use super::{Input, Mode};
 use crate::card::Summary;
 use crate::music::{Command, command};
@@ -58,10 +59,7 @@ impl Screen {
                         command(Command::Shuffle);
                         crate::music::save().await;
                     }
-                    Action::NextPlaylist => {
-                        command(Command::NextPlaylist);
-                        self.scroll = 0;
-                    }
+                    Action::Playlists => return Some(Mode::Groups(Of::Music)),
                     Action::Previous => command(Command::Previous),
                     Action::PlayPause => command(Command::PlayPause),
                     Action::Next => command(Command::Next),
@@ -97,10 +95,10 @@ fn draw(fb: &mut FrameBuffer<'_>, scroll: usize, pressed: Option<music::Target>)
     let shown: [&str; music::PAGE] = core::array::from_fn(|i| names.get(i).map_or("", |t| t.title()));
     let mut title = heapless::String::<{ crate::files::UPLOAD_NAME_MAX }>::new();
     let mut playlist = heapless::String::<{ crate::files::FOLDER_MAX }>::new();
-    let (state, playlists, track, count, shuffle) = crate::music::now(|n| {
+    let (state, track, count, shuffle) = crate::music::now(|n| {
         let _ = title.push_str(n.title);
         let _ = playlist.push_str(n.playlist);
-        (n.music, n.playlists, n.track, n.count, n.shuffle)
+        (n.music, n.track, n.count, n.shuffle)
     });
     let mut subtitle = Summary::new();
     match count {
@@ -117,7 +115,6 @@ fn draw(fb: &mut FrameBuffer<'_>, scroll: usize, pressed: Option<music::Target>)
         title: &title,
         subtitle: subtitle.as_str(),
         playlist: &playlist,
-        playlists,
         shuffle,
         pressed,
     };
@@ -127,7 +124,7 @@ fn draw(fb: &mut FrameBuffer<'_>, scroll: usize, pressed: Option<music::Target>)
 /// The song list's layout for a tap (names are not needed to hit-test).
 fn target(scroll: usize, x: i32, y: i32) -> Option<(music::Target, music::Action)> {
     let blanks = [""; music::PAGE];
-    let (state, playlists, count) = crate::music::now(|n| (n.music, n.playlists, n.count));
+    let (state, count) = crate::music::now(|n| (n.music, n.count));
     let shown = count.saturating_sub(scroll).min(music::PAGE);
     let model = music::Model {
         names: blanks.get(..shown).unwrap_or(&[]),
@@ -138,7 +135,6 @@ fn target(scroll: usize, x: i32, y: i32) -> Option<(music::Target, music::Action
         title: "",
         subtitle: "",
         playlist: "",
-        playlists,
         shuffle: false,
         pressed: None,
     };

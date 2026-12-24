@@ -307,7 +307,7 @@ fn snapshot() {
     let photo = |(w, h): (u32, u32), tint: u32| -> std::vec::Vec<u16> {
         (0..w * h).map(|i| crate::rgb((i % w * 255 / w) as u8, (i / w * 255 / h) as u8, (tint * 50) as u8)).collect()
     };
-    let tiles: std::vec::Vec<_> = (0..PAGE as u32).map(|t| photo(TILE_PICTURE, t)).collect();
+    let tiles: std::vec::Vec<_> = (0..PAGE as u32).map(|t| photo(shelf::THUMB, t)).collect();
     let look = photo(LOOK_PICTURE, 2);
     let mut shot = |b: &Book, now: u32, name: &str| {
         // The third has none.
@@ -344,10 +344,10 @@ fn snapshot() {
     b.clear();
     shot(&b, 0, "recipes-empty");
     let mut b = tagged();
-    b.tap(Target::Tag(1), 0);
+    b.tap(Target::Tag(Side::At(2)), 0);
     shot(&b, 0, "recipes-tags");
     look_at(&mut b, 0, PANCAKES);
-    b.tap(Target::All, 0);
+    b.tap(Target::Tag(Side::At(0)), 0);
     shot(&b, 0, "recipes-look");
 }
 
@@ -371,19 +371,20 @@ fn tags_filter_the_list() {
     assert_eq!(names, ["Breakfast", "dinner", "pasta", "quick", "Spicy"]);
     let shown = |b: &Book| b.shown().collect::<std::vec::Vec<_>>();
     assert_eq!(shown(&b), [0, 1, 2, 3, 4]);
-    b.tap(Target::Tag(1), 0);
+    b.tap(Target::Tag(Side::At(2)), 0);
     assert_eq!(shown(&b), [1, 3, 4]);
-    // Two tags: only recipes that have both.
-    b.tap(Target::Tag(3), 0);
-    assert_eq!(shown(&b), [4]);
-    // The page shows the kept recipes: the first tile opens the salad.
-    assert_eq!(b.tap(Target::Recipe(0), 0), Action::Load(4));
-    b.tap(Target::Tag(3), 0);
-    assert_eq!(shown(&b), [1, 3, 4]);
-    b.tap(Target::All, 0);
+    // The page shows the kept recipes: the second tile opens the lasagna.
+    assert_eq!(b.tap(Target::Recipe(1), 0), Action::Load(3));
+    assert_eq!(b.tag_shown(), Some("dinner"));
+    assert_eq!(b.tap(Target::Change, 0), Action::Tags);
+    b.tap(Target::Tag(Side::At(4)), 0);
+    assert_eq!(shown(&b), [0, 4], "one tag at a time");
+    b.tap(Target::Tag(Side::At(0)), 0);
     assert_eq!(shown(&b), [0, 1, 2, 3, 4]);
-    // The chips are on screen; the hidden tag line is not an ingredients row.
-    assert_eq!(hit(&b, chips(&b).items[2].1), Some(Target::Tag(1)));
+    assert_eq!(target(&b, 100, 112 + 2 * 52 + 20), Some(Target::Tag(Side::At(2))));
+    assert_eq!(b.tap(Target::Tag(Side::At(6)), 0), Action::Tags);
+    assert_eq!(b.tag_shown(), None, "a new one");
+    // The tag line is not an ingredients row.
     let r = Recipe::parse("Lasagna\nServes 6\nTags: dinner\nIngredients\n- pasta\n");
     assert_eq!(rows(r).count(), 2);
     assert_eq!(r.notes().count(), 2);
@@ -403,15 +404,10 @@ fn editing_keeps_tags() {
 fn many_tags_page() {
     let mut b = book(PANCAKES);
     b.set_tags(0, b"x\nTags: alpha, bravo, charlie, delta, echo, foxtrot, golf, hotel, india, juliet, kilo, lima, mike\n");
-    let c = chips(&b);
-    assert!(c.next > 0);
-    assert_eq!(c.items[c.len - 1].0, Target::MoreTags);
-    b.tap(Target::MoreTags, 0);
-    assert_eq!(b.first_tag, c.next);
-    // The last lot wraps back to the first.
-    while b.first_tag != 0 {
-        b.tap(Target::MoreTags, 0);
-    }
+    b.tap(Target::Tag(Side::Down), 0);
+    assert_eq!(b.row, shelf::last_row(15));
+    b.show_tagged("alpha");
+    assert_eq!(b.row, 1, "its row is in view");
 }
 
 #[test]
@@ -439,7 +435,7 @@ fn drags_and_swipes() {
         b.add(&name[..n]);
     }
     // 20 recipes: dragging up a row shows three more.
-    let (x, y) = tile(4).center();
+    let (x, y) = shelf::tile(4, COLUMNS).center();
     b.drag(x, y, 0, -150);
     assert_eq!(b.scroll, 3);
     b.drag(x, y, 0, -2000);
@@ -465,9 +461,26 @@ fn drags_and_swipes() {
 
 
 #[test]
+fn drags_the_lines_being_written() {
+    let mut b = cooking("Stew\nIngredients\n- a\n- b\n- c\n- d\n- e\n- f\n- g\n- h\nSteps\nCook\nServe\n");
+    b.tap(Target::Edit, 0);
+    let first = |b: &Book| b.draft.targets().find_map(|(t, _)| if let edit::Target::Row(i) = t { Some(i) } else { None });
+    let (x, y) = (400, 300);
+    assert_eq!(first(&b), Some(0));
+    b.drag(x, y, 0, -104);
+    assert_eq!(first(&b), Some(2));
+    b.drag(x, y, 0, 0);
+    assert_eq!(first(&b), Some(0));
+    b.drag_end(x, y, 0, 0, 0);
+    // Not from beside the list.
+    b.drag(940, y, 0, -104);
+    assert_eq!(first(&b), Some(0));
+}
+
+#[test]
 fn looks_before_cooking() {
     let mut b = tagged();
-    assert_eq!(hit(&b, tile(3)), Some(Target::Recipe(3)));
+    assert_eq!(hit(&b, shelf::tile(3, COLUMNS)), Some(Target::Recipe(3)));
     assert_eq!(b.on_tile(3), Some(3));
     assert_eq!(b.tap(Target::Recipe(3), 0), Action::Load(3));
     look_at(&mut b, 3, "Lasagna\nServes 6\nIngredients\n- pasta\nSteps\nBake 40 min\n");
@@ -485,7 +498,7 @@ fn looks_before_cooking() {
     // Only among those the filter keeps.
     b.tap(Target::Back, 0);
     assert!(b.listing());
-    b.tap(Target::Tag(1), 0);
+    b.tap(Target::Tag(Side::At(2)), 0);
     look_at(&mut b, 3, "Lasagna\n");
     assert_eq!(b.tap(Target::Before, 0), Action::Load(1));
     // Cook it; Back is the list again.
@@ -523,4 +536,34 @@ fn amounts_are_not_list_marks() {
     assert_eq!(unmarked("1.5 cups flour"), "1.5 cups flour");
     assert_eq!(unmarked("1.Mix"), "Mix");
     assert_eq!(unmarked("- 1.5 cups"), "1.5 cups");
+}
+
+#[test]
+fn tags_go_in_and_out_of_the_file() {
+    let change = |text: &str, tag: &str, on: bool| {
+        let mut out = [0u8; 200];
+        let n = with_tag(text, tag, on, &mut out).unwrap();
+        std::string::String::from(core::str::from_utf8(&out[..n]).unwrap())
+    };
+    let old = "Lasagna\nServes 6\ntags: dinner,Pasta\n\nSteps\n1. Bake\n";
+    assert_eq!(change(old, "quick", true), "Lasagna\nServes 6\nTags: dinner, Pasta, quick\n\nSteps\n1. Bake\n");
+    assert_eq!(change(old, "pasta", false), "Lasagna\nServes 6\nTags: dinner\n\nSteps\n1. Bake\n");
+    assert_eq!(change("\nToast\nSteps\nToast it", "quick", true), "\nToast\nTags: quick\nSteps\nToast it\n");
+    assert_eq!(change("Toast\nTags: quick\nSteps\nToast it\n", "Quick", false), "Toast\nSteps\nToast it\n", "no empty line stays");
+    assert_eq!(change("Toast\nSteps\nToast it\n", "quick", false), "Toast\nSteps\nToast it\n");
+    assert_eq!(with_tag(old, "quick", true, &mut [0; 40]), None, "it does not fit");
+}
+
+#[test]
+fn a_tag_is_shown_by_name() {
+    let mut b = book("");
+    b.clear();
+    b.add(b"Pancakes.txt");
+    b.add(b"Chili.txt");
+    b.set_tags(1, b"Chili\nTags: Dinner\nSteps\nSimmer\n");
+    assert!(b.is_tagged(1, "dinner") && !b.is_tagged(0, "dinner"));
+    b.show_tagged("dinner");
+    assert_eq!(b.shown().collect::<std::vec::Vec<_>>(), [1]);
+    b.show_tagged("gone");
+    assert_eq!(b.shown().count(), 2);
 }

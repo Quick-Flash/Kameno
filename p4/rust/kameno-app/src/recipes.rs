@@ -7,7 +7,8 @@
 //! draws them). One allocation in PSRAM, made on first use and kept; only
 //! the render task uses it.
 
-use frame_ui::screens::recipes::{Book, LOOK_PICTURE, MAX_RECIPES, NAME_MAX, PAGE, Pictures, TEXT_MAX, TILE_PICTURE, picture_of};
+use frame_ui::screens::recipes::{Book, LOOK_PICTURE, MAX_RECIPES, NAME_MAX, PAGE, Pictures, TEXT_MAX, picture_of, with_tag};
+use frame_ui::screens::shelf::THUMB;
 use kameno_protocol::file_ops::FILE_PATH_MAX_LEN;
 
 use crate::files::{FileOp, Kind, ListRequest, Path, RECIPES_DIR, ReadBlock};
@@ -125,10 +126,17 @@ pub fn release(cook: &mut Cook) {
 }
 
 /// The first picture of recipe `i`: `Lasagna.jpg` before `Lasagna_2.jpg`.
-fn first_picture(cook: &Cook, i: usize) -> Option<&[u8]> {
+pub fn first_picture(cook: &Cook, i: usize) -> Option<&[u8]> {
     let recipe = cook.book.name(i);
     let names = cook.pictures.iter().zip(cook.picture_lens).filter_map(|(p, len)| p.get(..usize::from(len)));
     names.filter(|p| picture_of(recipe, p)).min_by_key(|p| (p.len(), *p))
+}
+
+async fn picture(cook: &mut Cook, i: usize, size: (u32, u32)) -> Option<Image> {
+    let mut path = cook.path;
+    set_path(&mut path, RECIPES_DIR, first_picture(cook, i)?);
+    cook.path = path;
+    crate::files::picture(&cook.path, size).await
 }
 
 /// Decode the next picture the screen lacks; false when it has them all.
@@ -138,10 +146,7 @@ pub async fn load_picture(cook: &mut Cook) -> bool {
             return false;
         }
         cook.look = None;
-        cook.look = match first_picture(cook, i) {
-            Some(name) => crate::files::recipe_picture(name, LOOK_PICTURE).await,
-            None => None,
-        };
+        cook.look = picture(cook, i, LOOK_PICTURE).await;
         (cook.look_of, cook.look_failed) = (i, cook.look.is_none());
         return true;
     }
@@ -149,10 +154,7 @@ pub async fn load_picture(cook: &mut Cook) -> bool {
         .filter_map(|t| cook.book.on_tile(t))
         .find(|&i| cook.tiles.get(i).is_some_and(|t| t.is_none()) && !cook.tile_failed.get(i).copied().unwrap_or(true));
     let Some(i) = missing else { return false };
-    let tile = match first_picture(cook, i) {
-        Some(name) => crate::files::recipe_picture(name, TILE_PICTURE).await,
-        None => None,
-    };
+    let tile = picture(cook, i, THUMB).await;
     if let (Some(slot), Some(failed)) = (cook.tiles.get_mut(i), cook.tile_failed.get_mut(i)) {
         *failed = tile.is_none();
         *slot = tile;
@@ -226,6 +228,25 @@ pub async fn save(cook: &mut Cook) {
         }
     }
     refresh(cook).await;
+}
+
+/// Put the tag `tag` on recipe `i`, or take it off. False: not saved.
+pub async fn retag(cook: &mut Cook, i: usize, tag: &str, on: bool) -> bool {
+    let short = cook.shorts.get(i).map_or(&[][..], |s| &s[..usize::from(cook.short_lens[i])]);
+    set_path(&mut cook.path, RECIPES_DIR, short);
+    let Ok((total, len)) = crate::files::read_into(&cook.path, 0, &mut cook.block).await else { return false };
+    // Only a recipe read whole is written back.
+    let text = cook.block.bytes().get(..len).filter(|_| total as usize == len && len <= TEXT_MAX);
+    let Some(text) = text.and_then(|t| core::str::from_utf8(t).ok()) else { return false };
+    let Some(len) = with_tag(text, tag, on, cook.book.look_buffer()) else { return false };
+    let Ok(name) = core::str::from_utf8(cook.book.name(i)) else { return false };
+    let Some(mut file) = crate::files::upload(crate::files::Folder::TOP, name).await else { return false };
+    file.write(cook.book.look_text().get(..len).unwrap_or(&[])).await;
+    let stored = file.finish().await;
+    if stored {
+        cook.book.rewritten(i, len);
+    }
+    stored
 }
 
 /// Delete the recipe being cooked.

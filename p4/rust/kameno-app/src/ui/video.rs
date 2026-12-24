@@ -101,8 +101,8 @@ impl Screen {
             *value = last;
         }
         let next = photos::act(action).await;
-        if matches!(action, Action::NextAlbum | Action::Order) {
-            // The photos show the other album, or the new order.
+        if action == Action::Order {
+            // The photos show the new order.
             self.leave = Leave::Changed;
             return Some(Mode::Photo);
         }

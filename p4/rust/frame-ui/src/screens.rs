@@ -8,6 +8,7 @@
 pub mod app;
 pub mod controller;
 pub mod gamepad;
+pub mod groups;
 pub mod home;
 pub mod library;
 pub mod music;
@@ -16,6 +17,7 @@ pub mod place;
 pub mod recipes;
 pub mod scores;
 pub mod settings;
+pub mod shelf;
 pub mod sleep;
 pub mod status;
 pub mod wifi;

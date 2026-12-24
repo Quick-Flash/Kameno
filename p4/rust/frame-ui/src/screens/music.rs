@@ -2,8 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Music: the playlist's songs (tap one to play it), shuffle, the next
-//! playlist, and the player along the bottom.
+//! Music: the playlist's songs (tap one to play it), shuffle, the
+//! playlists, and the player along the bottom.
 
 use crate::fonts::{BODY, LABEL, SMALL};
 use crate::screens::overlay::{Music, skip};
@@ -24,7 +24,6 @@ pub struct Model<'a> {
     /// Under the screen's title, e.g. "Christmas, 25 songs".
     pub subtitle: &'a str,
     pub playlist: &'a str,
-    pub playlists: usize,
     pub shuffle: bool,
     pub pressed: Option<Target>,
 }
@@ -51,7 +50,8 @@ pub enum Action {
     /// New first song.
     Scroll(usize),
     Shuffle,
-    NextPlaylist,
+    /// Choose, make and change playlists.
+    Playlists,
     Previous,
     PlayPause,
     Next,
@@ -100,7 +100,7 @@ fn targets<'a>(m: &'a Model<'a>) -> impl Iterator<Item = Target> + 'a {
         .chain((m.scroll > 0).then_some(Target::Up))
         .chain((m.scroll + PAGE < m.total).then_some(Target::Down))
         .chain(music.then_some(Target::Shuffle))
-        .chain((m.playlists > 1).then_some(Target::Playlist))
+        .chain(music.then_some(Target::Playlist))
         .chain([Target::Previous, Target::PlayPause, Target::Next].into_iter().filter(move |_| music))
 }
 
@@ -112,7 +112,6 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     }
     for t in targets(m) {
         let pressed = m.pressed == Some(t);
-        let face = if pressed { theme::CARD_HI } else { theme::CARD };
         match t {
             Target::Song(i) => {
                 let r = row(i);
@@ -138,18 +137,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
                     c.fill_rect(Rect::new(r.x + 22, r.bottom() - 1, r.w - 44, 1), theme::LINE);
                 }
             }
-            Target::Up | Target::Down => {
-                let r = rect(t);
-                c.round_rect(r, 16, face, 255);
-                let (cx, cy) = r.center();
-                let (x, y) = (cx as f32, cy as f32);
-                let tri = if t == Target::Up {
-                    [(x, y - 12.0), (x - 14.0, y + 8.0), (x + 14.0, y + 8.0)]
-                } else {
-                    [(x, y + 12.0), (x - 14.0, y - 8.0), (x + 14.0, y - 8.0)]
-                };
-                c.triangle(tri, theme::TEXT);
-            }
+            Target::Up | Target::Down => widgets::scroll_button(c, rect(t), t == Target::Up, pressed),
             Target::Shuffle => {
                 let label = if m.shuffle { "Shuffle on" } else { "Shuffle off" };
                 widgets::button(c, SHUFFLE, label, if m.shuffle { Kind::Primary } else { Kind::Normal }, pressed);
@@ -196,9 +184,9 @@ pub fn action(m: &Model<'_>, t: Target) -> Action {
         Target::Back => Action::Back,
         Target::Song(i) => Action::Play(m.scroll + i),
         Target::Up => Action::Scroll(m.scroll.saturating_sub(PAGE)),
-        Target::Down => Action::Scroll(m.scroll + PAGE),
+        Target::Down => Action::Scroll((m.scroll + PAGE).min(m.total.saturating_sub(PAGE))),
         Target::Shuffle => Action::Shuffle,
-        Target::Playlist => Action::NextPlaylist,
+        Target::Playlist => Action::Playlists,
         Target::Previous => Action::Previous,
         Target::PlayPause => Action::PlayPause,
         Target::Next => Action::Next,
@@ -243,7 +231,6 @@ mod tests {
             title: "Deck the Halls - Nat King Cole",
             subtitle: "Christmas, 25 songs",
             playlist: "Christmas",
-            playlists: 2,
             shuffle: true,
             pressed: Some(Target::Song(1)),
         }
@@ -254,7 +241,7 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), &model());
         crate::snapshot::save("music", &px, 1024, 600);
-        let empty = Model { names: &[], total: 0, current: None, music: Music::Empty, playlists: 1, shuffle: false, pressed: None, ..model() };
+        let empty = Model { names: &[], total: 0, current: None, music: Music::Empty, shuffle: false, pressed: None, ..model() };
         draw(&mut Canvas::new(&mut px, 1024, 600), &empty);
         crate::snapshot::save("music-empty", &px, 1024, 600);
     }

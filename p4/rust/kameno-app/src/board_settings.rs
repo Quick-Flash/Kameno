@@ -52,6 +52,10 @@ extend_registry! {
         /// Play a video's own sound (1), or let the music play on (0).
         video_sound: u8 = 1 in 0..=1,
     }
+    pub struct NameSettings {
+        /// What the person calls this frame (empty: Kameno).
+        frame_name: [u8; 32] = "",
+    }
     registry {
         hardware_settings: HardwareSettings,
         player_settings: PlayerSettings,
@@ -59,5 +63,6 @@ extend_registry! {
         weather_settings: WeatherSettings,
         weather_switch_settings: WeatherSwitchSettings,
         slideshow_settings: SlideshowSettings,
+        name_settings: NameSettings,
     }
 }

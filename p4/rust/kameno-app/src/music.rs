@@ -39,6 +39,8 @@ struct Shared {
     tracks: Option<&'static mut Tracks>,
     /// The playlist to play: the reader lists it on the next rescan.
     playlist: Folder,
+    /// The song to play once that playlist is listed.
+    wanted: Option<TrackName>,
     ring: Option<&'static mut [u8; RING]>,
     track: usize,
     /// Changes with the track: reads and decoding for an older one are dropped.
@@ -109,6 +111,7 @@ impl Shared {
 static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Shared>> = Mutex::new(RefCell::new(Shared {
     tracks: None,
     playlist: Folder::TOP,
+    wanted: None,
     ring: None,
     track: 0,
     generation: 0,
@@ -220,6 +223,56 @@ pub fn command(c: Command) {
     });
 }
 
+/// Play `playlist` from its first song.
+pub fn play_playlist(playlist: Folder) {
+    with(|s| {
+        s.playing = true;
+        if s.playlist == playlist {
+            s.select(0);
+        }
+        s.playlist = playlist;
+    });
+    rescan();
+}
+
+/// Play the song at `path` in `/MUSIC`: in the playlist, or else in its
+/// folder.
+pub fn play_song(path: &str) {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let folder = Folder::from_name(folder.as_bytes());
+    let here = with(|s| {
+        let tracks = s.tracks.as_deref()?;
+        let name = if tracks.playlist.is_list() || tracks.playlist.is_top() {
+            path
+        } else if tracks.playlist == folder {
+            name
+        } else {
+            return None;
+        };
+        tracks.names.iter().take(tracks.count).position(|n| n.as_str().eq_ignore_ascii_case(name))
+    });
+    if let Some(track) = here {
+        return command(Command::Play(track));
+    }
+    with(|s| {
+        s.playing = true;
+        s.playlist = folder;
+        s.wanted = TrackName::new(name.as_bytes());
+    });
+    rescan();
+}
+
+/// The song's path in `/MUSIC` and the playlist's file or folder, for the
+/// phone.
+pub fn files_now<R>(f: impl FnOnce(&str, &str, &str) -> R) -> R {
+    let (playlist, song) = with(|s| {
+        let tracks = s.tracks.as_deref();
+        (tracks.map_or(Folder::TOP, |t| t.playlist), tracks.and_then(|t| t.names.get(s.track)).copied().filter(|_| s.track < s.count()))
+    });
+    let folder = if playlist.is_list() { "" } else { playlist.as_str() };
+    f(folder, song.as_ref().map_or("", |s| s.as_str()), playlist.as_str())
+}
+
 /// What the player is doing, for the screens.
 pub struct Now<'a> {
     pub music: Music,
@@ -314,14 +367,15 @@ pub async fn reader() {
                     s.playlist = tracks.playlist;
                     let kept = current.and_then(|c| tracks.names.iter().take(tracks.count).position(|n| n.as_str() == c.as_str()));
                     log::info!("music: {} tracks in {:?}, {} playlists", tracks.count, tracks.playlist.as_str(), tracks.playlists.count);
-                    match kept {
+                    let wanted = s.wanted.take().and_then(|w| tracks.names.iter().take(tracks.count).position(|n| n.as_str().eq_ignore_ascii_case(w.as_str())));
+                    match kept.filter(|_| wanted.is_none()) {
                         Some(i) => {
                             s.track = i;
                             CHANGED.fetch_add(1, Ordering::Relaxed);
                         }
                         None => {
                             s.playing &= tracks.count > 0;
-                            s.select(0);
+                            s.select(wanted.unwrap_or(0));
                         }
                     }
                     if s.shuffle {

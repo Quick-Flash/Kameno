@@ -19,7 +19,7 @@ use embedded_io_async::Read;
 use log::{info, warn};
 use platform::gfx::{Image, PsramBuf, decode_jpeg};
 
-use crate::files::{Folder, Folders, Kind, Path};
+use crate::files::{Folder, Folders, Kind, Path, TrackName};
 use crate::card::{FatFs, Summary};
 
 /// Seconds each photo stays on screen (from settings).
@@ -94,6 +94,46 @@ pub struct Albums {
 }
 
 pub static ALBUMS: Mutex<CriticalSectionRawMutex, RefCell<Albums>> = Mutex::new(RefCell::new(Albums { list: Folders::EMPTY, current: Folder::TOP }));
+/// The album asked for by name.
+static WANT_ALBUM: Mutex<CriticalSectionRawMutex, core::cell::Cell<Option<Folder>>> = Mutex::new(core::cell::Cell::new(None));
+/// The phone turns the photo: 1 to the next, -1 to the previous one.
+pub static STEP: Mutex<CriticalSectionRawMutex, core::cell::Cell<Option<i8>>> = Mutex::new(core::cell::Cell::new(None));
+/// The photo or video in front: its path in `/PHOTOS` (empty: none, or a
+/// recipe's).
+static SHOWING: Mutex<CriticalSectionRawMutex, core::cell::Cell<TrackName>> = Mutex::new(core::cell::Cell::new(TrackName::EMPTY));
+
+fn note_showing(names: &[PhotoName]) {
+    let index = GALLERY.lock(|g| g.borrow().index);
+    let album = ALBUMS.lock(|a| a.borrow().current);
+    let path = names.get(index).filter(|_| !showing_recipe()).and_then(|name| Path::join(&[if album.is_list() { "" } else { album.as_str() }, name.as_str()]));
+    let name = path.as_ref().and_then(|p| TrackName::new(p.as_str()?.as_bytes()));
+    SHOWING.lock(|s| s.set(name.unwrap_or(TrackName::EMPTY)));
+}
+
+/// The photo in front and its album, for the phone.
+pub fn showing<R>(f: impl FnOnce(&str, &str) -> R) -> R {
+    let album = ALBUMS.lock(|a| a.borrow().current);
+    f(SHOWING.lock(|s| s.get()).as_str(), album.as_str())
+}
+
+/// Bring up `album` from its first photo.
+pub fn show_album(album: Folder) {
+    if showing_recipe() {
+        end_recipe();
+    }
+    WANT_ALBUM.lock(|w| w.set(Some(album)));
+    GALLERY_CHANGED.signal(());
+    SHOW.store(true, core::sync::atomic::Ordering::Release);
+}
+
+/// Bring up the photo after (1) or before (-1) the one in front.
+pub fn step(by: i8) {
+    if GALLERY.lock(|g| g.borrow().count) > 1 {
+        STEP.lock(|s| s.set(Some(by)));
+    }
+    SHOW.store(true, core::sync::atomic::Ordering::Release);
+}
+
 /// Asked for the next album; the service switches between decodes.
 static NEXT_ALBUM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
@@ -120,21 +160,28 @@ pub fn end_recipe() {
     reindex();
 }
 
-/// The photo or video to bring up, a path in `/PHOTOS`, and whether it was
-/// there.
-static SHOW_FILE: Mutex<CriticalSectionRawMutex, RefCell<Option<Path>>> = Mutex::new(RefCell::new(None));
+/// The photo or video to bring up: its album and its name there (a path
+/// in `/PHOTOS`, in an album file); and whether it was there.
+static SHOW_FILE: Mutex<CriticalSectionRawMutex, RefCell<Option<(Folder, TrackName)>>> = Mutex::new(RefCell::new(None));
 static SHOWN: embassy_sync::signal::Signal<CriticalSectionRawMutex, bool> = embassy_sync::signal::Signal::new();
 /// Asked to bring the photos to the front.
 pub static SHOW: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Bring up the photo or video at `path` in `/PHOTOS`, in its album. False
-/// if there is none.
-pub async fn show(path: Path) -> bool {
+/// Bring up the photo or video at `path` in `/PHOTOS`, in the folder it is
+/// in. False if there is none.
+pub async fn show(path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    show_in(Folder::from_name(folder.as_bytes()), name).await
+}
+
+/// Bring up the photo or video called `name` in `album`.
+pub async fn show_in(album: Folder, name: &str) -> bool {
+    let Some(name) = TrackName::new(name.as_bytes()) else { return false };
     if showing_recipe() {
         end_recipe();
     }
     SHOWN.reset();
-    SHOW_FILE.lock(|f| *f.borrow_mut() = Some(path));
+    SHOW_FILE.lock(|f| *f.borrow_mut() = Some((album, name)));
     GALLERY_CHANGED.signal(());
     let found = embassy_time::with_timeout(embassy_time::Duration::from_secs(4), SHOWN.wait()).await == Ok(true);
     if found {
@@ -416,19 +463,23 @@ pub async fn run(fs: &'static FatFs) {
             start_from(0, count);
             continue;
         }
-        if let Some(path) = SHOW_FILE.lock(|f| f.borrow_mut().take()) {
-            let (folder, name) = path.as_str().map_or(("", ""), |p| p.rsplit_once('/').unwrap_or(("", p)));
-            let album = Folder::from_name(folder.as_bytes());
+        if let Some((album, name)) = SHOW_FILE.lock(|f| f.borrow_mut().take()) {
             let other = ALBUMS.lock(|a| a.borrow().current != album);
             if other {
                 (dir, count) = index(fs, album, names).await;
                 save_album().await;
             }
-            let found = names.iter().take(count).position(|n| n.as_str() == name);
+            let found = names.iter().take(count).position(|n| n.as_str() == name.as_str());
             if other || found.is_some() {
                 start_from(found.unwrap_or(0), count);
             }
             SHOWN.signal(found.is_some());
+            continue;
+        }
+        if let Some(album) = WANT_ALBUM.lock(|w| w.take()) {
+            (dir, count) = index(fs, album, names).await;
+            save_album().await;
+            start_from(0, count);
             continue;
         }
         if NEXT_ALBUM.swap(false, core::sync::atomic::Ordering::AcqRel) {
@@ -443,6 +494,7 @@ pub async fn run(fs: &'static FatFs) {
                 continue;
             }
         }
+        note_showing(names.get(..count).unwrap_or(&[]));
         // Round to the first photo: another order for the rest. The two
         // held already, the last and the first, keep their places.
         let round = GALLERY.lock(|g| {
@@ -482,7 +534,10 @@ pub async fn run(fs: &'static FatFs) {
             // Polled in a frame of its own: decoding needs ~30 KiB of stack, which
             // must not sit under every card request this loop serves.
             let loaded = match is_video(name.as_str().as_bytes()) {
-                true => first_picture(fs, name.as_str()).await,
+                true => match video_path(&ALBUMS.lock(|a| a.borrow().current), name.as_str()) {
+                    Some(path) => first_picture(fs, &path).await,
+                    None => Err("path too long"),
+                },
                 false => crate::card::apart(load(&dir, name.as_str(), name.file_len)).await,
             };
             let image = match loaded {
@@ -568,12 +623,11 @@ pub async fn run(fs: &'static FatFs) {
     }
 }
 
-/// The first picture of the album's video `name`. It is stored turned, as
-/// the screen is, so it is given as one to turn back.
-async fn first_picture(fs: &'static FatFs, name: &str) -> Result<(Image, image_meta::Orientation), &'static str> {
+/// The first picture of the video at `path`. It is stored turned, as the
+/// screen is, so it is given as one to turn back.
+async fn first_picture(fs: &'static FatFs, path: &Path) -> Result<(Image, image_meta::Orientation), &'static str> {
     use frame_video::{Demux, Event, FRAME_MAX};
     const BLOCK: usize = 64 * 1024;
-    let path = video_path(&ALBUMS.lock(|a| a.borrow().current), name).ok_or("path too long")?;
     let mut file = fs.root_dir().open_file(path.as_str().unwrap_or("")).await.map_err(|_| "open failed")?;
     let (mut data, mut block) = (PsramBuf::new(FRAME_MAX).ok_or("no memory")?, PsramBuf::new(BLOCK).ok_or("no memory")?);
     let mut demux = Demux::new(data.as_mut_slice());
@@ -643,11 +697,16 @@ async fn load(
     Ok((image, orientation))
 }
 
-/// The picture `name` in `/RECIPES`, upright and cropped to fill `size`.
-async fn recipe_picture(fs: &'static FatFs, name: &str, (w, h): (u32, u32)) -> Option<Image> {
+/// The picture at `path`, or a video's first, upright and cropped to fill
+/// `size`.
+async fn picture(fs: &'static FatFs, path: &Path, (w, h): (u32, u32)) -> Option<Image> {
+    let name = path.as_str()?;
     let start = platform::now_us();
-    let dir = fs.root_dir().open_dir(crate::files::RECIPES_DIR).await.ok()?;
-    let (image, orientation) = match crate::card::apart(load(&dir, name, 0)).await {
+    let loaded = match is_video(name.as_bytes()) {
+        true => first_picture(fs, path).await,
+        false => crate::card::apart(load(&fs.root_dir(), name, 0)).await,
+    };
+    let (image, orientation) = match loaded {
         Ok(loaded) => loaded,
         Err(e) => {
             warn!("photo: {} skipped: {}", name, e);
@@ -675,9 +734,10 @@ async fn recipe_picture(fs: &'static FatFs, name: &str, (w, h): (u32, u32)) -> O
 /// Act on a card request from inside the slideshow loop.
 async fn serve_request(fs: &'static FatFs, request: crate::files::Request, writing: &mut Option<crate::files::Writing>) {
     match crate::files::serve(fs, request, writing.as_ref()).await {
-        crate::files::Served::RecipePicture { name, name_len, size } => {
-            let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
-            crate::files::recipe_picture_done(recipe_picture(fs, name, size).await).await;
+        crate::files::Served::Picture { path, size } => {
+            // SAFETY: the requester waits for the answer below.
+            let path = unsafe { path.get() };
+            crate::files::picture_done(picture(fs, path, size).await).await;
         }
         crate::files::Served::Writing(begun) => *writing = Some(begun),
         crate::files::Served::Nothing | crate::files::Served::Uploaded { .. } => {}

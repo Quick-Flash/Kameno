@@ -21,6 +21,7 @@ use log::{info, warn};
 use platform::board::Display;
 use platform::dma::{DmaCopier, RectCopier};
 
+use super::groups::Of;
 use super::{BRIGHTNESS, Input, Mode};
 use crate::photo::{GALLERY, GALLERY_CHANGED};
 use crate::viewer::{Gesture, Outcome, View};
@@ -131,6 +132,7 @@ pub(super) fn controls<R>(volume: u8, pressed: Option<overlay::Target>, recipe: 
         songs: true,
         album: &album,
         albums,
+        add: !recipe,
         order: Some(if shuffled { "Shuffled" } else { "In order" }).filter(|_| !recipe),
         sound: Some(crate::video::sound_name()).filter(|_| !recipe),
         pressed,
@@ -149,7 +151,8 @@ pub(super) async fn act(action: overlay::Action) -> Option<Mode> {
         overlay::Action::PlayPause => command(Command::PlayPause),
         overlay::Action::Next => command(Command::Next),
         overlay::Action::Previous => command(Command::Previous),
-        overlay::Action::NextAlbum => crate::photo::next_album(),
+        overlay::Action::Albums => return Some(Mode::Groups(Of::Photos)),
+        overlay::Action::PhotoAlbums => return Some(Mode::Groups(Of::Photo)),
         overlay::Action::Order => {
             if crate::board_settings::update_and_queue_slideshow_settings(|s| s.photo_shuffle ^= 1).await.is_err() {
                 warn!("overlay: order not saved");
@@ -317,6 +320,7 @@ impl Screen {
             self.gesture = Gesture::new();
             GALLERY_CHANGED.signal(());
         }
+        let asked = dropped.is_some();
         // Pictures are freed here, outside the lock.
         drop(dropped);
 
@@ -328,8 +332,9 @@ impl Screen {
             .load(Relaxed)
             .max(1)
             * 1000;
-        // The slideshow waits while the controls are up.
-        if touch_x.is_some() || self.gesture.active() || self.controls_until.is_some() {
+        // The slideshow waits while the controls are up, and gives a photo
+        // asked for (or found here on coming back) its full time.
+        if asked || self.drawn_generation == u32::MAX || touch_x.is_some() || self.gesture.active() || self.controls_until.is_some() {
             self.last_input_ms = now_ms;
         } else if now_ms.wrapping_sub(self.last_input_ms) > slide_ms && has.1 {
             self.gesture.auto_next();
@@ -342,6 +347,14 @@ impl Screen {
                 true => self.gesture.auto_next(),
                 // Alone in its album: again.
                 false => self.played = None,
+            }
+        }
+        // The phone turns it. A neighbour still loading is waited for.
+        if touch_x.is_none() && !self.gesture.active() {
+            let ready = |step: &i8| if *step > 0 { has.1 } else { has.0 };
+            if let Some(step) = crate::photo::STEP.lock(|s| s.take().filter(|step| ready(step) || { s.set(Some(*step)); false })) {
+                self.controls_until = None;
+                self.gesture.auto(step > 0);
             }
         }
         // A video plays once it has come to rest.

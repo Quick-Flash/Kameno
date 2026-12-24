@@ -118,7 +118,7 @@ fn date(day: i64) -> (i64, u8, u8) {
 }
 
 /// Short text built without allocating.
-struct Line {
+pub struct Line {
     buf: [u8; 32],
     len: usize,
 }
@@ -139,7 +139,7 @@ fn line(args: core::fmt::Arguments<'_>) -> Line {
 }
 
 impl Line {
-    fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         core::str::from_utf8(self.buf.get(..self.len).unwrap_or(&[])).unwrap_or("")
     }
 }
@@ -149,11 +149,13 @@ fn twelve(hour: u8) -> u8 {
     if hour.is_multiple_of(12) { 12 } else { hour % 12 }
 }
 
-fn time_line(t: Time) -> Line {
+/// `7:42`
+pub fn time_line(t: Time) -> Line {
     line(format_args!("{}:{:02}", twelve(t.hour), t.minute))
 }
 
-fn date_line(t: Time) -> Line {
+/// `Thu, Dec 24`
+pub fn date_line(t: Time) -> Line {
     const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let day = DAYS.get(usize::from(t.weekday)).unwrap_or(&"");

@@ -4,8 +4,9 @@
 
 //! Scores: a score keeper for board games. A setup screen (players, their
 //! names from an on-screen keyboard, the turn timer), then scores per round
-//! with totals, a table of the rounds, undo, and whose turn it is with a
-//! turn timer (counting up, or down from a limit).
+//! with totals (−/+, or typed on a number pad that goes from player to
+//! player), a table of the rounds, undo, and whose turn it is with a turn
+//! timer (counting up, or down from a limit).
 
 use crate::fonts::{BODY, HUGE, LABEL, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};
@@ -104,7 +105,7 @@ pub enum Target {
     View(View),
     Limit(u8),
     NextTurn,
-    /// A player's card: their turn now.
+    /// The name on a player's card: their turn now.
     Player(u8),
     Minus(u8),
     Plus(u8),
@@ -137,6 +138,8 @@ pub enum Target {
     Digit(u8),
     Negate,
     Save,
+    /// Save, then the next player's score of the same round.
+    SaveNext,
 }
 
 impl Game {
@@ -305,9 +308,7 @@ impl Game {
             }
             Target::Cell { round, player } => {
                 if round <= self.last_row() && player < self.players {
-                    self.entry = i32::from(self.round_score(usize::from(round), usize::from(player)));
-                    self.entry_fresh = true;
-                    self.phase = Phase::Edit { round, player };
+                    self.edit(round, player);
                 }
             }
             Target::Earlier => self.rounds_top = Some(self.first_shown().saturating_sub(SHOWN as u8)),
@@ -393,7 +394,7 @@ impl Game {
                 self.entry = if self.entry_fresh { 0 } else { self.entry / 10 };
                 self.entry_fresh = false;
             }
-            Target::Save => {
+            Target::Save | Target::SaveNext => {
                 if let Phase::Edit { round, player } = self.phase {
                     let old = self.round_score(usize::from(round), usize::from(player));
                     let delta = (self.entry as i16).saturating_sub(old);
@@ -403,7 +404,11 @@ impl Game {
                             self.push(Op::Add { player, round, delta });
                         }
                     }
-                    self.phase = Phase::Play;
+                    if t == Target::SaveNext && player + 1 < self.players {
+                        self.edit(round, player + 1);
+                    } else {
+                        self.phase = Phase::Play;
+                    }
                 }
             }
             Target::Backspace => {
@@ -429,6 +434,39 @@ impl Game {
         false
     }
 
+    /// Player `player`'s score of `round`, on the number pad.
+    fn edit(&mut self, round: u8, player: u8) {
+        self.entry = i32::from(self.round_score(usize::from(round), usize::from(player)));
+        self.entry_fresh = true;
+        self.phase = Phase::Edit { round, player };
+    }
+
+    /// The player whose score the number pad goes to next.
+    fn after_edit(&self) -> Option<usize> {
+        match self.phase {
+            Phase::Edit { player, .. } => Some(usize::from(player) + 1).filter(|&p| p < self.players()),
+            _ => None,
+        }
+    }
+
+    /// A drag that started at `start` has moved `dy`: on the table, it
+    /// scrolls it from `anchor`, the first round shown back then. True when
+    /// that changed it.
+    pub fn drag(&mut self, anchor: u8, start: (i32, i32), dy: i32) -> bool {
+        if self.phase != Phase::Play || self.view != View::Rounds || !TABLE.contains(start.0, start.1) {
+            return false;
+        }
+        let before = self.first_shown();
+        let last = usize::from(self.last_page());
+        self.rounds_top = Some(crate::touch::scrolled(usize::from(anchor), dy, ROW_H, 1, last) as u8);
+        self.first_shown() != before
+    }
+
+    /// The first round of the table's last page.
+    fn last_page(&self) -> u8 {
+        (self.last_row() + 1).saturating_sub(SHOWN as u8)
+    }
+
     /// The table's last row: the last round, or the current one if open-ended.
     fn last_row(&self) -> u8 {
         if self.rounds_total > 0 { self.rounds_total - 1 } else { self.round }
@@ -447,10 +485,9 @@ impl Game {
 
     /// The first round the table shows: by default a page ending at the
     /// current round.
-    fn first_shown(&self) -> u8 {
-        let last_page = (self.last_row() + 1).saturating_sub(SHOWN as u8);
+    pub fn first_shown(&self) -> u8 {
         let top = self.rounds_top.unwrap_or((self.round + 1).saturating_sub(SHOWN as u8));
-        top.min(last_page)
+        top.min(self.last_page())
     }
 
     /// Back to setup; an empty name gets its colour's.
@@ -494,8 +531,7 @@ impl Default for Game {
 const NEW_GAME: Rect = Rect::new(500, 28, 188, 56);
 const VIEWS: Rect = Rect::new(704, 28, 280, 56);
 const TURN: Rect = Rect::new(40, 112, 944, 80);
-const LIMIT_SEGMENTS: Rect = Rect::new(470, 124, 320, 56);
-const NEXT_TURN: Rect = Rect::new(806, 122, 166, 60);
+const NEXT_TURN: Rect = Rect::new(772, 122, 200, 60);
 const AREA: Rect = Rect::new(40, 208, 944, 300);
 const GAP: i32 = 12;
 const STEP_SEGMENTS: Rect = Rect::new(40, 524, 264, 64);
@@ -517,17 +553,17 @@ const MORE_ROUNDS: (i32, i32, i32) = (TIMER.x + TIMER.w - 30, ROUNDS_Y, 28);
 const LIMIT_LESS: (i32, i32, i32) = (TIMER.x + 30, CUSTOM_Y, 28);
 const LIMIT_MORE: (i32, i32, i32) = (TIMER.x + TIMER.w - 30, CUSTOM_Y, 28);
 
-// Rounds table, inside AREA: round numbers, a column per player, page buttons.
+// Rounds table: round numbers, a column per player, page buttons beside it.
+const TABLE: Rect = Rect::new(40, 112, 840, 396);
 const FIRST_COL: i32 = 110;
-const NAV_W: i32 = 84;
-const ROW_H: i32 = 40;
-const ROWS_Y: i32 = AREA.y + 52;
-const EARLIER: Rect = Rect::new(AREA.x + AREA.w - NAV_W, ROWS_Y, NAV_W - 12, 2 * ROW_H + 18);
-const LATER: Rect = Rect::new(AREA.x + AREA.w - NAV_W, ROWS_Y + 2 * ROW_H + 22, NAV_W - 12, 2 * ROW_H + 18);
+const ROW_H: i32 = 58;
+const ROWS_Y: i32 = TABLE.y + 52;
+const EARLIER: Rect = Rect::new(904, 112, 80, 190);
+const LATER: Rect = Rect::new(904, 318, 80, 190);
 
 fn column(players: usize, p: usize) -> Rect {
-    let w = (AREA.w - FIRST_COL - NAV_W - 8) / players.max(1) as i32;
-    Rect::new(AREA.x + FIRST_COL + p as i32 * w, 0, w, 0)
+    let w = (TABLE.w - FIRST_COL - 12) / players.max(1) as i32;
+    Rect::new(TABLE.x + FIRST_COL + p as i32 * w, 0, w, 0)
 }
 
 fn cell(g: &Game, round: u8, player: u8) -> Rect {
@@ -542,7 +578,8 @@ const PAD_KEY_W: i32 = 152;
 const PAD_KEY_H: i32 = 104;
 const PAD_GAP: i32 = 12;
 const ENTRY: Rect = Rect::new(40, 116, 420, 460);
-const SAVE: Rect = Rect::new(64, 488, 372, 72);
+const SAVE: Rect = Rect::new(64, 404, 372, 72);
+const SAVE_NEXT: Rect = Rect::new(64, 488, 372, 72);
 
 fn pad_key(i: usize) -> Rect {
     let (col, row) = ((i % 3) as i32, (i / 3) as i32);
@@ -600,11 +637,12 @@ const DONE: Rect = Rect::new(SPACE.x + SPACE.w + KEY_GAP, ROW4_Y, 4 * KEY_W + 3 
 const BACKSPACE: Rect = Rect::new(512 + (7 * KEY_W + 6 * KEY_GAP) / 2 - (3 * KEY_GAP + 2 * KEY_W) / 2 + KEY_GAP, KEYS_Y + 3 * (KEY_H + KEY_GAP), 2 * KEY_W + KEY_GAP, KEY_H);
 
 fn card(players: usize, p: usize) -> Rect {
-    let cols = players.min(4) as i32;
     let rows = if players > 4 { 2 } else { 1 };
+    let cols = players.div_ceil(rows).max(1);
+    let (col, row) = ((p % cols) as i32, (p / cols) as i32);
+    let (cols, rows) = (cols as i32, rows as i32);
     let w = (AREA.w - (cols - 1) * GAP) / cols;
     let h = (AREA.h - (rows - 1) * GAP) / rows;
-    let (col, row) = ((p % 4) as i32, (p / 4) as i32);
     Rect::new(AREA.x + col * (w + GAP), AREA.y + row * (h + GAP), w, h)
 }
 
@@ -618,6 +656,12 @@ fn card_buttons(players: usize, p: usize) -> [(i32, i32, i32); 2] {
         let y = r.y + r.h / 2 + 18;
         [(r.right() - 100, y, 28), (r.right() - 36, y, 28)]
     }
+}
+
+/// The name on a card.
+fn card_name(players: usize, p: usize) -> Rect {
+    let r = card(players, p);
+    Rect::new(r.x, r.y, r.w, if r.h > 200 { 62 } else { 52 })
 }
 
 fn round_rect(center: (i32, i32, i32)) -> Rect {
@@ -657,30 +701,30 @@ fn targets(g: &Game) -> alloc_free::Targets {
             }
         }
         Phase::Edit { .. } => {
-            for k in [Target::Back, Target::Save] {
-                t.push(k);
+            t.push(Target::Back);
+            t.push(Target::Save);
+            if g.after_edit().is_some() {
+                t.push(Target::SaveNext);
             }
             for i in 0..12 {
                 t.push(pad_target(i));
             }
         }
         Phase::Play => {
-            for k in [Target::Back, Target::NewGame, Target::View(View::Board), Target::View(View::Rounds), Target::NextTurn] {
+            for k in [Target::Back, Target::NewGame, Target::View(View::Board), Target::View(View::Rounds)] {
                 t.push(k);
-            }
-            for i in 0..LIMITS.len() as u8 {
-                t.push(Target::Limit(i));
-            }
-            for i in 0..STEPS.len() as u8 {
-                t.push(Target::Step(i));
             }
             for k in [Target::Undo, Target::Players, Target::NextRound] {
                 t.push(k);
             }
             if g.view == View::Rounds {
-                t.push(Target::Earlier);
-                t.push(Target::Later);
                 let first = g.first_shown();
+                if first > 0 {
+                    t.push(Target::Earlier);
+                }
+                if first < g.last_page() {
+                    t.push(Target::Later);
+                }
                 for round in first..=g.last_row().min(first + SHOWN as u8 - 1) {
                     for player in 0..n {
                         t.push(Target::Cell { round, player });
@@ -688,9 +732,13 @@ fn targets(g: &Game) -> alloc_free::Targets {
                 }
             }
             if g.view == View::Board {
+                t.push(Target::NextTurn);
+                for i in 0..STEPS.len() as u8 {
+                    t.push(Target::Step(i));
+                }
                 for p in 0..n {
                     // Buttons before the cards they sit on.
-                    for k in [Target::Minus(p), Target::Plus(p), Target::Player(p)] {
+                    for k in [Target::Minus(p), Target::Plus(p), Target::Player(p), Target::Cell { round: g.round, player: p }] {
                         t.push(k);
                     }
                 }
@@ -744,9 +792,9 @@ fn rect(g: &Game, t: Target) -> Rect {
         Target::Done => DONE,
         Target::View(View::Board) => widgets::segment(VIEWS, 2, 0),
         Target::View(View::Rounds) => widgets::segment(VIEWS, 2, 1),
-        Target::Limit(i) => widgets::segment(if g.phase == Phase::Setup { TIMER } else { LIMIT_SEGMENTS }, LIMITS.len() as i32, i32::from(i)),
+        Target::Limit(i) => widgets::segment(TIMER, LIMITS.len() as i32, i32::from(i)),
         Target::NextTurn => NEXT_TURN,
-        Target::Player(p) => card(n, usize::from(p)),
+        Target::Player(p) => card_name(n, usize::from(p)),
         Target::Minus(p) => round_rect(card_buttons(n, usize::from(p))[0]),
         Target::Plus(p) => round_rect(card_buttons(n, usize::from(p))[1]),
         Target::Step(i) => widgets::segment(STEP_SEGMENTS, STEPS.len() as i32, i32::from(i)),
@@ -756,10 +804,13 @@ fn rect(g: &Game, t: Target) -> Rect {
         Target::LimitMore => round_rect(LIMIT_MORE),
         Target::FewerRounds => round_rect(FEWER_ROUNDS),
         Target::MoreRounds => round_rect(MORE_ROUNDS),
+        Target::Cell { player, .. } if g.view == View::Board => card(n, usize::from(player)),
         Target::Cell { round, player } => cell(g, round, player),
         Target::Earlier => EARLIER,
         Target::Later => LATER,
-        Target::Save => SAVE,
+        // Alone, it takes the main place.
+        Target::Save => if g.after_edit().is_some() { SAVE } else { SAVE_NEXT },
+        Target::SaveNext => SAVE_NEXT,
         Target::Digit(d) => pad_key(if d == 0 { 10 } else { usize::from(d) - 1 }),
         Target::Negate => pad_key(9),
     }
@@ -839,15 +890,20 @@ pub fn draw(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>) 
 fn draw_pad(c: &mut Canvas<'_>, g: &Game, round: u8, p: usize, pressed: Option<Target>) {
     let mut buf = [0u8; 12];
     let mut sub = [0u8; 24];
-    widgets::top_bar(c, "Edit score", round_label(&mut sub, round, 0), pressed == Some(Target::Back));
+    widgets::top_bar(c, "Score", round_label(&mut sub, round, 0), pressed == Some(Target::Back));
     widgets::card(c, ENTRY);
     c.circle(ENTRY.x + 40, ENTRY.y + 46, 14, g.color(p), 255);
     c.text_fit(&LABEL, ENTRY.x + 68, ENTRY.y + 56, ENTRY.w - 90, theme::TEXT, g.name(p));
-    c.text_centered(&HUGE, Rect::new(ENTRY.x, ENTRY.y + 120, ENTRY.w, 120), if g.entry_fresh { theme::MUTED } else { theme::TEXT }, number(&mut buf, g.entry, false));
-    let was = number(&mut buf, i32::from(g.round_score(usize::from(round), p)), false);
+    c.text_centered(&HUGE, Rect::new(ENTRY.x, ENTRY.y + 84, ENTRY.w, 110), if g.entry_fresh { theme::MUTED } else { theme::TEXT }, number(&mut buf, g.entry, false));
+    let total = g.total(p) - i32::from(g.round_score(usize::from(round), p)) + g.entry;
     let mut line = [0u8; 24];
-    c.text_centered(&BODY, Rect::new(ENTRY.x, ENTRY.y + 250, ENTRY.w, 40), theme::MUTED, join(&mut line, "Was ", was));
-    widgets::button(c, SAVE, "Save", Kind::Primary, pressed == Some(Target::Save));
+    c.text_centered(&BODY, Rect::new(ENTRY.x, ENTRY.y + 206, ENTRY.w, 40), theme::MUTED, join(&mut line, "Total ", number(&mut buf, total, false)));
+    let next = g.after_edit();
+    let kind = if next.is_some() { Kind::Quiet } else { Kind::Primary };
+    widgets::button(c, rect(g, Target::Save), "Done", kind, pressed == Some(Target::Save));
+    if let Some(next) = next {
+        widgets::button(c, SAVE_NEXT, join(&mut line, "Next: ", g.name(next)), Kind::Primary, pressed == Some(Target::SaveNext));
+    }
     for i in 0..12 {
         let r = pad_key(i);
         let t = pad_target(i);
@@ -958,7 +1014,6 @@ fn draw_keyboard(c: &mut Canvas<'_>, g: &Game, p: usize, pressed: Option<Target>
 }
 
 fn draw_play(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>) {
-    let mut buf = [0u8; 12];
     let mut sub = [0u8; 24];
     widgets::top_bar(c, "Scores", round_label(&mut sub, g.round, g.rounds_total), pressed == Some(Target::Back));
     let confirming = g.confirming(now_ms);
@@ -968,24 +1023,15 @@ fn draw_play(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>)
     }
     widgets::segments(c, VIEWS, &["Board", "Rounds"], if g.view == View::Board { 0 } else { 1 });
 
-    // Whose turn, and the clock.
-    widgets::card(c, TURN);
-    let turn = usize::from(g.turn);
-    c.circle(TURN.x + 34, TURN.y + 40, 14, g.color(turn), 255);
-    c.text_fit(&LABEL, TURN.x + 60, TURN.y + 50, 220, theme::TEXT, g.name(turn));
-    c.text(&SMALL, TURN.x + 60, TURN.y + 72, theme::MUTED, "to play");
-    let secs = g.clock(now_ms);
-    let over = g.limit > 0 && secs <= 0;
-    c.text(&TITLE, TURN.x + 296, TURN.y + 54, if over { theme::DANGER } else { theme::TEXT }, clock_text(&mut buf, secs));
-    widgets::segments(c, LIMIT_SEGMENTS, &["Off", "30s", "1m", "2m"], preset(g.limit));
-    widgets::button(c, NEXT_TURN, "Next turn", Kind::Primary, pressed == Some(Target::NextTurn));
-
     match g.view {
-        View::Board => draw_board(c, g, pressed),
+        View::Board => {
+            draw_turn(c, g, now_ms, pressed);
+            draw_board(c, g, pressed);
+            widgets::segments(c, STEP_SEGMENTS, &["+1", "+5", "+10"], usize::from(g.step));
+        }
         View::Rounds => draw_rounds(c, g, pressed),
     }
 
-    widgets::segments(c, STEP_SEGMENTS, &["+1", "+5", "+10"], usize::from(g.step));
     widgets::button(c, UNDO, "Undo", Kind::Quiet, pressed == Some(Target::Undo));
     widgets::button(c, PLAYERS, "Players", Kind::Quiet, pressed == Some(Target::Players));
     if g.round < g.final_round() {
@@ -995,25 +1041,45 @@ fn draw_play(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>)
     }
 }
 
+/// Whose turn, and the clock.
+fn draw_turn(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>) {
+    let mut buf = [0u8; 12];
+    widgets::card(c, TURN);
+    let turn = usize::from(g.turn);
+    c.circle(TURN.x + 34, TURN.y + 40, 14, g.color(turn), 255);
+    let w = LABEL.width(g.name(turn)).min(300);
+    c.text_fit(&LABEL, TURN.x + 60, TURN.y + 50, 300, theme::TEXT, g.name(turn));
+    c.text(&BODY, TURN.x + 72 + w, TURN.y + 50, theme::MUTED, "to play");
+    let secs = g.clock(now_ms);
+    let over = g.limit > 0 && secs <= 0;
+    let clock = clock_text(&mut buf, secs);
+    c.text(&TITLE, NEXT_TURN.x - 32 - TITLE.width(clock), TURN.y + 54, if over { theme::DANGER } else { theme::TEXT }, clock);
+    widgets::button(c, NEXT_TURN, "Next turn", Kind::Primary, pressed == Some(Target::NextTurn));
+}
+
 fn draw_board(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
     let n = g.players();
     let mut buf = [0u8; 12];
+    let best = (0..n).map(|p| g.total(p)).max().unwrap_or(0);
     for p in 0..n {
         let r = card(n, p);
         let color = g.color(p);
         let name = g.name(p);
         let turn = usize::from(g.turn) == p;
-        c.round_rect(r, 22, if turn { theme::CARD_HI } else { theme::CARD }, 255);
+        let down = pressed == Some(Target::Player(p as u8)) || pressed == Some(Target::Cell { round: g.round, player: p as u8 });
+        c.round_rect(r, 22, if down { theme::LINE } else if turn { theme::CARD_HI } else { theme::CARD }, 255);
         if turn {
             c.round_outline(r, 22, 3, color);
         }
         let total = number(&mut buf, g.total(p), false);
+        // The leader's total in their colour, as in the table.
+        let ink = if g.in_progress() && g.total(p) == best { color } else { theme::TEXT };
         let [minus, plus] = card_buttons(n, p);
         let this_round = g.round_score(usize::from(g.round), p);
         if r.h > 200 {
             c.circle(r.x + 30, r.y + 36, 10, color, 255);
             c.text_fit(&LABEL, r.x + 50, r.y + 45, r.w - 70, theme::TEXT, name);
-            c.text_centered(&HUGE, Rect::new(r.x, r.y + 64, r.w, 100), theme::TEXT, total);
+            c.text_centered(&HUGE, Rect::new(r.x, r.y + 64, r.w, 100), ink, total);
             if this_round != 0 {
                 let mut b2 = [0u8; 12];
                 c.text_centered(&LABEL, Rect::new(r.x, r.y + 158, r.w, 34), color, number(&mut b2, i32::from(this_round), true));
@@ -1021,7 +1087,7 @@ fn draw_board(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
         } else {
             c.circle(r.x + 26, r.y + 32, 9, color, 255);
             c.text_fit(&BODY, r.x + 44, r.y + 41, r.w - 64, theme::TEXT, name);
-            c.text(&TITLE, r.x + 18, r.y + 100, theme::TEXT, total);
+            c.text(&TITLE, r.x + 18, r.y + 100, ink, total);
             if this_round != 0 {
                 let mut b2 = [0u8; 12];
                 c.text(&SMALL, r.x + 18, r.y + 128, color, number(&mut b2, i32::from(this_round), true));
@@ -1047,15 +1113,15 @@ fn sign(c: &mut Canvas<'_>, (cx, cy): (i32, i32), size: i32, plus: bool, color: 
 fn draw_rounds(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
     let n = g.players();
     let mut buf = [0u8; 12];
-    widgets::card(c, AREA);
+    widgets::card(c, TABLE);
     // Names.
-    c.text(&SMALL, AREA.x + 24, AREA.y + 34, theme::MUTED, "Round");
+    c.text(&SMALL, TABLE.x + 24, TABLE.y + 34, theme::MUTED, "Round");
     for p in 0..n {
         let r = column(n, p);
         let w = LABEL.width(g.name(p)).min(r.w - 8);
-        c.text_fit(&LABEL, r.x + (r.w - w) / 2, AREA.y + 36, r.w - 8, g.color(p), g.name(p));
+        c.text_fit(&LABEL, r.x + (r.w - w) / 2, TABLE.y + 36, r.w - 8, g.color(p), g.name(p));
     }
-    c.fill_rect(Rect::new(AREA.x + 20, AREA.y + 48, AREA.w - NAV_W - 28, 1), theme::LINE);
+    c.fill_rect(Rect::new(TABLE.x + 20, TABLE.y + 48, TABLE.w - 40, 1), theme::LINE);
     // A page of rounds; tap a score to change it.
     let current = g.round;
     let first = g.first_shown();
@@ -1063,29 +1129,29 @@ fn draw_rounds(c: &mut Canvas<'_>, g: &Game, pressed: Option<Target>) {
     for round in first..=last.min(first + SHOWN as u8 - 1) {
         let y = cell(g, round, 0).y;
         if round == current {
-            c.round_rect(Rect::new(AREA.x + 12, y, AREA.w - NAV_W - 20, ROW_H - 2), 10, theme::CARD_HI, 255);
+            c.round_rect(Rect::new(TABLE.x + 12, y, TABLE.w - 24, ROW_H - 2), 10, theme::CARD_HI, 255);
         }
-        c.text(&BODY, AREA.x + 30, y + 28, theme::MUTED, number(&mut buf, i32::from(round) + 1, false));
+        c.text(&BODY, TABLE.x + 30, y + 37, theme::MUTED, number(&mut buf, i32::from(round) + 1, false));
         for p in 0..n {
             let r = cell(g, round, p as u8);
             if pressed == Some(Target::Cell { round, player: p as u8 }) {
                 c.round_rect(r.inset(2), 8, theme::ACCENT, 255);
             }
             let v = g.round_score(usize::from(round), p);
-            c.text_centered(&BODY, r, if v == 0 { theme::MUTED } else { theme::TEXT }, number(&mut buf, i32::from(v), false));
+            // Rounds still to come are empty, not zero.
+            let text = if round >= g.used_rows() { "-" } else { number(&mut buf, i32::from(v), false) };
+            c.text_centered(&LABEL, r, if v == 0 { theme::MUTED } else { theme::TEXT }, text);
         }
     }
-    // Page buttons, dim at either end.
-    for (r, up, t, live) in [(EARLIER, true, Target::Earlier, first > 0), (LATER, false, Target::Later, usize::from(first) + SHOWN <= usize::from(last))] {
-        c.round_rect(r, 16, if pressed == Some(t) && live { theme::ACCENT } else { theme::CARD_HI }, if live { 255 } else { 90 });
-        let (cx, cy) = r.center();
-        let (x, y, d) = (cx as f32, cy as f32, if up { -1.0 } else { 1.0 });
-        c.triangle([(x - 14.0, y - 7.0 * d), (x + 14.0, y - 7.0 * d), (x, y + 9.0 * d)], if live { theme::TEXT } else { theme::MUTED });
+    for (r, up, t) in [(EARLIER, true, Target::Earlier), (LATER, false, Target::Later)] {
+        if if up { first > 0 } else { first < g.last_page() } {
+            widgets::scroll_button(c, r, up, pressed == Some(t));
+        }
     }
     // Totals.
-    let y = AREA.bottom() - 48;
-    c.fill_rect(Rect::new(AREA.x + 20, y, AREA.w - 40, 1), theme::LINE);
-    c.text(&LABEL, AREA.x + 24, y + 31, theme::TEXT, "Total");
+    let y = TABLE.bottom() - 48;
+    c.fill_rect(Rect::new(TABLE.x + 20, y, TABLE.w - 40, 1), theme::LINE);
+    c.text(&LABEL, TABLE.x + 24, y + 31, theme::TEXT, "Total");
     // The leader's total in their colour.
     let best = (0..n).map(|p| g.total(p)).max().unwrap_or(0);
     for p in 0..n {
@@ -1251,6 +1317,42 @@ mod tests {
         assert_eq!(g.round_score(0, 0), 0);
         tap(&mut g, Target::Later);
         assert_eq!(g.first_shown(), 3, "back to following the current round");
+    }
+
+    #[test]
+    fn types_everyones_score() {
+        let mut g = playing(3);
+        // The card itself opens the pad; its name gives the turn.
+        tap(&mut g, Target::Cell { round: 0, player: 0 });
+        for (digits, last) in [([2u8, 5], false), ([0, 7], false), ([4, 0], true)] {
+            for d in digits {
+                tap(&mut g, Target::Digit(d));
+            }
+            assert_eq!(targets(&g).iter().any(|t| t == Target::SaveNext), !last);
+            tap(&mut g, if last { Target::Save } else { Target::SaveNext });
+        }
+        assert_eq!((g.phase(), g.total(0), g.total(1), g.total(2)), (Phase::Play, 25, 7, 40));
+    }
+
+    #[test]
+    fn drags_the_table() {
+        let mut g = playing(2);
+        for _ in 0..19 {
+            tap(&mut g, Target::NextRound);
+        }
+        let on = TABLE.center();
+        assert!(!g.drag(0, on, ROW_H), "the board does not scroll");
+        tap(&mut g, Target::View(View::Rounds));
+        let anchor = g.first_shown();
+        assert_eq!(anchor, 15);
+        assert!(g.drag(anchor, on, 2 * ROW_H));
+        assert_eq!(g.first_shown(), 13);
+        assert!(!g.drag(anchor, on, 2 * ROW_H + 5), "nothing new to draw");
+        g.drag(anchor, on, 5000);
+        assert_eq!(g.first_shown(), 0);
+        g.drag(anchor, on, -5000);
+        assert_eq!(g.first_shown(), 15);
+        assert!(!g.drag(anchor, UNDO.center(), 5000));
     }
 
     #[test]

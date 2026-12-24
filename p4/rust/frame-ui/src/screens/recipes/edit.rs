@@ -88,6 +88,8 @@ pub struct Draft {
     shift: bool,
     /// First row shown.
     scroll: usize,
+    /// Where it was when a drag began.
+    anchor: usize,
     /// Not saved before.
     pub new: bool,
 }
@@ -335,7 +337,7 @@ impl Draft {
                 _ => {}
             },
             Target::Up => self.scroll = self.scroll.saturating_sub(ROWS - 1),
-            Target::Down => self.scroll += ROWS - 1,
+            Target::Down => self.scroll = (self.scroll + ROWS - 1).min(self.last_scroll()),
             Target::Key(k) => {
                 let shift = core::mem::take(&mut self.shift);
                 if let Some((buf, len)) = self.typed().filter(|(_, len)| *len < LINE_MAX) {
@@ -373,6 +375,23 @@ impl Draft {
             Target::Earlier if self.typing >= 3 => self.swap(self.typing - 2, self.typing - 3),
             Target::Later if self.typing >= 2 => self.swap(self.typing - 2, self.typing - 1),
             Target::Earlier | Target::Later => {}
+        }
+    }
+
+    /// The first row of the last page.
+    fn last_scroll(&self) -> usize {
+        self.rows().count().saturating_sub(ROWS)
+    }
+
+    /// A drag begins.
+    pub(super) fn grab(&mut self) {
+        self.anchor = self.scroll;
+    }
+
+    /// It started at (x, y) and has moved `dy`: on the list, it scrolls it.
+    pub(super) fn drag(&mut self, x: i32, y: i32, dy: i32) {
+        if self.typing == 0 && Rect::new(40, LIST_Y, LIST_W, ROWS as i32 * ROW_H).contains(x, y) {
+            self.scroll = crate::touch::scrolled(self.anchor, dy, ROW_H, 1, self.last_scroll());
         }
     }
 
@@ -499,8 +518,8 @@ impl Draft {
                     };
                     widgets::button(c, r, label, kind, down);
                 }
-                Target::Up => super::arrow(c, r, true, down),
-                Target::Down => super::arrow(c, r, false, down),
+                Target::Up => widgets::scroll_button(c, r, true, down),
+                Target::Down => widgets::scroll_button(c, r, false, down),
                 _ => {}
             }
         }

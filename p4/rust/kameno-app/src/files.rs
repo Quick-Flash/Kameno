@@ -85,6 +85,8 @@ pub enum Kind {
     Playlist,
     /// An album of photos (`.album`, one path in `/PHOTOS` per line), `/PHOTOS`.
     Album,
+    /// A group of games (`.group`, one file of `/ROMS` per line), `/ROMS`.
+    Group,
     /// A video the app converted (`.avi`, see `frame_video`): in the
     /// albums, as photos are.
     Video,
@@ -113,6 +115,8 @@ impl Kind {
             Some(Kind::Playlist)
         } else if ends(LIST_EXT[1]) {
             Some(Kind::Album)
+        } else if ends(LIST_EXT[2]) {
+            Some(Kind::Group)
         } else if ends(b".avi") {
             Some(Kind::Video)
         } else {
@@ -123,7 +127,7 @@ impl Kind {
     pub fn dir(self) -> &'static str {
         match self {
             Kind::Photo | Kind::Video | Kind::Album => PHOTOS_DIR,
-            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 => "ROMS",
+            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 | Kind::Group => "ROMS",
             Kind::Firmware => crate::update::DIR,
             Kind::Music | Kind::Playlist => MUSIC_DIR,
             Kind::Recipe => RECIPES_DIR,
@@ -170,8 +174,9 @@ pub enum Request {
     /// Read up to a block of a file into the requester's [`ReadBlock`],
     /// which stays borrowed until it receives the answer on `READ_INTO_DONE`.
     ReadInto { path: LentPath, offset: u32, buf: SaveBuf },
-    /// Decode a picture in `/RECIPES`, cropped to fill `size`.
-    RecipePicture { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: (u32, u32) },
+    /// Decode a picture, or a video's first, cropped to fill `size`. The
+    /// path stays lent until the answer on `PICTURE_DONE`.
+    Picture { path: LentPath, size: (u32, u32) },
 }
 
 /// Most bytes one `read` returns: what fits a protocol frame.
@@ -317,9 +322,10 @@ unsafe impl Send for SaveBuf {}
 
 pub const PHOTOS_DIR: &str = "PHOTOS";
 pub const MUSIC_DIR: &str = "MUSIC";
-/// List files: a playlist in `/MUSIC`, an album in `/PHOTOS`. Each names
+/// List files: a playlist in `/MUSIC`, an album in `/PHOTOS`, a group of
+/// games in `/ROMS`. Each names
 /// files in its folder, one path a line, so a file can be in many.
-pub const LIST_EXT: [&[u8]; 2] = [b".m3u", b".album"];
+pub const LIST_EXT: [&[u8]; 3] = [b".m3u", b".album", b".group"];
 pub const RECIPES_DIR: &str = "RECIPES";
 /// Most tracks the player knows.
 pub const MAX_TRACKS: usize = 256;
@@ -366,7 +372,7 @@ impl Folder {
         self.len == 0
     }
 
-    /// A list file (`.m3u` playlist, `.album`), not a folder.
+    /// A list file (`.m3u` playlist, `.album`, `.group`), not a folder.
     pub fn is_list(&self) -> bool {
         let b = self.as_str().as_bytes();
         LIST_EXT.iter().any(|ext| b.len() > ext.len() && b.get(b.len() - ext.len()..).is_some_and(|e| e.eq_ignore_ascii_case(ext)))
@@ -389,6 +395,7 @@ impl Folder {
 
 /// The albums or playlists: the folders inside `/PHOTOS` or `/MUSIC`,
 /// sorted by name, after the top folder itself when it holds files.
+#[derive(Clone, Copy)]
 pub struct Folders {
     pub names: [Folder; MAX_FOLDERS],
     pub count: usize,
@@ -426,7 +433,7 @@ impl Folders {
     }
 }
 
-fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
+pub fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
     a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
 }
 
@@ -488,7 +495,7 @@ pub async fn list_folders(dir: &FatDir, top: bool, kind: Kind, out: &mut Folders
     out.sort();
 }
 
-/// A track's file name in `/MUSIC`.
+/// A file's name: a track's in `/MUSIC`, or a game's in `/ROMS`.
 #[derive(Clone, Copy)]
 pub struct TrackName {
     bytes: [u8; UPLOAD_NAME_MAX],
@@ -497,6 +504,14 @@ pub struct TrackName {
 
 impl TrackName {
     pub const EMPTY: Self = Self { bytes: [0; UPLOAD_NAME_MAX], len: 0 };
+
+    /// `name`, or `None` when it is too long.
+    pub fn new(name: &[u8]) -> Option<Self> {
+        let mut out = Self::EMPTY;
+        out.bytes.get_mut(..name.len())?.copy_from_slice(name);
+        out.len = name.len() as u8;
+        Some(out)
+    }
 
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(self.bytes.get(..usize::from(self.len)).unwrap_or(&[])).unwrap_or("")
@@ -529,8 +544,17 @@ unsafe impl Send for LentTracks {}
 /// A path the requester keeps unchanged until the owner answers.
 pub struct LentPath(*const Path);
 
-// SAFETY: as for `SaveBuf`: `read_into` awaits READ_INTO_DONE before the
-// path may change.
+impl LentPath {
+    /// # Safety
+    /// Only until the requester is answered.
+    pub unsafe fn get(&self) -> &Path {
+        // SAFETY: lent until then, says the caller.
+        unsafe { &*self.0 }
+    }
+}
+
+// SAFETY: as for `SaveBuf`: `read_into` awaits READ_INTO_DONE, and `picture`
+// PICTURE_DONE, before the path may change.
 unsafe impl Send for LentPath {}
 
 /// A filled upload buffer handed to the SD owner.
@@ -584,8 +608,8 @@ pub enum Served {
     Nothing,
     /// A file was stored: its name, folder, size and kind.
     Uploaded { name: [u8; UPLOAD_NAME_MAX], name_len: usize, folder: Folder, size: u32, kind: Kind },
-    /// The slideshow, which decodes, is to answer [`recipe_picture`].
-    RecipePicture { name: [u8; UPLOAD_NAME_MAX], name_len: usize, size: (u32, u32) },
+    /// The slideshow, which decodes, is to answer [`picture`].
+    Picture { path: LentPath, size: (u32, u32) },
     /// An upload begins: its pieces come from [`next_chunk`].
     Writing(Writing),
 }
@@ -614,6 +638,11 @@ static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 /// One upload at a time. Apart from `CLIENT`: other requests go on during
 /// one, which takes minutes for a video.
 static UPLOADER: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
+
+/// A file is being sent (a video takes minutes): saving would wait for it.
+pub fn uploading() -> bool {
+    UPLOADER.try_lock().is_err()
+}
 
 /// Wait for uploads and requests under way; none starts until this is
 /// dropped.
@@ -645,6 +674,7 @@ pub async fn start_rom(entry: &Entry) -> bool {
         return false;
     };
     crate::games::stop().await;
+    crate::games::set_file(entry.name.get(..usize::from(entry.name_len)).unwrap_or(&[]));
     let _guard = CLIENT.lock().await;
     REQUESTS.send(Request::StartRom { short: entry.short, short_len: entry.short_len, name, size: entry.size, kind }).await;
     true
@@ -742,20 +772,19 @@ pub async fn read_part(path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32
     READ_INTO_DONE.receive().await
 }
 
-/// The picture `name` in `/RECIPES`, upright and cropped to fill `size`.
-pub async fn recipe_picture(name: &[u8], size: (u32, u32)) -> Option<Image> {
+/// The picture at `path`, or a video's first, upright and cropped to fill
+/// `size`.
+pub async fn picture(path: &Path, size: (u32, u32)) -> Option<Image> {
     if !READY.load(Ordering::Acquire) {
         return None;
     }
-    let mut request = [0; UPLOAD_NAME_MAX];
-    request.get_mut(..name.len())?.copy_from_slice(name);
     let _guard = CLIENT.lock().await;
-    REQUESTS.send(Request::RecipePicture { name: request, name_len: name.len(), size }).await;
+    REQUESTS.send(Request::Picture { path: LentPath(path), size }).await;
     PICTURE_DONE.receive().await
 }
 
-/// Answer [`recipe_picture`].
-pub async fn recipe_picture_done(picture: Option<Image>) {
+/// Answer [`picture`].
+pub async fn picture_done(picture: Option<Image>) {
     PICTURE_DONE.send(picture).await;
 }
 
@@ -892,7 +921,7 @@ pub fn try_next_chunk() -> Option<Chunk> {
 /// going on meanwhile.
 pub async fn serve(fs: &'static FatFs, request: Request, writing: Option<&Writing>) -> Served {
     let busy = |path: &Path| writing.is_some_and(|w| w.is_at(path));
-    if !matches!(request, Request::Read { .. } | Request::ReadInto { .. } | Request::RecipePicture { .. }) {
+    if !matches!(request, Request::Read { .. } | Request::ReadInto { .. } | Request::Picture { .. }) {
         // Anything else may change the card under the read-ahead block.
         *READ_CACHE.lock().await = None;
     }
@@ -918,7 +947,7 @@ pub async fn serve(fs: &'static FatFs, request: Request, writing: Option<&Writin
             SAVE_DONE.send(ok).await;
             Served::Nothing
         }
-        Request::RecipePicture { name, name_len, size } => Served::RecipePicture { name, name_len, size },
+        Request::Picture { path, size } => Served::Picture { path, size },
         Request::Op(FileOp::Delete(path) | FileOp::Rename(path, _) | FileOp::Rename(_, path)) if busy(&path) => {
             OP_DONE.send(Err(kameno_protocol::messages::ErrorCode::StorageFailed)).await;
             Served::Nothing
@@ -1032,7 +1061,7 @@ pub async fn read_lines(dir: &FatDir, name: &str, mut each: impl FnMut(&[u8]) ->
 }
 
 /// A list file's line as a path, or `None` for a blank line or a comment.
-fn list_line(line: &[u8]) -> Option<&[u8]> {
+pub fn list_line(line: &[u8]) -> Option<&[u8]> {
     let line = line.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(line).trim_ascii();
     let line = line.strip_prefix(b"./").unwrap_or(line);
     (!line.is_empty() && !line.starts_with(b"#")).then_some(line)

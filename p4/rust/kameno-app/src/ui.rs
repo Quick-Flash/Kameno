@@ -9,6 +9,7 @@ mod battery;
 mod controller;
 mod controls;
 mod game;
+mod groups;
 mod home;
 mod music;
 mod photos;
@@ -34,6 +35,8 @@ use platform::board::{Display, FrameBuffer, MAX_TOUCH_POINTS, Touch, TouchPoint}
 
 /// Backlight percentage from settings.
 pub static BRIGHTNESS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(80);
+/// The phone asks to put the frame to sleep.
+pub static SLEEP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Latest touch contacts, shared from the touch task to the renderer.
 static CONTACTS: Mutex<
     CriticalSectionRawMutex,
@@ -107,6 +110,8 @@ pub enum Mode {
     Wifi,
     /// The videos (`crate::video`).
     Video,
+    /// Sorting things into groups (`frame_ui::screens::groups`).
+    Groups(groups::Of),
     /// Off until a tap ([`sleep`]).
     Sleep,
 }
@@ -147,7 +152,7 @@ fn stays_for(mode: Mode, recipes: &recipes::Screen) -> Option<u32> {
         return None;
     }
     let minutes = match mode {
-        Mode::Home | Mode::Library | Mode::Music | Mode::Settings | Mode::Status => 5,
+        Mode::Home | Mode::Library | Mode::Groups(_) | Mode::Music | Mode::Settings | Mode::Status => 5,
         // It is saved, and waits.
         Mode::Game => 15,
         Mode::Recipes if recipes.browsing() => 5,
@@ -186,6 +191,7 @@ async fn render(mut display: Display, spawner: Spawner) {
     // SAFETY: the future holds only `Display` (Send) and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     crate::viewer::spawn_copiers(spawner);
+    crate::library::init();
     info!("render: {}x{}", display.width(), display.height());
     if option_env!("KAMENO_PPA_BENCH").is_some() {
         controls::ppa_blend_bench();
@@ -202,9 +208,11 @@ async fn render(mut display: Display, spawner: Spawner) {
     let mut settings = settings::Screen::default();
     let mut status = status::Screen::default();
     let mut wifi = wifi::Screen::default();
-    let mut photos = photos::Screen::new();
+    // In PSRAM: this future takes from core 0's stack.
+    let photos = alloc::boxed::Box::leak(alloc::boxed::Box::new(photos::Screen::new()));
     let mut video = video::Screen::new();
     let mut game = game::Screen::new();
+    let groups = groups::Screen::new();
     // The game library re-reads /ROMS each time it is opened.
     let mut library_stale = true;
     // The screen in front has something new to draw.
@@ -283,11 +291,12 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Wifi => wifi.touch(&input, &mut dirty),
             Mode::Game => game.touch(&input, &mut swallow),
             Mode::Library => library_touch(&input, &mut dirty).await,
+            Mode::Groups(_) => groups.touch(&input, &mut dirty, &mut recipes).await,
             Mode::Video => video.touch(&input).await,
             // Handled as it draws: a swipe moves the photo.
             Mode::Photo | Mode::Sleep => None,
         };
-        if next == Some(Mode::Sleep) {
+        if SLEEP.swap(false, AcqRel) || next == Some(Mode::Sleep) {
             sleep::run(&mut display).await;
             // Tapped in time to stay awake.
             dirty = true;
@@ -296,7 +305,7 @@ async fn render(mut display: Display, spawner: Spawner) {
         }
         match (mode, next) {
             // The list may have changed since.
-            (Mode::Home, Some(Mode::Recipes)) => recipes.stale = true,
+            (Mode::Home | Mode::Groups(_), Some(Mode::Recipes)) => recipes.stale = true,
             (Mode::Recipes, Some(Mode::Photo)) => photos.show_recipe(),
             _ => {}
         }
@@ -315,6 +324,7 @@ async fn render(mut display: Display, spawner: Spawner) {
         game.press(&input, mode == Mode::Game && !swallow);
 
         if mode != shown {
+            groups.close();
             if mode == Mode::Video || shown == Mode::Video {
                 video.show(mode == Mode::Video);
             }
@@ -336,6 +346,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             match mode {
                 Mode::Music => music.open(),
                 Mode::Library => library_stale = true,
+                Mode::Groups(of) => groups.open(of, &mut recipes),
                 _ => {}
             }
             dirty = true;
@@ -356,6 +367,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Wifi => wifi.frame(&mut display, &mut dirty).await,
             Mode::Game => game.frame(&mut display).await,
             Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
+            Mode::Groups(_) => groups.frame(&mut display, &mut dirty, &mut recipes).await,
             Mode::Video => mode = video.frame(&mut display, now_ms).await.unwrap_or(mode),
             // Never in front: `sleep::run` returns to Home.
             Mode::Sleep => mode = Mode::Home,
@@ -370,14 +382,24 @@ async fn render(mut display: Display, spawner: Spawner) {
 }
 
 async fn library_touch(input: &Input, dirty: &mut bool) -> Option<Mode> {
-    if input.event != Event::Down {
+    let (x, y) = input.start;
+    match input.event {
+        Event::Down => crate::library::press(x, y),
+        Event::Drag => {
+            *dirty |= crate::library::drag((x, y), input.delta.1);
+            return None;
+        }
+        Event::Tap => {}
+        Event::DragEnd | Event::None => return None,
+    }
+    *dirty = true;
+    if input.event == Event::Down {
         return None;
     }
-    let (x, y) = input.at();
-    *dirty = true;
     match crate::library::tap(x, y).await {
         crate::library::Action::Back => Some(Mode::Home),
         crate::library::Action::Resume => Some(Mode::Game),
+        crate::library::Action::Change => Some(Mode::Groups(groups::Of::Games)),
         // The game screen comes up once it is loaded (`SHOW_UPLOADED_GAME`).
         crate::library::Action::Started | crate::library::Action::None => None,
     }
@@ -385,7 +407,9 @@ async fn library_touch(input: &Input, dirty: &mut bool) -> Option<Mode> {
 
 async fn library_frame(display: &mut Display, stale: &mut bool, dirty: &mut bool) {
     let failed = crate::games::START_FAILED.swap(false, AcqRel);
-    if !core::mem::take(dirty) && !failed {
+    let regrouped = crate::library::GROUPS_CHANGED.swap(false, AcqRel);
+    *stale |= regrouped;
+    if !core::mem::take(dirty) && !failed && !regrouped {
         return tick().await;
     }
     if core::mem::take(stale) {

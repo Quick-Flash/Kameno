@@ -351,8 +351,13 @@ impl Gesture {
 
     /// Start an automatic slide to the next photo (slideshow).
     pub fn auto_next(&mut self) {
+        self.auto(true);
+    }
+
+    /// Start an automatic slide to the next photo, or the previous one.
+    pub fn auto(&mut self, forward: bool) {
         if self.touch_x0.is_none() && self.target.is_none() && self.dx == 0 {
-            self.target = Some(-(W as i32));
+            self.target = Some(if forward { -(W as i32) } else { W as i32 });
         }
     }
 }

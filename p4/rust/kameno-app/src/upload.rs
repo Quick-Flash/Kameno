@@ -130,6 +130,7 @@ pub async fn run() {
         }
     };
     info!("upload: web page on port {}", PORT);
+    *REPORT.lock().await = Some(alloc::boxed::Box::leak(alloc::boxed::Box::new(Report { body: [0; 128], buf: [0; 768], len: 0 })));
     // Mobile browsers can open idle sockets and send portal probes while
     // another socket is transferring a file. File writes remain serialized.
     embassy_futures::join::join3(
@@ -225,10 +226,27 @@ async fn handle(stream: &mut TcpStream) {
             respond(stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes()).await;
         }
         ("GET" | "HEAD", "/favicon.ico") => respond(stream, "204 No Content", "text/plain", b"").await,
-        ("GET", "/photo") => send_file(stream, target, Kind::Photo).await,
-        ("GET", "/recipe") => send_file(stream, target, Kind::Recipe).await,
-        ("GET", "/playlist") => send_file(stream, target, Kind::Playlist).await,
-        ("GET", "/album") => send_file(stream, target, Kind::Album).await,
+        ("GET", "/photo") => send_file(stream, target, Kind::Photo, Kind::Photo.dir()).await,
+        // Also a recipe's pictures.
+        ("GET", "/recipe") => {
+            let picture = Kind::of(param(target, "name").unwrap_or("").as_bytes()) == Some(Kind::Photo);
+            send_file(stream, target, if picture { Kind::Photo } else { Kind::Recipe }, Kind::Recipe.dir()).await;
+        }
+        ("GET", "/playlist") => send_file(stream, target, Kind::Playlist, Kind::Playlist.dir()).await,
+        ("GET", "/album") => send_file(stream, target, Kind::Album, Kind::Album.dir()).await,
+        ("GET", "/group") => send_file(stream, target, Kind::Group, Kind::Group.dir()).await,
+        // A PICO-8 cart: its picture is the game's.
+        ("GET", "/cart") => send_file(stream, target, Kind::Pico8, Kind::Pico8.dir()).await,
+        ("GET", "/now") => now(stream).await,
+        ("POST", "/do") => {
+            let mut guard = REPORT.lock().await;
+            let Some(r) = guard.as_mut() else { return };
+            if let Some(text) = read_body(stream, head.get(head_end..filled).unwrap_or(&[]), content_length, &mut r.body).await {
+                command(text).await;
+                drop(guard);
+                now(stream).await;
+            }
+        }
         ("POST", "/upload") => {
             let mut name = [0u8; crate::files::UPLOAD_NAME_MAX];
             let name_len = file_name(target, &mut name);
@@ -344,25 +362,117 @@ async fn wifi_state(stream: &mut TcpStream) {
     respond(stream, "200 OK", "text/plain; charset=utf-8", text.as_bytes()).await;
 }
 
-/// `POST /wifi`: the body is the network name, a newline, and the
-/// password (an empty body forgets all networks). Saved, then the frame
-/// joins it: at once from its own access point (`GET /wifi` tells how that
-/// goes), else after a restart.
-async fn set_wifi(stream: &mut TcpStream, early: &[u8], content_length: usize) {
-    let mut body = [0u8; 128];
+/// A short request body, whose first bytes `early` came with the headers.
+/// `None` when it is too long, which is answered, or cut off.
+async fn read_body<'a>(stream: &mut TcpStream, early: &[u8], content_length: usize, body: &'a mut [u8; 128]) -> Option<&'a str> {
     let Some(room) = body.get_mut(..content_length) else {
         respond(stream, "400 Bad Request", "text/plain", b"too long").await;
-        return;
+        return None;
     };
     let mut got = early.len().min(room.len());
     room[..got].copy_from_slice(&early[..got]);
     while got < room.len() {
         match with_timeout(IDLE, stream.read(&mut room[got..])).await {
             Ok(Ok(n)) if n > 0 => got += n,
-            _ => return,
+            _ => return None,
         }
     }
-    let text = core::str::from_utf8(room).unwrap_or("");
+    Some(core::str::from_utf8(room).unwrap_or(""))
+}
+
+/// `GET /now`'s text, and what `POST /do` asks for: too much for a task's
+/// future.
+struct Report {
+    body: [u8; 128],
+    buf: [u8; 768],
+    len: usize,
+}
+
+impl core::fmt::Write for Report {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        self.buf.get_mut(self.len..end).ok_or(core::fmt::Error)?.copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// In PSRAM, from the start: a phone asks every few seconds.
+static REPORT: embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex, Option<&'static mut Report>> =
+    embassy_sync::mutex::Mutex::new(None);
+
+/// `GET /now`: what the frame does, a line for each thing: its name, a
+/// tab, its value.
+async fn now(stream: &mut TcpStream) {
+    let mut guard = REPORT.lock().await;
+    let Some(r) = guard.as_mut() else { return };
+    r.len = 0;
+    let _ = report(r);
+    respond(stream, "200 OK", "text/plain; charset=utf-8", r.buf.get(..r.len).unwrap_or(&[])).await;
+}
+
+fn report(r: &mut Report) -> core::fmt::Result {
+    use core::fmt::Write;
+    use frame_ui::clock::{Corner, date_line, time_line};
+    use frame_ui::screens::overlay::Music;
+    // Only a game in front counts: one left waits, and photos show.
+    let game = crate::games::running_file().filter(|_| crate::games::game_visible());
+    writeln!(r, "game\t{}", game.as_ref().map_or("", |g| g.as_str()))?;
+    crate::photo::showing(|photo, album| write!(r, "showing\t{photo}\nalbum\t{album}\n"))?;
+    // It is silent under a game.
+    if game.is_none() {
+        let (music, shuffle) = crate::music::now(|n| (n.music, n.shuffle));
+        writeln!(r, "music\t{}", if music == Music::Playing { "playing" } else { "paused" })?;
+        crate::music::files_now(|folder, song, playlist| {
+            let slash = if folder.is_empty() || song.is_empty() { "" } else { "/" };
+            write!(r, "song\t{folder}{slash}{song}\nplaylist\t{playlist}\n")
+        })?;
+        writeln!(r, "shuffle\t{}", u8::from(shuffle))?;
+    }
+    if let Some(Corner::Time(t)) = crate::clock::on_photos() {
+        write!(r, "clock\t{}\ndate\t{}\n", time_line(t).as_str(), date_line(t).as_str())?;
+    }
+    if let Some(w) = crate::weather::on_photos() {
+        writeln!(r, "weather\t{}\u{b0}", w.now)?;
+    }
+    Ok(())
+}
+
+/// `POST /do`: what the phone's buttons ask for, a word and what for.
+async fn command(text: &str) {
+    use crate::music::Command;
+    let (word, what) = text.trim_end().split_once(' ').unwrap_or((text.trim_end(), ""));
+    info!("upload: the phone asks: {}", word);
+    match word {
+        "next" => crate::photo::step(1),
+        "previous" => crate::photo::step(-1),
+        "album" => crate::photo::show_album(crate::files::Folder::from_name(what.as_bytes())),
+        "pause" => crate::music::command(Command::PlayPause),
+        "song-next" => crate::music::command(Command::Next),
+        "song-previous" => crate::music::command(Command::Previous),
+        "shuffle" => {
+            crate::music::command(Command::Shuffle);
+            crate::music::save().await;
+        }
+        "song" => crate::music::play_song(what),
+        "playlist" => crate::music::play_playlist(crate::files::Folder::from_name(what.as_bytes())),
+        "stop" => {
+            // It saves first.
+            crate::games::stop().await;
+            crate::photo::SHOW.store(true, core::sync::atomic::Ordering::Release);
+        }
+        "sleep" => crate::ui::SLEEP.store(true, core::sync::atomic::Ordering::Release),
+        _ => warn!("upload: unknown command"),
+    }
+}
+
+/// `POST /wifi`: the body is the network name, a newline, and the
+/// password (an empty body forgets all networks). Saved, then the frame
+/// joins it: at once from its own access point (`GET /wifi` tells how that
+/// goes), else after a restart.
+async fn set_wifi(stream: &mut TcpStream, early: &[u8], content_length: usize) {
+    let mut body = [0u8; 128];
+    let Some(text) = read_body(stream, early, content_length, &mut body).await else { return };
     let (ssid, password) = text.split_once('\n').unwrap_or((text, ""));
     let mut item = [0u8; crate::tasks::storage::WIFI_MAX];
     let item = match crate::wifi::network_item(ssid.trim_end_matches('\r'), password, &mut item) {
@@ -401,14 +511,15 @@ static DOWNLOAD: embassy_sync::mutex::Mutex<embassy_sync::blocking_mutex::raw::C
 /// Send `/PHOTOS/<name>` for `GET /photo?name=...` (the companion app
 /// makes its thumbnails from it, also from the start of a video),
 /// `/RECIPES/<name>` for
-/// `GET /recipe?name=...` (to change it), or a playlist or album file for
-/// `GET /playlist?name=...` and `GET /album?name=...`.
-async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
+/// `GET /recipe?name=...` (to change it, and its pictures), a list file for
+/// `GET /playlist?name=...`, `/album` and `/group`, or a cart for `/cart`:
+/// the file of `kind` in `dir`.
+async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind, dir: &str) {
     use core::fmt::Write;
     let mut guard = DOWNLOAD.lock().await;
     // SAFETY: all-zero bytes are a valid `Download` (arrays and integers).
     let d = guard.get_or_insert_with(|| alloc::boxed::Box::leak(unsafe { alloc::boxed::Box::<Download>::new_zeroed().assume_init() }));
-    if file_path(target, kind, &mut d.path).is_none() {
+    if file_path(target, kind, dir, &mut d.path).is_none() {
         respond(stream, "400 Bad Request", "text/plain", b"name a file in that folder").await;
         return;
     }
@@ -425,7 +536,11 @@ async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
     let _ = write!(
         d.head,
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {total}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        if kind == Kind::Photo { "image/jpeg" } else { "text/plain; charset=utf-8" }
+        match kind {
+            Kind::Photo => "image/jpeg",
+            Kind::Pico8 => "application/octet-stream",
+            _ => "text/plain; charset=utf-8",
+        }
     );
     if !matches!(with_timeout(IDLE, stream.write_all(d.head.buf.get(..d.head.len).unwrap_or(&[]))).await, Ok(Ok(()))) {
         return;
@@ -450,12 +565,12 @@ async fn send_file(stream: &mut TcpStream, target: &str, kind: Kind) {
     }
 }
 
-/// `<kind's folder>/<name>` for `?name=<name>`, percent-decoded. Only a
+/// `<dir>/<name>` for `?name=<name>`, percent-decoded. Only a
 /// file of that kind in that folder or in an album or playlist there
 /// (`<folder>/<file>`): no `..`.
-fn file_path(target: &str, kind: Kind, path: &mut crate::files::Path) -> Option<()> {
+fn file_path(target: &str, kind: Kind, dir: &str, path: &mut crate::files::Path) -> Option<()> {
     let value = param(target, "name")?;
-    let dir = kind.dir().as_bytes();
+    let dir = dir.as_bytes();
     path.bytes.get_mut(..dir.len())?.copy_from_slice(dir);
     *path.bytes.get_mut(dir.len())? = b'/';
     path.len = dir.len() + 1;
@@ -490,6 +605,8 @@ pub fn size_limit(kind: Option<crate::files::Kind>) -> usize {
         Some(crate::files::Kind::Video) => 2 * 1024 * 1024 * 1024 - 1,
         Some(crate::files::Kind::Recipe) => frame_ui::screens::recipes::TEXT_MAX,
         Some(crate::files::Kind::Playlist | crate::files::Kind::Album) => 64 * 1024,
+        // Read in one block (`library`).
+        Some(crate::files::Kind::Group) => 32 * 1024,
         Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),
         None => 0,
     }

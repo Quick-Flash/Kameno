@@ -108,6 +108,17 @@ pub fn arrow_right(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
     c.triangle([(x + 9.0, y), (x - 7.0, y - 12.0), (x - 7.0, y + 12.0)], color);
 }
 
+/// Scrolls a list a page up or down. Shown only while there is more that
+/// way; the list itself scrolls by dragging too ([`crate::touch::scrolled`]).
+pub fn scroll_button(c: &mut Canvas<'_>, r: Rect, up: bool, pressed: bool) {
+    c.round_rect(r, 16, if pressed { theme::LINE } else { theme::CARD_HI }, 255);
+    let (cx, cy) = r.center();
+    let (x, y) = (cx as f32, cy as f32);
+    let s = (r.w.min(r.h) as f32 / 6.0).min(14.0);
+    let d = if up { -s } else { s };
+    c.triangle([(x, y + d), (x - s, y - d * 0.6), (x + s, y - d * 0.6)], theme::TEXT);
+}
+
 /// A row in a list card: title, optional detail on the right, chevron.
 pub fn list_row(c: &mut Canvas<'_>, r: Rect, title: &str, detail: &str, pressed: bool, divider: bool) {
     if pressed {
@@ -181,6 +192,36 @@ pub fn setting_label(c: &mut Canvas<'_>, r: Rect, name: &str, hint: &str) {
 /// The area of a setting row that holds its control.
 pub fn setting_control(r: Rect, width: i32) -> Rect {
     Rect::new(r.right() - 24 - width, r.y + 5, width, r.h - 10)
+}
+
+/// A tick box: a ring, or a filled disc with a check mark.
+pub fn tick(c: &mut Canvas<'_>, cx: i32, cy: i32, on: bool) {
+    if !on {
+        return c.ring(cx, cy, 17, 2, theme::MUTED);
+    }
+    c.circle(cx, cy, 17, theme::ACCENT, 255);
+    let (x, y) = (cx as f32, cy as f32);
+    c.triangle([(x - 9.0, y), (x - 6.0, y - 3.0), (x - 1.0, y + 8.0)], theme::ON_ACCENT);
+    c.triangle([(x - 6.0, y - 3.0), (x - 1.0, y + 2.0), (x - 1.0, y + 8.0)], theme::ON_ACCENT);
+    c.triangle([(x - 1.0, y + 2.0), (x + 7.0, y - 7.0), (x - 1.0, y + 8.0)], theme::ON_ACCENT);
+    c.triangle([(x + 7.0, y - 7.0), (x + 10.0, y - 4.0), (x - 1.0, y + 8.0)], theme::ON_ACCENT);
+}
+
+const ASK: Rect = Rect::new(212, 170, 600, 260);
+/// The answers of [`ask_delete`].
+pub const ASK_KEEP: Rect = Rect::new(244, 332, 260, 66);
+pub const ASK_DELETE: Rect = Rect::new(520, 332, 260, 66);
+
+/// "Delete it?" over the screen: the question, what stays, and the answers.
+pub fn ask_delete(c: &mut Canvas<'_>, question: &str, stays: &str, keep: bool, delete: bool) {
+    c.round_rect(ASK, 28, theme::CARD, 255);
+    c.round_outline(ASK, 28, 2, theme::LINE);
+    let w = LABEL.width(question).min(ASK.w - 48);
+    c.text_fit(&LABEL, 512 - w / 2, ASK.y + 64, ASK.w - 48, theme::TEXT, question);
+    c.text(&SMALL, 512 - SMALL.width(stays) / 2, ASK.y + 108, theme::MUTED, stays);
+    button(c, ASK_KEEP, "Keep", Kind::Normal, keep);
+    c.round_rect(ASK_DELETE, RADIUS, if delete { theme::TEXT } else { theme::DANGER }, 255);
+    c.text_centered(&LABEL, ASK_DELETE, theme::ON_ACCENT, "Delete");
 }
 
 /// A pill-shaped label, e.g. "NES".
