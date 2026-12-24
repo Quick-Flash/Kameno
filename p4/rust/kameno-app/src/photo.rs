@@ -65,7 +65,8 @@ pub fn releasing() -> bool {
 }
 
 /// Before an emulator allocates its ROM: have the renderer free the three
-/// screen-sized photos (about 1.2 MiB each) and wait until it has.
+/// screen-sized photos (about 1.2 MiB each) and close a video (0.9 MiB),
+/// and wait until it has.
 pub async fn release_for_game() {
     RELEASE.store(true, core::sync::atomic::Ordering::Release);
     for _ in 0..100 {
@@ -73,7 +74,7 @@ pub async fn release_for_game() {
             let g = g.borrow();
             g.prev.is_none() && g.current.is_none() && g.next.is_none()
         });
-        if empty {
+        if empty && !crate::video::has_memory() {
             return;
         }
         embassy_time::Timer::after(embassy_time::Duration::from_millis(10)).await;

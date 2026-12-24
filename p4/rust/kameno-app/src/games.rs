@@ -342,6 +342,8 @@ async fn emulator() {
                 crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
             }),
         };
+        crate::gba::PICTURES.release().await;
+        crate::pico8::PICTURES.release().await;
         PLAYING.store(false, Ordering::Release);
         if started.is_err() {
             START_FAILED.store(true, Ordering::Release);

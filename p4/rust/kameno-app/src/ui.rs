@@ -246,6 +246,9 @@ async fn render(mut display: Display, spawner: Spawner) {
                 (g.prev.take(), g.current.take(), g.next.take())
             });
             drop(freed);
+            if mode == Mode::Video {
+                mode = Mode::Photo;
+            }
         }
         let brightness = BRIGHTNESS.load(Relaxed);
         if applied_brightness != Some(brightness) {

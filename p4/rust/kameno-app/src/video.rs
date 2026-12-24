@@ -13,6 +13,7 @@ use core::cell::RefCell;
 use core::sync::atomic::Ordering;
 
 use alloc::boxed::Box;
+use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -48,8 +49,12 @@ struct Shared {
     generation: u32,
     /// The screen is in front.
     open: bool,
-    /// Sound: where it is, its rate, and samples written and played.
-    ring: Option<&'static mut [i16; SOUND]>,
+    /// Sound: where it is, its rate, and samples written and played. Its
+    /// memory and the blocks' are there only while a video is in front: a
+    /// large GBA game needs it.
+    ring: Option<PsramBuf>,
+    /// The blocks' memory.
+    blocks: Option<PsramBuf>,
     rate: Option<u32>,
     head: u64,
     tail: u64,
@@ -70,6 +75,7 @@ static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Shared>> = Mutex::new(RefC
     generation: 0,
     open: false,
     ring: None,
+    blocks: None,
     rate: None,
     head: 0,
     tail: 0,
@@ -77,7 +83,7 @@ static SHARED: Mutex<CriticalSectionRawMutex, RefCell<Shared>> = Mutex::new(RefC
 static WAKE_READER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static FREE: Channel<CriticalSectionRawMutex, usize, BLOCKS> = Channel::new();
 static FULL: Channel<CriticalSectionRawMutex, Block, BLOCKS> = Channel::new();
-/// The blocks' memory, once [`reader`] runs.
+/// `Shared::blocks`' address.
 static MEMORY: core::sync::atomic::AtomicPtr<u8> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -89,7 +95,8 @@ fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
 /// # Safety
 /// The caller holds `i`, from `FREE` or in a [`Block`].
 unsafe fn memory(i: usize) -> &'static mut [u8] {
-    // SAFETY: `i` came from the reader, which allocated all blocks first.
+    // SAFETY: `i` came from `Player::open`, which allocated all blocks
+    // first; `free_memory` frees them once it holds every one.
     unsafe { core::slice::from_raw_parts_mut(MEMORY.load(Ordering::Acquire).add(i * BLOCK), BLOCK) }
 }
 
@@ -130,18 +137,6 @@ pub async fn change_sound() {
 pub async fn reader() {
     // SAFETY: the future holds only plain data and 'static references.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    let Some(blocks) = PsramBuf::new(BLOCKS * BLOCK) else {
-        log::warn!("video: no memory");
-        return;
-    };
-    MEMORY.store(blocks.leak().as_mut_ptr(), Ordering::Release);
-    with(|s| {
-        // SAFETY: all-zero bytes are valid for integers.
-        s.ring = Some(Box::leak(unsafe { Box::<[i16; SOUND]>::new_zeroed().assume_init() }));
-    });
-    for i in 0..BLOCKS {
-        FREE.send(i).await;
-    }
     let (mut generation, mut offset) = (0, 0);
     loop {
         let path = with(|s| {
@@ -154,6 +149,7 @@ pub async fn reader() {
             s.path
         });
         let Some(path) = path else {
+            free_memory().await;
             WAKE_READER.wait().await;
             continue;
         };
@@ -178,6 +174,32 @@ pub async fn reader() {
             offset = 0;
         }
     }
+}
+
+/// Free the memory for videos, unless one is opened again meanwhile.
+async fn free_memory() {
+    if !has_memory() {
+        return;
+    }
+    // Every block back: the player gives up its own as it closes.
+    let mut held = [0; BLOCKS];
+    for slot in &mut held {
+        *slot = match select(FREE.receive(), FULL.receive()).await {
+            Either::First(buf) => buf,
+            Either::Second(block) => block.buf,
+        };
+    }
+    let freed = with(|s| (!s.open).then(|| (s.blocks.take(), s.ring.take())));
+    if freed.is_none() {
+        for buf in held {
+            let _ = FREE.try_send(buf);
+        }
+    }
+}
+
+/// Whether videos hold memory.
+pub fn has_memory() -> bool {
+    with(|s| s.blocks.is_some())
 }
 
 /// What [`Player::poll`] came to.
@@ -242,6 +264,19 @@ impl Player {
 
     /// The screen comes to the front: from the video's start.
     pub fn open(&mut self) {
+        if !has_memory() {
+            match (PsramBuf::new(BLOCKS * BLOCK), PsramBuf::new(SOUND * 2)) {
+                (Some(mut blocks), Some(ring)) => {
+                    MEMORY.store(blocks.as_mut_slice().as_mut_ptr(), Ordering::Release);
+                    with(|s| (s.blocks, s.ring) = (Some(blocks), Some(ring)));
+                    for i in 0..BLOCKS {
+                        let _ = FREE.try_send(i);
+                    }
+                }
+                // `poll` says so.
+                _ => return,
+            }
+        }
         with(|s| {
             s.open = true;
             s.restart();
@@ -278,6 +313,9 @@ impl Player {
 
     /// Go on to the next picture, as far as the file has been read.
     pub fn poll(&mut self) -> Poll {
+        if !has_memory() {
+            return Poll::Bad("no memory");
+        }
         let generation = with(|s| s.generation);
         if generation != self.generation {
             self.generation = generation;
@@ -401,10 +439,11 @@ fn put_sound(data: &[u8]) -> bool {
     for part in data.chunks(COPY * 2) {
         with(|s| {
             let head = s.head as usize;
-            let Some(ring) = s.ring.as_deref_mut() else { return };
+            let Some(ring) = s.ring.as_mut() else { return };
+            let ring = ring.as_mut_slice().as_chunks_mut::<2>().0;
             for (i, sample) in part.as_chunks::<2>().0.iter().enumerate() {
                 if let Some(slot) = ring.get_mut((head + i) % SOUND) {
-                    *slot = i16::from_le_bytes(*sample);
+                    *slot = *sample;
                 }
             }
             s.head += part.len() as u64 / 2;
@@ -423,9 +462,10 @@ pub async fn play_sound(audio: &mut crate::chime::EmulatorAudio, pcm: &mut [i16]
     let (rate, n) = with(|s| {
         let n = ((s.head - s.tail) as usize).min(pcm.len()).min(COPY);
         let tail = s.tail as usize;
-        if let Some(ring) = s.ring.as_deref() {
+        if let Some(ring) = s.ring.as_ref() {
+            let ring = ring.as_slice().as_chunks::<2>().0;
             for (i, slot) in pcm.iter_mut().take(n).enumerate() {
-                *slot = ring.get((tail + i) % SOUND).copied().unwrap_or(0);
+                *slot = ring.get((tail + i) % SOUND).map_or(0, |sample| i16::from_le_bytes(*sample));
             }
             s.tail += n as u64;
         }

@@ -358,7 +358,7 @@ impl Screen {
             }
         }
         // A video plays once it has come to rest.
-        if touch_x.is_none() && !self.gesture.active() && self.controls_until.is_none() {
+        if touch_x.is_none() && !self.gesture.active() && self.controls_until.is_none() && !crate::photo::releasing() {
             let index = GALLERY.lock(|g| g.borrow().index);
             let video = crate::photo::VIDEO.lock(|v| v.borrow().filter(|(at, _)| *at == index && self.played != Some(index)));
             if let Some((_, path)) = video {

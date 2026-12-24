@@ -93,6 +93,9 @@ pub static UNDERRUN_US: core::sync::atomic::AtomicU32 = core::sync::atomic::Atom
 /// The quietest a timer's alarm plays, percent.
 const ALARM_VOLUME: i32 = 80;
 
+/// More samples than one frame of any emulator, stretched.
+const STRETCHED_MAX: usize = 4096;
+
 pub struct EmulatorAudio {
     /// When the audio written so far finishes playing (µs), and the rate.
     queued_until: Option<u64>,
@@ -113,7 +116,10 @@ pub struct EmulatorAudio {
 
 impl EmulatorAudio {
     pub fn new(audio: Option<Audio>) -> Self {
-        Self { queued_until: None, rate: 32_768, stretched: alloc::vec::Vec::new(), audio, amp_on: false, ready: false, frame_deadline: None, dc: [0; 2], primed: false, gain: 0, hw_rate: 0 }
+        // Allocated now, not in a game: it stays, and behind a ROM it would
+        // split the memory that the next game's ROM needs in one piece.
+        let stretched = alloc::vec::Vec::with_capacity(STRETCHED_MAX);
+        Self { queued_until: None, rate: 32_768, stretched, audio, amp_on: false, ready: false, frame_deadline: None, dc: [0; 2], primed: false, gain: 0, hw_rate: 0 }
     }
 
     pub fn pause(&mut self) {

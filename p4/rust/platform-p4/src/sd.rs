@@ -140,6 +140,9 @@ fn block_on<F: Future>(f: F) -> F::Output {
 pub struct SdCard {
     dev: Device,
     sectors: u32,
+    /// Another card answered after an error: nothing more goes to it, as the
+    /// file system in memory is the first one's.
+    swapped: bool,
     /// Keeps the card power pin driven.
     _power: Output<'static>,
 }
@@ -176,7 +179,7 @@ impl SdCard {
             .with_data3(pins.d3)
             .into_async();
 
-        Ok(Self { dev: Device::new_uninit(slot, Delay), sectors: 0, _power: power })
+        Ok(Self { dev: Device::new_uninit(slot, Delay), sectors: 0, swapped: false, _power: power })
     }
 
     /// Initialize the card in the slot. Fails without one; may be tried again.
@@ -189,6 +192,20 @@ impl SdCard {
         }
         log::info!("sd: card clock {} Hz", self.dev.freq());
         self.sectors = u32::try_from(self.dev.card().capacity_bytes() / BLOCK as u64).unwrap_or(u32::MAX);
+        Ok(())
+    }
+
+    /// Identify the card again after a failed transfer. Without this the `sdio`
+    /// crate sends a stop command before each later transfer, and a card with
+    /// nothing to stop never answers it.
+    async fn recover(&mut self) -> Result<(), EspError> {
+        let serial = self.dev.card().cid.serial();
+        self.connect().await?;
+        if self.dev.card().cid.serial() != serial {
+            log::warn!("sd: another card; restart to use it");
+            self.swapped = true;
+            return Err(EspError(ESP_ERR_INVALID_STATE));
+        }
         Ok(())
     }
 
@@ -208,30 +225,49 @@ impl SdCard {
     }
 
     async fn read_blocks(&mut self, lba: u32, blocks: &mut [Aligned<A4, [u8; BLOCK]>]) -> Result<(), EspError> {
+        if self.swapped {
+            return Err(EspError(ESP_ERR_INVALID_STATE));
+        }
         let step = chunk_blocks(blocks.as_ptr() as usize);
         let mut lba = lba;
         for chunk in blocks.chunks_mut(step) {
-            // esp-hal invalidates an aligned destination only after the DMA.
-            // Write back lines the CPU dirtied first, or one evicted during
-            // the transfer overwrites the card's data (the first async read
-            // after boot returned zeros: "SD: no MBR" on some builds).
-            // SAFETY: a writeback only copies cached bytes to memory.
-            unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(chunk.as_ptr().cast::<u8>(), core::mem::size_of_val(chunk))) }.writeback();
-            SdioBlockDevice::read(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
+            write_back(chunk);
+            if let Err(e) = SdioBlockDevice::read(&mut self.dev, lba, chunk).await {
+                esp_error(e);
+                self.recover().await?;
+                write_back(chunk);
+                SdioBlockDevice::read(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
+            }
             lba += chunk.len() as u32;
         }
         Ok(())
     }
 
     async fn write_blocks(&mut self, lba: u32, blocks: &[Aligned<A4, [u8; BLOCK]>]) -> Result<(), EspError> {
+        if self.swapped {
+            return Err(EspError(ESP_ERR_INVALID_STATE));
+        }
         let step = chunk_blocks(blocks.as_ptr() as usize);
         let mut lba = lba;
         for chunk in blocks.chunks(step) {
-            SdioBlockDevice::write(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
+            if let Err(e) = SdioBlockDevice::write(&mut self.dev, lba, chunk).await {
+                esp_error(e);
+                self.recover().await?;
+                SdioBlockDevice::write(&mut self.dev, lba, chunk).await.map_err(esp_error)?;
+            }
             lba += chunk.len() as u32;
         }
         Ok(())
     }
+}
+
+/// Before a read into `chunk`. esp-hal invalidates an aligned destination only
+/// after the DMA. Write back lines the CPU dirtied first, or one evicted during
+/// the transfer overwrites the card's data (the first async read after boot
+/// returned zeros: "SD: no MBR" on some builds).
+fn write_back(chunk: &mut [Aligned<A4, [u8; BLOCK]>]) {
+    // SAFETY: a writeback only copies cached bytes to memory.
+    unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(chunk.as_ptr().cast::<u8>(), core::mem::size_of_val(chunk))) }.writeback();
 }
 
 /// Blocks per card command. esp-hal's IDMAC ring holds 4 descriptors of 4 KiB

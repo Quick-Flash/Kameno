@@ -81,8 +81,7 @@ impl Pictures {
         })))
     }
 
-    /// Make the configured pictures (kept between games of the same size) and
-    /// forget the newest frame. False if memory ran out.
+    /// Make the configured pictures and forget the newest frame. False if memory ran out.
     pub fn allocate(&self, width: u32, height: u32) -> bool {
         let picture_count = self.0.lock(|slots| slots.borrow().requested_picture_count);
         let fits = self.0.lock(|slots| {
@@ -124,6 +123,29 @@ impl Pictures {
             }
         });
         true
+    }
+
+    /// The game has ended: free its pictures. They lie behind its ROM, where
+    /// they would split the space the next ROM needs in one piece.
+    pub async fn release(&self) {
+        // The display may be scaling one: it gives it back within a frame.
+        for _ in 0..100 {
+            let lent = self.0.lock(|slots| {
+                let slots = slots.borrow();
+                let held = slots.pictures[..slots.picture_count].iter().flatten().count();
+                held != 0 && held != slots.picture_count
+            });
+            if !lent {
+                break;
+            }
+            embassy_time::Timer::after_millis(1).await;
+        }
+        let pictures = self.0.lock(|slots| {
+            let mut slots = slots.borrow_mut();
+            slots.latest = None;
+            core::mem::take(&mut slots.pictures)
+        });
+        drop(pictures);
     }
 
     /// A picture that is not the newest frame, to draw the next one into.
