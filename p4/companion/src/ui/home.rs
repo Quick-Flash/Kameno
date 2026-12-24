@@ -14,8 +14,8 @@ use zgui_ui::prelude::*;
 use super::library::{self, CoverProps, GameCardProps, song};
 use super::parts::*;
 use super::photos::{ThumbProps, frame_thumb, is_video};
-use super::settings::{save, value};
-use super::{Over, State, icons, in_background};
+use super::settings::{self, save, value};
+use super::{Over, State, icons, in_background, platform};
 use crate::core::{http, list, photo};
 
 /// Have the frame do `what` ([`http::command`]).
@@ -157,9 +157,30 @@ fn connection(s: State) -> &'static str {
     }
 }
 
+/// Present once the tour was opened.
+fn toured_file() -> std::path::PathBuf {
+    platform::data_dir().join("toured")
+}
+
+/// The video of what Kameno does: on top of Home until it was opened once.
+#[component]
+fn TourCard(toured: RwSignal<bool>) -> impl IntoView {
+    let watch = move |_: &mut EventCx<'_, events::Click>| {
+        platform::open_url(settings::TOUR);
+        let _ = std::fs::write(toured_file(), "");
+        toured.set(true);
+    };
+    view! {
+        column(class = "card list") {
+            OptionRow(icon = icons::PLAY, colour = "blue", title = "Watch the tour", text = "Everything it does, in a 2 minute video", on:click = watch)
+        }
+    }
+}
+
 #[component]
 pub fn HomePage() -> impl IntoView {
     let s = State::current();
+    let toured = RwSignal::new(toured_file().exists());
     let part = move |of: fn(&http::Now) -> &String| s.now.with(|now| now.as_ref().map(|now| of(now).clone()).unwrap_or_default());
     let showing = Signal::derive_local(move || Some(part(|n| &n.showing)).filter(|n| !n.is_empty()));
     let game = Signal::derive_local(move || part(|n| &n.game));
@@ -193,6 +214,14 @@ pub fn HomePage() -> impl IntoView {
                 Round(icon = icons::GEAR, label = "Settings", on:click = move |_| s.over.set(Over::Settings))
             }
             column(class = "body") {
+                if move || settings::update_ready(s) {
+                    column(class = "card list") {
+                        OptionRow(icon = icons::UP, colour = "mint", title = "Update ready", text = "Install it in Settings", on:click = move |_| s.over.set(Over::Settings))
+                    }
+                }
+                if move || !toured.get() {
+                    TourCard(toured = toured)
+                }
                 if move || s.frame.get().is_none() {
                     NoFrame(text = "Plug your frame in. On the same Wi-Fi, the app finds it by itself.")
                 } else {
@@ -235,8 +264,11 @@ pub fn HomePage() -> impl IntoView {
                         SendTile(icon = icons::MUSIC, colour = "mint", name = "Music", text = "MP3s", on:click = move |_| library::choose_files(s, s.music))
                         SendTile(icon = icons::GAME, colour = "red", name = "Game", text = "ROM files", on:click = move |_| library::choose_files(s, s.games))
                     }
-                    box(class = "gap low")
                 }
+                if move || toured.get() {
+                    TourCard(toured = toured)
+                }
+                box(class = "gap low")
             }
         }
     }

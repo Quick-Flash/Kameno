@@ -99,6 +99,8 @@ pub struct State {
     recipes: recipes::Recipes,
     /// The newest published build, downloaded at start.
     newest: RwSignal<Option<Arc<update::Build>>>,
+    /// It is being looked for.
+    checking: RwSignal<bool>,
     /// Build the selected frame reported (0: a local build).
     frame_build: RwSignal<Option<u32>>,
     /// Light or dark, or as the device is.
@@ -136,6 +138,7 @@ impl State {
             music: library::Library::new(&library::MUSIC),
             recipes: recipes::Recipes::new(),
             newest: RwSignal::new(None),
+            checking: RwSignal::new(false),
             frame_build: RwSignal::new(None),
             look: RwSignal::new_local(ColorScheme::System),
             ask: RwSignal::new_local(None),

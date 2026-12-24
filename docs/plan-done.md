@@ -994,7 +994,8 @@ full speed):
 
 - Final Fantasy VI still runs at 57-59 fps in its heaviest scene.
 - WarioWare: single frames of 23-42 ms when a microgame loads.
-- Sonic Advance, Wario Land 4, Zelda and Minish Cap were fine already.
+- Sonic Advance and Wario Land 4 were fine already. (So were the Zeldas, it
+  said here; they weren't: see 2026-12-24.)
 - 16 MB games did not load after a few others: each network connection put an
   80 KB buffer in the middle of the hole they need. `platform-p4/src/net.rs`
   keeps its sockets and queues from the start now.
@@ -1140,3 +1141,33 @@ full speed):
 - Board-tested: games, recipes and albums made, changed and deleted; pictures
   about 0.1 s each; stack high-water 22,484 of 26,596 bytes.
 - [ ] [HUMAN] Make a playlist and drag the lists with a finger.
+
+## GBA sound and memory; updates in the app (2026-12-24)
+
+- The Minish Cap crackled: `VBlankIntrWait` held back the handler of every
+  other interrupt until VBlank. The game mixes sound in its VCount interrupt
+  (line 80), so the sound DMA restarted late and played what lies behind its
+  buffer. Handlers now run when due and return to the wait
+  (`wait_again` in `machine.rs`).
+- The Minish Cap hung after its introduction: reads past the cartridge gave 0.
+  They give `OPEN_BUS` now.
+- A Link to the Past could not create a save file: the EEPROM read command's
+  stop bit was taken as data.
+- Pokemon Red Rescue Team ran at 23-49 ms a frame: the video buffers left too
+  little PSRAM for the translator. They are now held only while a video plays:
+  6.6-9.1 ms.
+- The Minish Cap did not load after another game: a game's pictures and the
+  buffer for stretched sound stayed behind its ROM and split the memory. The
+  pictures are freed when it ends; the buffer is allocated at boot.
+- Board-tested with the controls shown: LTTP, Minish Cap, Golden Sun and Minish
+  Cap again without a restart; emulation time of FF6, Golden Sun and Emerald
+  unchanged. The gaps logged in a game's first 5 s are mostly its own boot,
+  before it plays sound.
+- After an SD error the card timed out until a reset (seen twice): `sdio` then
+  sends a stop before each transfer, and an idle card never answers it.
+  `sd.rs` now identifies the card again (8 ms) and retries once; if another
+  card answers, it refuses all access until a restart. Board-tested by
+  resetting the card under running reads, and with videos after a game.
+- App: Settings starts with "Updates" (frame and app, each with its build);
+  Home says when one is ready and links the tour. The app's build number comes
+  from CI (`KAMENO_BUILD`); an app from before this doesn't know its own.

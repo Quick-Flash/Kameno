@@ -11,6 +11,13 @@ use std::path::{Path, PathBuf};
 use super::firmware;
 
 const SITE: &str = "https://quick-flash.github.io/Kameno/";
+/// Where the newest app is downloaded.
+pub const APP_PAGE: &str = "https://quick-flash.github.io/Kameno/app/";
+/// This app's build, numbered as the frame's are; `None` in one built by hand.
+pub fn app_build() -> Option<u32> {
+    option_env!("KAMENO_BUILD")?.parse().ok()
+}
+
 /// The signed build is ~3 MB; leave room to grow.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 

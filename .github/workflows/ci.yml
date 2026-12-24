@@ -93,6 +93,11 @@ jobs:
         working-directory: p4/companion
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      # The app compares this with build.json on Pages, to offer its update.
+      - name: Build number
+        run: echo "KAMENO_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
       - name: zgui
         run: git clone --depth 1 --branch supren/android-wifi-ble https://github.com/Quick-Flash/zgui "$GITHUB_WORKSPACE/../zgui"
       - name: Rust toolchain
@@ -194,9 +199,11 @@ jobs:
   # The phone updater (p4/updater) and the newest signed build, on GitHub
   # Pages: one origin, so the page can fetch the file (release downloads
   # send no CORS headers).
+  # After the app: build.json tells phones that its update is there too. The
+  # frame's goes out even if the app failed.
   pages:
-    needs: release
-    if: needs.release.outputs.released == 'true'
+    needs: [release, app]
+    if: ${{ !cancelled() && needs.release.outputs.released == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

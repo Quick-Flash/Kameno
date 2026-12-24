@@ -25,7 +25,7 @@ use kameno_settings_model::Entry;
 const ZONES: [&str; 8] = ["Hawaii", "Alaska", "Pacific", "Arizona", "Mountain", "Central", "Eastern", "UTC"];
 
 /// What Kameno does, as a video.
-const TOUR: &str = "https://youtu.be/0_JGtj_T5jg";
+pub const TOUR: &str = "https://youtu.be/0_JGtj_T5jg";
 
 /// The settings that have a place of their own above Advanced.
 const PLACED: [&str; 13] = [
@@ -81,10 +81,76 @@ pub fn save(s: State, setting: &str, text: String) {
 /// Download the newest build (or find it in the cache) while the phone
 /// still has internet.
 pub fn check_for_update(s: State) {
+    s.checking.set(true);
     in_background(
         || update::newest(&platform::cache_dir()),
-        move |result| if let Ok(build) = result { s.newest.set(Some(Arc::new(build))) },
+        move |result| {
+            s.checking.set(false);
+            if let Ok(build) = result {
+                s.newest.set(Some(Arc::new(build)));
+            }
+        },
     );
+}
+
+/// Whether the app itself is older than the newest published build.
+fn app_is_old(s: State) -> bool {
+    matches!((update::app_build(), s.newest.get()), (Some(own), Some(newest)) if own < newest.number)
+}
+
+/// Whether an update waits, for the frame or the app.
+pub fn update_ready(s: State) -> bool {
+    waiting(s).is_some() || app_is_old(s)
+}
+
+/// A build's number and how it compares with the newest published.
+fn build_state(s: State, own: Option<u32>) -> String {
+    let own_text = own.filter(|b| *b != 0).map_or_else(|| "Built by hand".to_string(), |b| format!("Build {b}"));
+    match s.newest.get().map(|n| n.number) {
+        _ if s.checking.get() => format!("{own_text}. Checking..."),
+        None => format!("{own_text}. Could not check for a newer one"),
+        Some(newest) if own.is_some_and(|b| b < newest) => format!("{own_text}. Build {newest} is ready"),
+        Some(_) => format!("{own_text}. Up to date"),
+    }
+}
+
+/// The frame's build and the app's, always in the same place, each with a
+/// button when there is a newer one.
+#[component]
+fn Updates() -> impl IntoView {
+    let s = State::current();
+    let busy = Signal::derive_local(move || s.sending.get());
+    let frame = move || match (s.frame.get(), s.frame_build.get()) {
+        (Some(_), Some(build)) => build_state(s, Some(build)),
+        _ => "Not connected".to_string(),
+    };
+    view! {
+        text(class = "h2") {"Updates"}
+        column(class = "card list") {
+            row(class = "item") {
+                column(class = "words") {
+                    text(class = "strong") {"Frame"}
+                    text(class = "dim") {{frame}}
+                }
+                if move || waiting(s).is_some() {
+                    Tap(class = "install", disabled = busy, on:click = move |_| install(s)) { text {"Update"} }
+                }
+            }
+            row(class = "item") {
+                column(class = "words") {
+                    text(class = "strong") {"This app"}
+                    text(class = "dim") {{move || build_state(s, update::app_build())}}
+                }
+                if move || app_is_old(s) {
+                    Tap(class = "install", on:click = move |_| platform::open_url(update::APP_PAGE)) { text {"Update"} }
+                }
+            }
+            MoreRow(name = "Check again", text = Signal::stored_local(String::new()), on:click = move |_| check_for_update(s))
+        }
+        if move || waiting(s).is_some() {
+            text(class = "dim") {"The frame restarts to update, about a minute."}
+        }
+    }
 }
 
 /// A newer build than the frame's, to install.
@@ -427,11 +493,6 @@ pub fn SettingsPage() -> impl IntoView {
     let rest = move || {
         s.settings.with(|st| st.as_ref().map(|st| st.entries.iter().filter(|e| !e.name.starts_with('_') && !PLACED.contains(&e.name.as_str())).map(|e| e.id).collect::<Vec<_>>())).unwrap_or_default()
     };
-    let versions = move || match (s.frame_build.get(), s.newest.get()) {
-        (Some(b), Some(n)) => format!("The frame runs build {b}. The newest published is {}.", n.number),
-        (Some(b), None) => format!("The frame runs build {b}."),
-        _ => String::new(),
-    };
     view! {
         column(class = "page over") {
             row(class = "top") {
@@ -439,15 +500,7 @@ pub fn SettingsPage() -> impl IntoView {
                 text(class = "title") {"Settings"}
             }
             column(class = "body") {
-                if move || waiting(s).is_some() {
-                    row(class = "card update") {
-                        column(class = "grow") {
-                            text(class = "strong") {"Update ready"}
-                            text(class = "about") {{move || format!("Build {}. The frame restarts, about a minute.", waiting(s).unwrap_or(0))}}
-                        }
-                        Tap(class = "install", disabled = busy, on:click = move |_| install(s)) { text {"Install"} }
-                    }
-                }
+                Updates()
                 if move || s.settings.with(Option::is_some) {
                     text(class = "h2") {"Screen and sound"}
                     column(class = "card pair") {
@@ -501,7 +554,7 @@ pub fn SettingsPage() -> impl IntoView {
                         MoreRow(name = "Wi-Fi", text = Signal::stored_local(String::new()), on:click = move |_| wifi.update(|w| *w = !*w))
                     }
                     MoreRow(name = "Set up a new frame", text = Signal::stored_local(String::new()), on:click = move |_| s.over.set(Over::Setup))
-                    MoreRow(name = "Advanced", text = Signal::stored_local(String::from("Versions, address")), on:click = move |_| advanced.update(|a| *a = !*a))
+                    MoreRow(name = "Advanced", text = Signal::stored_local(String::from("Address, builds from a file")), on:click = move |_| advanced.update(|a| *a = !*a))
                 }
                 if move || wifi.get() && s.frame.get().is_some() {
                     text(class = "h2") {"The Wi-Fi it joins"}
@@ -517,7 +570,6 @@ pub fn SettingsPage() -> impl IntoView {
                 if move || advanced.get() {
                     text(class = "h2") {"Advanced"}
                     column(class = "card pair") {
-                        text(class = "dim") {{versions}}
                         Tap(class = "quiet", disabled = busy, on:click = move |_| install_file(s)) { text {"Install a build from a file"} }
                         text(class = "dim") {"The address the frame shows, if the app cannot find it."}
                         row(class = "row") {
