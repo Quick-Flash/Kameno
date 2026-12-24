@@ -15,6 +15,7 @@ mod photos;
 mod recipes;
 mod scores;
 mod settings;
+mod sleep;
 mod status;
 mod video;
 mod wifi;
@@ -106,6 +107,8 @@ pub enum Mode {
     Wifi,
     /// The videos (`crate::video`).
     Video,
+    /// Off until a tap ([`sleep`]).
+    Sleep,
 }
 
 /// Upright drawing on the back buffer, stored turned (see `FrameBuffer`).
@@ -150,7 +153,7 @@ fn stays_for(mode: Mode, recipes: &recipes::Screen) -> Option<u32> {
         Mode::Recipes if recipes.browsing() => 5,
         Mode::Wifi if crate::wifi::link(|l| matches!(l, frame_ui::screens::wifi::Link::Connected { .. })) => 5,
         // Someone cooks, plays a board game, sets the frame up, or watches.
-        Mode::Video | Mode::Recipes | Mode::Scores | Mode::Wifi | Mode::Photo => return None,
+        Mode::Video | Mode::Recipes | Mode::Scores | Mode::Wifi | Mode::Photo | Mode::Sleep => return None,
     };
     Some(minutes * 60_000)
 }
@@ -282,8 +285,15 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Library => library_touch(&input, &mut dirty).await,
             Mode::Video => video.touch(&input).await,
             // Handled as it draws: a swipe moves the photo.
-            Mode::Photo => None,
+            Mode::Photo | Mode::Sleep => None,
         };
+        if next == Some(Mode::Sleep) {
+            sleep::run(&mut display).await;
+            // Tapped in time to stay awake.
+            dirty = true;
+            swallow = true;
+            continue;
+        }
         match (mode, next) {
             // The list may have changed since.
             (Mode::Home, Some(Mode::Recipes)) => recipes.stale = true,
@@ -347,6 +357,8 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Game => game.frame(&mut display).await,
             Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
             Mode::Video => mode = video.frame(&mut display, now_ms).await.unwrap_or(mode),
+            // Never in front: `sleep::run` returns to Home.
+            Mode::Sleep => mode = Mode::Home,
             Mode::Photo => {
                 if let Some(next) = photos.frame(&mut display, &input).await {
                     mode = next;

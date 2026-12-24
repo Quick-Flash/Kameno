@@ -615,6 +615,12 @@ static CLIENT: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 /// one, which takes minutes for a video.
 static UPLOADER: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
+/// Wait for uploads and requests under way; none starts until this is
+/// dropped.
+pub async fn hold() -> impl Sized {
+    (UPLOADER.lock().await, CLIENT.lock().await)
+}
+
 /// Ask the SD owner for one page of `path`. `None` if it did not answer.
 pub async fn list(request: ListRequest) -> Option<ListReply> {
     if !READY.load(Ordering::Acquire) {

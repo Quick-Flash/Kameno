@@ -45,6 +45,7 @@ impl Screen {
                     Target::App(App::Settings) => return Some(Mode::Settings),
                     Target::Music => return Some(Mode::Music),
                     Target::Wifi => return Some(Mode::Wifi),
+                    Target::Sleep => return Some(Mode::Sleep),
                     Target::PlayPause => command(Command::PlayPause),
                     Target::Next => command(Command::Next),
                     Target::Playlist => command(Command::NextPlaylist),

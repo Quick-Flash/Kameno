@@ -7,6 +7,11 @@
 //! the pin sees a third of it. On USB with no battery the charger's output
 //! reads as a full cell. The charger's STAT pin only drives the LED, so
 //! charging cannot be told apart from a full battery.
+//!
+//! Also the two ways to turn the frame off: [`power_off`] for a flat cell, and
+//! [`sleep`] when the user asks. The touch chip's INT reaches no GPIO, so a
+//! sleeping frame naps, looks for a tap at the start of the boot, and naps
+//! again ([`stay_asleep`]).
 
 use core::cell::RefCell;
 
@@ -37,12 +42,13 @@ const SAMPLES: u32 = 8;
 pub const ABSENT_MV: u32 = 2500;
 /// A deep sleep after [`power_off`] ends here, to check the cell again.
 const SLEEP_SECONDS: u64 = 300;
+/// How long a tap may wait to be seen; each look costs a 0.6 s boot.
+const NAP_SECONDS: u64 = 3;
+/// In `LP_STORE15`, which deep sleep keeps and a power cut or the reset
+/// button clears: the user put the frame to sleep.
+const ASLEEP: u32 = 0x5a5a_4e41;
 
 pub fn install(adc: ADC1<'static>, pin: GPIO20<'static>, lpwr: LPWR<'static>) {
-    // Let go of the pads a low-battery sleep held, before any driver takes them.
-    for gpio in HELD {
-        pad_hold(gpio, false);
-    }
     let mut config = AdcConfig::new();
     // 11 dB covers the pin's 1.0-1.45 V with margin.
     let pin = match config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'static>>>(pin, Attenuation::_11dB) {
@@ -56,6 +62,32 @@ pub fn install(adc: ADC1<'static>, pin: GPIO20<'static>, lpwr: LPWR<'static>) {
         Ok(adc) => critical_section::with(|cs| *BATTERY.borrow_ref_mut(cs) = Some(Battery { adc, pin, sleep: LowPower::new(lpwr) })),
         Err(e) => log::warn!("battery: ADC: {e:?}"),
     }
+}
+
+/// After a nap of [`sleep`]: unless the screen was tapped, sleep on, with the
+/// pads still held. Then, or at any other boot, let go of the pads, before a
+/// driver takes them. Call once, right after [`install`].
+pub fn stay_asleep() {
+    if woke_from_sleep() && asleep() && !crate::touch::tapped() {
+        if is_flat(3300) {
+            set_asleep(false);
+            power_off();
+        }
+        deep_sleep(NAP_SECONDS);
+    }
+    set_asleep(false);
+    for gpio in HELD {
+        pad_hold(gpio, false);
+    }
+}
+
+fn asleep() -> bool {
+    esp_hal::peripherals::LP_SYS::regs().lp_store15().read().bits() == ASLEEP
+}
+
+fn set_asleep(on: bool) {
+    // SAFETY: a scratch register that nothing else uses.
+    esp_hal::peripherals::LP_SYS::regs().lp_store15().write(|w| unsafe { w.bits(if on { ASLEEP } else { 0 }) });
 }
 
 /// The battery's voltage in millivolts, averaged over a few readings; `None`
@@ -108,9 +140,25 @@ pub fn woke_from_sleep() -> bool {
 /// are already saved as they change.
 pub fn power_off() -> ! {
     log::warn!("battery: low, sleeping for {SLEEP_SECONDS} s");
+    turn_off(Level::Low);
+    deep_sleep(SLEEP_SECONDS)
+}
+
+/// Turn off what draws current until the screen is tapped; the chip then
+/// boots afresh. Whoever calls this has seen to games and files.
+pub fn sleep() -> ! {
+    log::info!("battery: asleep until a tap");
+    set_asleep(true);
+    // The touch chip stays on, and keeps a tap until it is read.
+    turn_off(Level::High);
+    let _ = crate::touch::forget();
+    deep_sleep(NAP_SECONDS)
+}
+
+/// Everything off, and held off through the sleep; the touch chip's reset
+/// at `touch`.
+fn turn_off(touch: Level) {
     crate::logger::flush();
-    // It would keep counting, and end the sleep.
-    crate::watchdog().disable();
     crate::audio::suspend_codec();
     // The pads keep these levels through the sleep. Each driver takes its
     // pin back at the next boot, which releases the hold.
@@ -122,20 +170,25 @@ pub fn power_off() -> ! {
         hold(esp_hal::peripherals::GPIO53::steal().into(), Level::Low); // amp enable
         hold(esp_hal::peripherals::GPIO54::steal().into(), Level::Low); // C6 CHIP_PU
         hold(esp_hal::peripherals::GPIO45::steal().into(), Level::High); // SD card power
-        hold(esp_hal::peripherals::GPIO23::steal().into(), Level::Low); // touch reset
+        hold(esp_hal::peripherals::GPIO23::steal().into(), touch); // touch reset
     }
+}
+
+fn deep_sleep(seconds: u64) -> ! {
+    // It would keep counting, and end the sleep.
+    crate::watchdog().disable();
     let sleep = critical_section::with(|cs| BATTERY.borrow_ref_mut(cs).take().map(|b| b.sleep));
     let Some(mut sleep) = sleep else {
-        // Not reached: power_off follows a reading, which needs the ADC.
+        // Not reached with a working ADC.
         loop {
             core::hint::spin_loop();
         }
     };
-    sleep.set_wakeup_deadline(esp_hal::time::Instant::now() + esp_hal::time::Duration::from_secs(SLEEP_SECONDS));
+    sleep.set_wakeup_deadline(esp_hal::time::Instant::now() + esp_hal::time::Duration::from_secs(seconds));
     sleep.sleep_deep(RtcSleepConfig::deep())
 }
 
-/// The pads [`power_off`] holds.
+/// The pads [`turn_off`] holds.
 const HELD: [u8; 6] = [23, 32, 33, 45, 53, 54];
 
 fn hold(pin: esp_hal::gpio::AnyPin<'static>, level: Level) {

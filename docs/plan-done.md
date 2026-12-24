@@ -1110,3 +1110,20 @@ full speed):
   files on the release `app`.
 - The secret `KAMENO_ANDROID_KEYSTORE` holds `android-debug.keystore`, so a
   published app installs over one built here.
+
+## Sleep (2026-12-24)
+
+- The moon on Home puts the frame to sleep: 4 s to change one's mind (a tap),
+  then a running game ends (it saves first), uploads finish, and
+  `battery::sleep` turns off what the low-battery sleep does, except the touch
+  chip.
+- A tap wakes it. The touch chip's INT reaches no GPIO, so the chip wakes every
+  3 s, reads the touch status 0.6 s into the boot, and sleeps on with the pads
+  still held. `LP_STORE15` tells such a nap from a low-battery sleep. A cell
+  under 3.3 V goes over to the low-battery sleep.
+- Board-tested with a build that sleeps by itself: 7 naps, then a forced wake
+  into the app; in another run no false taps in 7 looks at the touch chip.
+- Not measured: the current. Estimated 15-40 mA from the cell; the looks are
+  most of it, so `NAP_SECONDS` is what to raise.
+- [ ] [HUMAN] Put it to sleep, wake it with a tap, and measure the current
+  with a USB meter.

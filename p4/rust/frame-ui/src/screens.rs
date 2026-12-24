@@ -16,5 +16,6 @@ pub mod place;
 pub mod recipes;
 pub mod scores;
 pub mod settings;
+pub mod sleep;
 pub mod status;
 pub mod wifi;

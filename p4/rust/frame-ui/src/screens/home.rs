@@ -49,6 +49,8 @@ pub enum Target {
     Music,
     /// The line under the title.
     Wifi,
+    /// The round button left of the settings.
+    Sleep,
 }
 
 const TILE_Y: i32 = 128;
@@ -58,6 +60,7 @@ const PLAYER: Rect = Rect::new(40, 452, 944, 116);
 const PLAY: (i32, i32) = (838, 510);
 const NEXT: (i32, i32) = (928, 510);
 const SETTINGS: (i32, i32) = (946, 62);
+const SLEEP: (i32, i32) = (858, 62);
 /// The playlist button, left of play.
 const PLAYLIST: Rect = Rect::new(520, 478, 250, 64);
 
@@ -79,6 +82,7 @@ fn rect(t: Target) -> Rect {
         Target::Playlist => PLAYLIST,
         Target::Music => PLAYER,
         Target::Wifi => Rect::new(24, 20, 640, 100),
+        Target::Sleep => button(SLEEP),
     }
 }
 
@@ -111,6 +115,9 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     let settings = m.pressed == Some(Target::App(App::Settings));
     c.circle(SETTINGS.0, SETTINGS.1, 36, if settings { theme::CARD_HI } else { theme::CARD }, 255);
     icon(c, App::Settings, SETTINGS, theme::MUTED);
+    let well = if m.pressed == Some(Target::Sleep) { theme::CARD_HI } else { theme::CARD };
+    c.circle(SLEEP.0, SLEEP.1, 36, well, 255);
+    moon(c, SLEEP, 16, theme::MUTED, well);
 
     for (i, app) in APPS.into_iter().enumerate() {
         let r = tile(i);
@@ -213,6 +220,12 @@ fn icon(c: &mut Canvas<'_>, app: App, (cx, cy): (i32, i32), color: Color) {
     }
 }
 
+/// A crescent of radius `r` on `ground`.
+pub(super) fn moon(c: &mut Canvas<'_>, (cx, cy): (i32, i32), r: i32, color: Color, ground: Color) {
+    c.circle(cx, cy, r, color, 255);
+    c.circle(cx + r / 2, cy - r / 3, r * 5 / 6, ground, 255);
+}
+
 /// An eighth note.
 fn music_note(c: &mut Canvas<'_>, (cx, cy): (i32, i32), color: Color) {
     c.circle(cx - 6, cy + 14, 10, color, 255);
@@ -229,7 +242,7 @@ pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
         .map(Target::App)
         .chain([Target::PlayPause, Target::Next].into_iter().filter(|_| m.music != Music::Empty))
         .chain([Target::Playlist].into_iter().filter(|_| m.playlists > 1))
-        .chain([Target::Music, Target::Wifi])
+        .chain([Target::Music, Target::Wifi, Target::Sleep])
         .find(|&t| rect(t).contains(x, y))
 }
 
@@ -267,6 +280,7 @@ mod tests {
         assert_eq!(target(&m, SETTINGS.0, SETTINGS.1), Some(Target::App(App::Settings)));
         assert_eq!(target(&m, PLAY.0, PLAY.1), Some(Target::PlayPause));
         assert_eq!(target(&model(Music::Empty), PLAY.0, PLAY.1), Some(Target::Music));
+        assert_eq!(target(&m, SLEEP.0, SLEEP.1), Some(Target::Sleep));
         assert_eq!(target(&m, 700, 20), None);
         assert_eq!(target(&m, 100, 96), Some(Target::Wifi));
         assert_eq!(target(&m, PLAYLIST.x + 10, PLAYLIST.y + 10), Some(Target::Playlist));

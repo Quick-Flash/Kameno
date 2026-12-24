@@ -67,6 +67,29 @@ pub struct Touch {
     addr: u8,
 }
 
+/// Before anything else runs ([`crate::battery::stay_asleep`]): whether the
+/// screen was touched since [`forget`]. Also when the chip does not answer:
+/// a frame that cannot be woken is worse than one awake.
+pub fn tapped() -> bool {
+    // SAFETY: at the start of the boot, before `board` takes them.
+    let mut bus = unsafe { i2c_bus(I2C0::steal(), GPIO7::steal(), GPIO8::steal()) };
+    for _ in 0..3 {
+        for addr in ADDRS {
+            let mut status = [0u8];
+            if bus.write_read(addr, &REG_STATUS.to_be_bytes(), &mut status).is_ok() {
+                return status[0] & 0x80 != 0;
+            }
+        }
+    }
+    true
+}
+
+/// Drop the last touch, so that [`tapped`] sees only a new one.
+pub fn forget() -> Option<()> {
+    let [a, b] = REG_STATUS.to_be_bytes();
+    crate::board::with_i2c(|i2c| ADDRS.iter().any(|&addr| i2c.write(addr, &[a, b, 0]).is_ok())).map(drop)
+}
+
 impl Touch {
     pub fn new(rst: GPIO23<'static>) -> Result<Self, TouchError> {
         let delay = Delay::new();

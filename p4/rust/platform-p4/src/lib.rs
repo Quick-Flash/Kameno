@@ -52,12 +52,13 @@ pub struct PlatformParts {
 /// the board peripherals for the drivers' `init()` calls. Call once on core 0.
 pub fn init(p: esp_hal::peripherals::Peripherals) -> PlatformParts {
     logger::init(log::LevelFilter::Info);
+    battery::install(p.ADC1, p.GPIO20, p.LPWR);
+    battery::stay_asleep();
     heap::init(p.PSRAM);
     time::init(esp_hal::timer::systimer::SystemTimer::new(p.SYSTIMER).alarm0);
     // Before anything else powers up: a flat cell (2.5-3.3 V; less reads
     // as no battery) sleeps again at once. After a low-battery sleep it
     // must have charged further, so the boot's load doesn't drop it back.
-    battery::install(p.ADC1, p.GPIO20, p.LPWR);
     if let Some(mv) = battery::millivolts() {
         log::info!("battery: {mv} mV");
         let needed = if battery::woke_from_sleep() { 3500 } else { 3300 };
