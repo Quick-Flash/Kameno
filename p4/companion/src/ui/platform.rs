@@ -54,6 +54,10 @@ mod imp {
         system::dirs().map(|(files, _)| files).unwrap_or_else(|_| std::env::temp_dir())
     }
 
+    pub fn open_url(url: &str) {
+        zgui::app::android::open_url(url);
+    }
+
     /// A VPN carries this app's traffic. A VPN that does not let apps
     /// bypass it (Tailscale, for one) keeps the app off the frame's hotspot.
     pub fn vpn_active() -> bool {
@@ -182,6 +186,16 @@ mod imp {
     /// Not offered: [`super::CAMERA`].
     pub fn take_photo(_done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {}
 
+    /// In the browser.
+    pub fn open_url(url: &str) {
+        match std::process::Command::new("xdg-open").arg(url).spawn() {
+            Ok(mut opener) => {
+                std::thread::spawn(move || opener.wait());
+            }
+            Err(e) => tracing::warn!("xdg-open failed: {e}"),
+        }
+    }
+
     pub fn vpn_active() -> bool {
         false
     }
@@ -201,7 +215,7 @@ pub const DEVICE: &str = if cfg!(target_os = "android") { "phone" } else { "comp
 /// Whether [`take_photo`] works here.
 pub const CAMERA: bool = cfg!(target_os = "android");
 
-pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, pick, pick_videos, take_photo, vpn_active};
+pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, open_url, pick, pick_videos, take_photo, vpn_active};
 
 static WIFI: std::sync::Mutex<Option<Handle>> = std::sync::Mutex::new(None);
 

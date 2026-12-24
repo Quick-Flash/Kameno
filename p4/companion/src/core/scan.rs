@@ -99,9 +99,23 @@ fn fetch(dir: &Path, file: &File, progress: impl Fn(u64)) -> Result<(), String> 
     std::fs::rename(part, path(dir, file)).map_err(|e| e.to_string())
 }
 
-/// The text on `photo` (upright), a line of it per line, with the models in
-/// `dir`.
-pub fn read(dir: &Path, photo: &DynamicImage) -> Result<String, String> {
+/// A line read off a photo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Row {
+    pub text: String,
+    /// The words in it that may be misread.
+    pub unsure: Vec<String>,
+    /// Where it is, as parts of the photo's height.
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// How sure the reader is of a letter it most likely has right.
+const SURE: f32 = 0.7;
+
+/// The lines on `photo` from top to bottom, read with the models in `dir`,
+/// and the photo turned upright.
+pub fn read(dir: &Path, photo: &DynamicImage) -> Result<(Vec<Row>, DynamicImage), String> {
     let load = |file| Model::load_file(path(dir, file)).map_err(|e| format!("Cannot open the reader: {e}"));
     let (finder, reader) = (load(&FINDER)?, load(&READER)?);
     let mut photo = photo.resize(READ_SIDE.min(photo.width().max(FIND_SIDE)), READ_SIDE.min(photo.height().max(FIND_SIDE)), FilterType::Triangle);
@@ -116,12 +130,29 @@ pub fn read(dir: &Path, photo: &DynamicImage) -> Result<String, String> {
         read = read_lines(&reader, &photo.to_rgb8(), &lines)?;
         let other = find(&finder, &right)?;
         let other_read = read_lines(&reader, &right.to_rgb8(), &other)?;
-        let sure = |r: &[(String, f32)]| r.iter().map(|(t, s)| t.len() as f32 * s).sum::<f32>();
+        let sure = |r: &[Text]| r.iter().flatten().map(|(_, s)| s).sum::<f32>();
         if sure(&other_read) > sure(&read) {
             (lines, read) = (other, other_read);
+            photo = right;
         }
     }
-    Ok(in_order(&lines, read.into_iter().map(|(text, _)| text).collect()).join("\n"))
+    let mut rows = in_order(&lines, read);
+    for row in &mut rows {
+        row.top /= photo.height() as f32;
+        row.bottom /= photo.height() as f32;
+    }
+    Ok((rows, photo))
+}
+
+/// Letters, and how sure each is (0 to 1).
+type Text = Vec<(char, f32)>;
+
+/// The words of `text` with a letter that is not [`SURE`].
+fn unsure(text: &Text) -> Vec<String> {
+    text.split(|(c, _)| c.is_whitespace())
+        .filter(|word| word.iter().any(|(c, sure)| c.is_alphanumeric() && *sure < SURE))
+        .map(|word| word.iter().map(|(c, _)| c).collect())
+        .collect()
 }
 
 /// Where a line of text is: its middle, half its length along the text and
@@ -213,12 +244,12 @@ fn fit(blob: &[(f32, f32)]) -> Line {
     Line { middle: (mx + da * cos - db * sin + 0.5, my + da * sin + db * cos + 0.5), along: (a * cos, a * sin), across: (-b * sin, b * cos) }
 }
 
-fn read_lines(reader: &Model, photo: &RgbImage, lines: &[Line]) -> Result<Vec<(String, f32)>, String> {
+fn read_lines(reader: &Model, photo: &RgbImage, lines: &[Line]) -> Result<Vec<Text>, String> {
     lines.iter().map(|line| read_line(reader, photo, line)).collect()
 }
 
-/// The text in `line`, and how sure it is (0 to 1).
-fn read_line(reader: &Model, photo: &RgbImage, line: &Line) -> Result<(String, f32), String> {
+/// The text in `line`.
+fn read_line(reader: &Model, photo: &RgbImage, line: &Line) -> Result<Text, String> {
     let w = ((length(line.along) / length(line.across).max(1.0) * LINE_H as f32) as usize).clamp(LINE_H, LINE_W);
     // The model expects at least this width; the rest stays grey.
     let mut input = NdTensor::<f32, 4>::zeros([1, 3, LINE_H, w.max(320)]);
@@ -237,7 +268,7 @@ fn read_line(reader: &Model, photo: &RgbImage, line: &Line) -> Result<(String, f
     }
     let out: NdTensor<f32, 3> = reader.run_one(input.into(), None).map_err(|e| e.to_string())?.try_into().map_err(|_| "unexpected result")?;
     let known: Vec<(usize, char)> = MORE_CHARACTERS.into_iter().chain((1..).zip(CHARACTERS.chars())).collect();
-    let (mut text, mut sure, mut last) = (String::new(), 0.0, 0);
+    let (mut text, mut last) = (Text::new(), 0);
     for t in 0..out.size(1) {
         let (mut best, mut most) = ((0, '\0'), f32::MIN);
         for &(i, c) in &known {
@@ -248,13 +279,11 @@ fn read_line(reader: &Model, photo: &RgbImage, line: &Line) -> Result<(String, f
         }
         // Slot 0 is "no character"; a character held is written once.
         if best.0 != 0 && best.0 != last {
-            text.push(best.1);
-            sure += most;
+            text.push((best.1, most));
         }
         last = best.0;
     }
-    let sure = sure / text.chars().count().max(1) as f32;
-    Ok((text, sure))
+    Ok(text)
 }
 
 /// The photo's colour at a point between its pixels.
@@ -268,29 +297,36 @@ fn sample(photo: &RgbImage, x: f32, y: f32) -> [f32; 3] {
 }
 
 /// The texts from top to bottom: pieces of one line joined, columns kept
-/// apart.
-fn in_order(lines: &[Line], texts: Vec<String>) -> Vec<String> {
+/// apart. Their places are in the photo's pixels.
+fn in_order(lines: &[Line], texts: Vec<Text>) -> Vec<Row> {
     // How the page is tilted: the middle one of its lines' slopes.
     let mut slopes: Vec<f32> = lines.iter().filter(|l| length(l.along) > 3.0 * length(l.across)).map(|l| l.along.1 / l.along.0.max(1.0)).collect();
     slopes.sort_by(f32::total_cmp);
     let slope = slopes.get(slopes.len() / 2).copied().unwrap_or(0.0);
-    let mut pieces: Vec<(f32, &Line, String)> =
-        lines.iter().zip(texts).filter(|(_, t)| !t.trim().is_empty()).map(|(l, t)| (l.middle.1 - slope * l.middle.0, l, t)).collect();
+    let mut pieces: Vec<(f32, &Line, Text)> =
+        lines.iter().zip(texts).filter(|(_, t)| t.iter().any(|(c, _)| !c.is_whitespace())).map(|(l, t)| (l.middle.1 - slope * l.middle.0, l, t)).collect();
     pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out = Vec::new();
+    let mut out: Vec<Row> = Vec::new();
     while !pieces.is_empty() {
         let (y, h) = (pieces[0].0, length(pieces[0].1.across));
         let n = pieces.iter().take_while(|p| p.0 - y < 0.8 * h.min(length(p.1.across))).count();
         let mut row: Vec<_> = pieces.drain(..n).collect();
         row.sort_by(|a, b| a.1.middle.0.total_cmp(&b.1.middle.0));
         let mut end = f32::MIN;
-        for (_, line, text) in row {
-            let text = sort::mend(&text);
+        for (_, line, read) in row {
+            let text = sort::mend(&read.iter().map(|(c, _)| c).collect::<String>());
+            let unsure = unsure(&read);
+            let half = length(line.across) + line.along.1.abs();
+            let (top, bottom) = (line.middle.1 - half, line.middle.1 + half);
             let gap = line.middle.0 - line.along.0 - end;
             let amount = text.starts_with(|c: char| c.is_ascii_digit());
             match out.last_mut() {
-                Some(before) if end > f32::MIN && gap < 4.0 * h && !amount => *before = format!("{before} {text}"),
-                _ => out.push(text),
+                Some(before) if end > f32::MIN && gap < 4.0 * h && !amount => {
+                    before.text = format!("{} {text}", before.text);
+                    before.unsure.extend(unsure);
+                    (before.top, before.bottom) = (before.top.min(top), before.bottom.max(bottom));
+                }
+                _ => out.push(Row { text, unsure, top, bottom }),
             }
             end = line.middle.0 + line.along.0;
         }
@@ -321,7 +357,10 @@ mod tests {
     #[test]
     fn order() {
         let lines = [line(300.0, 52.0, 50.0), line(60.0, 50.0, 40.0), line(60.0, 10.0, 50.0), line(60.0, 90.0, 50.0), line(170.0, 91.0, 50.0)];
-        let texts = ["1 cup milk", "2 eggs", "Cake", "Mix it", "all well"].map(String::from).to_vec();
-        assert_eq!(in_order(&lines, texts), ["Cake", "2 eggs", "1 cup milk", "Mix it all well"]);
+        let texts = ["1 cup milk", "2 eggs", "Cake", "Mix it", "all well"].map(|t| t.chars().map(|c| (c, if c == 'k' { 0.4 } else { 0.9 })).collect()).to_vec();
+        let rows = in_order(&lines, texts);
+        assert_eq!(rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["Cake", "2 eggs", "1 cup milk", "Mix it all well"]);
+        assert_eq!((rows[2].unsure.as_slice(), rows[1].unsure.len()), (["milk".to_string()].as_slice(), 0));
+        assert_eq!((rows[3].top, rows[3].bottom), (80.0, 101.0));
     }
 }

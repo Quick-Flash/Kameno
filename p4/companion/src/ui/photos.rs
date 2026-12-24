@@ -2,15 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Photos tab. Picked videos are converted and sent at once. Picked photos wait in a strip; the selected one is shown in
-//! a screen-shaped (1024:600) window, upright, placed by
-//! [`photo::Crop::auto`]: drag to move it, pinch to zoom, switch fill and
-//! whole, turn it. Each photo keeps its own placement. Send renders each
-//! 1024x600 JPEG from the full photo and uploads it. Below, what is on
-//! the frame: select some to put them in an album (an `.album` file: a
-//! photo can be in many), take them out, delete them, or show one; pick an
-//! album to see only what is in it. Their thumbnails are the ones this
-//! phone kept when it sent them, or are made from the frame's files.
+//! Photos: the albums and everything on the frame. One opens to show it, put
+//! it in albums (an `.album` file: a photo can be in many) or delete it;
+//! several are selected for the same. Picked videos are converted and sent
+//! at once. Picked photos are fitted first, each in a screen-shaped
+//! (1024:600) window, upright, placed by [`photo::Crop::auto`]: drag to
+//! move it, pinch to zoom, switch fill and whole, turn it. Send renders
+//! each 1024x600 JPEG from the full photo and uploads it. The thumbnails
+//! are the ones this phone kept when it sent them, or are made from the
+//! frame's files.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -23,9 +23,11 @@ use image::DynamicImage;
 use zgui::prelude::*;
 use zgui_ui::prelude::*;
 
-use super::choice::{self, Choice, ChoiceRowProps};
+use super::groups::{self, Groups, MemberChipsProps};
+use super::home::{FrameViewProps, do_now};
+use super::parts::*;
 use super::platform::{self, Picked, PickedVideo};
-use super::{State, in_background};
+use super::{State, icons, in_background};
 use crate::core::link::{FileInfo, Link};
 use crate::core::{FileKind, Frame, http, list, photo, video};
 
@@ -78,43 +80,44 @@ pub struct Photos {
     shown: RwSignal<Option<Shown>>,
     /// Placement of the selected photo, as it is being edited.
     crop: RwSignal<photo::Crop>,
-    status: RwSignal<String>,
-    /// 0..=1 while sending.
-    progress: RwSignal<Option<f64>>,
     /// The frame's photos; `None` until listed.
-    on_frame: RwSignal<Option<Vec<FileInfo>>>,
-    /// Frame photos chosen for deletion.
-    marked: RwSignal<Vec<String>>,
-    frame_status: RwSignal<String>,
+    pub(super) on_frame: RwSignal<Option<Vec<FileInfo>>>,
     /// Changes when a frame photo's thumbnail arrives.
     thumbs: RwSignal<u64>,
-    /// The albums (folders and album files), the one shown, and, for a
-    /// file, its photos.
-    albums: RwSignal<Vec<String>>,
+    pub(super) albums: Groups,
+    /// The album being looked through.
     album: RwSignal<Option<String>>,
-    members: RwSignal<Vec<String>>,
     /// The album sent photos go in.
-    into: Choice,
+    into: RwSignal<Option<String>>,
+    /// The photo opened.
+    pub(super) open: RwSignal<Option<String>>,
+    selecting: RwSignal<bool>,
+    /// Frame photos selected.
+    marked: RwSignal<Vec<String>>,
+    /// The sheets: what to add, and which albums for those selected.
+    pub(super) adding: RwSignal<bool, LocalStorage>,
+    choosing: RwSignal<bool, LocalStorage>,
+    search: RwSignal<Option<String>, LocalStorage>,
 }
 
 impl Photos {
     pub(super) fn new() -> Self {
-        let albums = RwSignal::new(Vec::new());
         Photos {
             items: RwSignal::new(Vec::new()),
             selected: RwSignal::new(None),
             shown: RwSignal::new(None),
             crop: RwSignal::new(photo::Crop::default()),
-            status: RwSignal::new(String::new()),
-            progress: RwSignal::new(None),
             on_frame: RwSignal::new(None),
-            marked: RwSignal::new(Vec::new()),
-            frame_status: RwSignal::new(String::new()),
             thumbs: RwSignal::new(0),
-            albums,
+            albums: Groups::new(FOLDER, list::ALBUM),
             album: RwSignal::new(None),
-            members: RwSignal::new(Vec::new()),
-            into: Choice::new(albums, list::ALBUM),
+            into: RwSignal::new(None),
+            open: RwSignal::new(None),
+            selecting: RwSignal::new(false),
+            marked: RwSignal::new(Vec::new()),
+            adding: RwSignal::new_local(false),
+            choosing: RwSignal::new_local(false),
+            search: RwSignal::new_local(None),
         }
     }
 
@@ -122,10 +125,42 @@ impl Photos {
     pub fn forget_frame(self) {
         FETCH.fetch_add(1, Ordering::Relaxed);
         self.on_frame.set(None);
-        self.marked.set(Vec::new());
-        self.frame_status.set(String::new());
+        self.albums.all.set(Vec::new());
         self.album.set(None);
-        self.into.forget();
+        self.into.set(None);
+        self.open.set(None);
+        self.stop_selecting();
+    }
+
+    fn stop_selecting(self) {
+        self.selecting.set(false);
+        self.marked.set(Vec::new());
+    }
+
+    /// Whether photos are being fitted.
+    pub fn items_open(self) -> bool {
+        self.items.with(|i| !i.is_empty())
+    }
+
+    /// Whether a page covers the tab's own.
+    pub fn deep(self) -> bool {
+        self.open.get().is_some() || self.selecting.get()
+    }
+
+    /// One page back, if there is one.
+    pub fn back(self) -> bool {
+        if self.items.with_untracked(|i| !i.is_empty()) {
+            clear(self);
+        } else if self.open.get_untracked().is_some() {
+            self.open.set(None);
+        } else if self.selecting.get_untracked() {
+            self.stop_selecting();
+        } else if self.album.get_untracked().is_some() {
+            self.album.set(None);
+        } else {
+            return false;
+        }
+        true
     }
 }
 
@@ -133,19 +168,20 @@ fn cache_file(name: &str) -> PathBuf {
     platform::cache_dir().join(name)
 }
 
-fn is_video(name: &str) -> bool {
+pub(super) fn is_video(name: &str) -> bool {
     FileKind::of(name) == Some(FileKind::Video)
 }
 
 /// Where the thumbnail of the frame's photo `name` is kept. The card's
 /// names ignore case, and a listing may give them in capitals.
-fn frame_thumb(name: &str) -> PathBuf {
+pub(super) fn frame_thumb(name: &str) -> PathBuf {
     cache_file(&format!("frame-thumbs/{}.png", name.to_lowercase().replace(['/', '\\'], "_")))
 }
 
 /// Add `files` to the strip, make their thumbnails, and open the first if
 /// none is selected.
-pub fn add(p: Photos, files: Vec<Picked>) {
+pub fn add(s: State, files: Vec<Picked>) {
+    let p = s.photos;
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let new: Vec<Item> = files
         .into_iter()
@@ -153,8 +189,10 @@ pub fn add(p: Photos, files: Vec<Picked>) {
         .collect();
     let Some(first) = new.first().map(|i| i.id) else { return };
     let work: Vec<(u64, Arc<Picked>)> = new.iter().map(|i| (i.id, Arc::clone(&i.picked))).collect();
+    if p.items.with_untracked(Vec::is_empty) {
+        p.into.set(p.album.get_untracked());
+    }
     p.items.update(|items| items.extend(new));
-    p.status.set(String::new());
     if p.selected.get_untracked().is_none() {
         select(p, first);
     }
@@ -257,6 +295,14 @@ fn remove(p: Photos, id: u64) {
     }
 }
 
+/// Send none of them.
+fn clear(p: Photos) {
+    for id in p.items.with_untracked(|items| items.iter().map(|i| i.id).collect::<Vec<_>>()) {
+        p.selected.set(None);
+        remove(p, id);
+    }
+}
+
 /// Write the selected photo, turned `turns` quarter turns, as a small PNG,
 /// with the blurred surround "whole" puts around it.
 fn preview(turns: u8) -> Result<Shown, String> {
@@ -326,15 +372,12 @@ fn send_all(s: State, p: Photos, frame: Frame) {
     if items.is_empty() {
         return;
     }
-    let into = match p.into.file() {
-        Ok(into) => into,
-        Err(e) => return p.status.set(e),
-    };
-    let folder = p.into.folder(&into);
+    let into = p.into.get_untracked().and_then(|file| p.albums.get(&file));
+    let folder = p.albums.upload_folder(into.as_ref().map(|g| g.file.as_str()));
     let total = items.len();
     s.sending.set(true);
-    p.progress.set(Some(0.0));
-    p.status.set(format!("Sending 1 of {total}..."));
+    s.progress.set(Some(0.0));
+    s.status.set(format!("Sending 1 of {total}..."));
     p.items.update(|items| items.iter_mut().for_each(|i| i.error = None));
     let ui = ui();
     std::thread::spawn(move || {
@@ -343,7 +386,7 @@ fn send_all(s: State, p: Photos, frame: Frame) {
             let progress_ui = ui.clone();
             let result = send_one(frame, &folder, &item, move |part| {
                 let done = (n as f64 + part) / total as f64;
-                progress_ui.post(move || p.progress.set(Some(done)));
+                progress_ui.post(move || s.progress.set(Some(done)));
             });
             let result = result.map(|name| names.push(name));
             let id = item.id;
@@ -357,26 +400,20 @@ fn send_all(s: State, p: Photos, frame: Frame) {
                     }),
                 }
                 if n + 1 < total {
-                    p.status.set(format!("Sending {} of {total}...", n + 2));
+                    s.status.set(format!("Sending {} of {total}...", n + 2));
                 }
             });
         }
-        let put = choice::put(p.into, frame, FOLDER, &into, &names);
+        let put = groups::sent(frame, FOLDER, list::ALBUM, into.as_ref(), &names);
         ui.post(move || {
             s.sending.set(false);
-            p.progress.set(None);
-            p.status.set(match (names.len(), total - names.len()) {
+            s.progress.set(None);
+            s.status.set(match (names.len(), total - names.len()) {
                 (1, 0) => format!("Sent the photo.{put}"),
                 (n, 0) => format!("Sent {n} photos.{put}"),
                 (n, _) => format!("Sent {n} of {total}.{put} Tap a photo marked ! to see why it failed."),
             });
-            if let (Some((file, _)), false) = (into, names.is_empty()) {
-                if p.album.get_untracked().as_ref() == Some(&file) {
-                    show_album(s, p, frame, Some(file.clone()));
-                }
-                p.into.made(file);
-            }
-            refresh(p, frame);
+            refresh(s, frame);
         });
     });
 }
@@ -407,11 +444,9 @@ fn send_one(frame: Frame, folder: &str, item: &Item, progress: impl Fn(f64) + 's
 
 /// Convert `files` and send them, one after the other.
 fn send_videos(s: State, p: Photos, frame: Frame, files: Vec<PickedVideo>) {
-    let into = match p.into.file() {
-        Ok(into) => into,
-        Err(e) => return p.status.set(e),
-    };
-    let folder = p.into.folder(&into);
+    // Those of the album looked at.
+    let into = p.album.get_untracked().and_then(|file| p.albums.get(&file));
+    let folder = p.albums.upload_folder(into.as_ref().map(|g| g.file.as_str()));
     s.sending.set(true);
     let ui = ui();
     std::thread::spawn(move || {
@@ -423,8 +458,8 @@ fn send_videos(s: State, p: Photos, frame: Frame, files: Vec<PickedVideo>) {
             let say = |what: &str| {
                 let text = format!("{what} {}...", file.name);
                 ui.post(move || {
-                    p.progress.set(Some(0.0));
-                    p.status.set(text);
+                    s.progress.set(Some(0.0));
+                    s.status.set(text);
                 });
             };
             // In steps of a percent: thousands of redraws help nobody.
@@ -433,7 +468,7 @@ fn send_videos(s: State, p: Photos, frame: Frame, files: Vec<PickedVideo>) {
                 let percent = (part * 100.0) as u32;
                 if percent != last {
                     last = percent;
-                    ui.post(move || p.progress.set(Some(part)));
+                    ui.post(move || s.progress.set(Some(part)));
                 }
             };
             say("Converting");
@@ -453,33 +488,29 @@ fn send_videos(s: State, p: Photos, frame: Frame, files: Vec<PickedVideo>) {
                 Err(e) => failures.push(format!("{}: {e}", file.name)),
             }
         }
-        let put = choice::put(p.into, frame, FOLDER, &into, &names);
+        let put = groups::sent(frame, FOLDER, list::ALBUM, into.as_ref(), &names);
         ui.post(move || {
             s.sending.set(false);
-            p.progress.set(None);
-            p.status.set(match (names.len(), failures.is_empty()) {
+            s.progress.set(None);
+            s.status.set(match (names.len(), failures.is_empty()) {
                 (1, true) => format!("Sent the video.{put}"),
                 (n, true) => format!("Sent {n} videos.{put}"),
                 (_, false) => format!("{}{put}", failures.join("\n")),
             });
-            if let (Some((file, _)), false) = (into, names.is_empty()) {
-                if p.album.get_untracked().as_ref() == Some(&file) {
-                    show_album(s, p, frame, Some(file.clone()));
-                }
-                p.into.made(file);
-            }
-            refresh(p, frame);
+            refresh(s, frame);
         });
     });
 }
 
-/// Bring up the marked photo or video on the frame.
-fn show_marked(s: State, p: Photos) {
-    let (Some(frame), Some(name)) = (s.frame.get_untracked(), p.marked.with_untracked(|m| m.first().cloned())) else { return };
-    p.marked.set(Vec::new());
+/// Bring up photo or video `name` on the frame.
+fn show_on_frame(s: State, name: String) {
+    let Some(frame) = s.frame.get_untracked() else { return };
     in_background(
         move || Link::connect(frame.protocol()).and_then(|mut link| link.start_game(&name)),
-        move |result| p.frame_status.set(result.map_or_else(|e| e, |()| "It is on the frame.".into())),
+        move |result| {
+            s.status.set(result.map_or_else(|e| e, |()| "It is on the frame.".into()));
+            s.ask_now();
+        },
     );
 }
 
@@ -518,209 +549,73 @@ fn fetch_thumbs(p: Photos, frame: Frame, files: Vec<FileInfo>) {
     });
 }
 
-/// List the frame's photos and videos.
-pub fn refresh(p: Photos, frame: Frame) {
-    p.frame_status.set("Loading...".into());
+/// List the frame's photos, videos and albums.
+pub fn refresh(s: State, frame: Frame) {
+    let p = s.photos;
     in_background(
-        move || Link::connect(frame.protocol()).and_then(|mut link| link.list_all(FOLDER)),
-        move |result| match result {
-            Ok((files, folders)) => {
-                p.frame_status.set(String::new());
-                let (albums, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| list::is(&f.name, list::ALBUM));
+        move || {
+            let (files, folders) = Link::connect(frame.protocol())?.list_all(FOLDER)?;
+            let albums = groups::load(frame, list::ALBUM, &files, folders);
+            Ok((files, albums))
+        },
+        move |result: Result<_, String>| match result {
+            Ok((files, albums)) => {
                 let files: Vec<_> = files.into_iter().filter(|f| matches!(FileKind::of(&f.name), Some(FileKind::Photo | FileKind::Video))).collect();
                 p.marked.update(|m| m.retain(|name| files.iter().any(|f| &f.name == name)));
-                p.albums.set(folders.into_iter().chain(albums.into_iter().map(|f| f.name)).collect());
-                if p.album.get_untracked().is_some_and(|a| !p.albums.with_untracked(|all| all.contains(&a))) {
+                p.albums.set(albums);
+                if p.album.get_untracked().is_some_and(|a| p.albums.get(&a).is_none()) {
                     p.album.set(None);
                 }
                 fetch_thumbs(p, frame, files.clone());
                 p.on_frame.set(Some(files));
             }
-            Err(e) => p.frame_status.set(e),
+            Err(e) => s.status.set(e),
         },
     );
 }
 
-/// Delete the marked photos from the frame.
-fn delete_marked(s: State, p: Photos, frame: Frame) {
-    let names = p.marked.get_untracked();
-    if names.is_empty() {
-        return;
-    }
+/// Delete `names` from the frame and from its albums.
+fn delete(s: State, names: Vec<String>) {
+    let p = s.photos;
+    let Some(frame) = s.frame.get_untracked() else { return };
     s.sending.set(true);
-    p.frame_status.set(format!("Deleting {}...", names.len()));
+    s.status.set(format!("Deleting {}...", names.len()));
+    let albums = p.albums.all.get_untracked();
     in_background(
         move || {
             let mut link = Link::connect(frame.protocol())?;
-            let mut failed = 0;
-            for name in &names {
-                match link.delete(&format!("{FOLDER}/{name}")) {
-                    Ok(()) => {
-                        let _ = std::fs::remove_file(frame_thumb(name));
-                    }
-                    Err(_) => failed += 1,
-                }
+            let (gone, kept): (Vec<_>, Vec<_>) = names.into_iter().partition(|name| link.delete(&format!("{FOLDER}/{name}")).is_ok());
+            for name in &gone {
+                let _ = std::fs::remove_file(frame_thumb(name));
             }
-            Ok::<_, String>(failed)
+            groups::forget(frame, FOLDER, list::ALBUM, &albums, &gone);
+            Ok::<_, String>((gone.len(), kept.len()))
         },
         move |result| {
             s.sending.set(false);
-            p.marked.set(Vec::new());
-            refresh(p, frame);
-            match result {
-                Ok(0) => {}
-                Ok(failed) => p.frame_status.set(format!("{failed} could not be deleted.")),
-                Err(e) => p.frame_status.set(e),
-            }
+            p.open.set(None);
+            p.stop_selecting();
+            refresh(s, frame);
+            s.status.set(match result {
+                Ok((n, 0)) => format!("Deleted {n}."),
+                Ok((_, kept)) => format!("{kept} could not be deleted."),
+                Err(e) => e,
+            });
         },
     );
 }
 
-/// Show only album `file`'s photos (`None`: all of them).
-fn show_album(s: State, p: Photos, frame: Frame, file: Option<String>) {
-    let Some(file) = file else {
-        p.album.set(None);
-        return;
+/// Ask, then delete `names`.
+fn ask_delete(s: State, names: Vec<String>) {
+    let title = match names.as_slice() {
+        [] => return,
+        [one] if is_video(one) => "Delete this video?".to_string(),
+        [_] => "Delete this photo?".to_string(),
+        many => format!("Delete {} of them?", many.len()),
     };
-    if !list::is(&file, list::ALBUM) {
-        p.album.set(Some(file));
-        return;
-    }
-    s.sending.set(true);
-    in_background(
-        {
-            let file = file.clone();
-            move || http::list(frame.http(), &file)
-        },
-        move |result| {
-            s.sending.set(false);
-            match result {
-                Ok(photos) => {
-                    p.members.set(photos);
-                    p.album.set(Some(file));
-                }
-                Err(e) => p.frame_status.set(format!("{}: {e}", list::title(&file))),
-            }
-        },
-    );
-}
-
-/// Put the marked photos in album `file` (made when new), or take them
-/// out of it (deleted once empty).
-fn change_album(s: State, p: Photos, frame: Frame, file: String, add: bool) {
-    let marked = p.marked.get_untracked();
-    let known = p.albums.with_untracked(|a| a.contains(&file));
-    s.sending.set(true);
-    in_background(
-        {
-            let file = file.clone();
-            move || choice::change(frame, FOLDER, &file, known, &marked, add)
-        },
-        move |result: Result<Vec<String>, String>| {
-            s.sending.set(false);
-            match result {
-                Ok(photos) => {
-                    let n = p.marked.with_untracked(Vec::len);
-                    let title = list::title(&file);
-                    p.frame_status.set(if add { format!("Put {n} in {title}.") } else { format!("Took {n} out of {title}.") });
-                    p.marked.set(Vec::new());
-                    if p.album.get_untracked().as_ref() == Some(&file) {
-                        p.members.set(photos);
-                    }
-                    refresh(p, frame);
-                }
-                Err(e) => p.frame_status.set(e),
-            }
-        },
-    );
-}
-
-/// The albums: show one's photos, or all.
-#[component]
-fn AlbumChips(photos: Photos) -> impl IntoView {
-    let p = photos;
-    let all = move |_: &mut EventCx<'_, events::Click>| p.album.set(None);
-    view! {
-        if move || p.albums.with(|a| !a.is_empty()) {
-            row(class = "actions") {
-                if move || p.album.get().is_none() {
-                    Button(size = ButtonSize::Sm, on:click = all) {"All"}
-                } else {
-                    Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, on:click = all) {"All"}
-                }
-                for file in move || p.albums.get(), key = |f: &String| f.clone() {
-                    AlbumChip(photos = p, file = file)
-                }
-            }
-        }
-    }
-}
-
-// The view's `if` and `for` need closures, even around a single call.
-#[allow(clippy::redundant_closure)]
-#[component]
-fn AlbumChip(photos: Photos, file: String) -> impl IntoView {
-    let s = State::current();
-    let p = photos;
-    let key = RwSignal::new_local(file);
-    let shown = move || p.album.with(|a| key.with(|k| a.as_ref() == Some(k)));
-    let on_click = move |_: &mut EventCx<'_, events::Click>| {
-        if let Some(frame) = s.frame.get_untracked() {
-            show_album(s, p, frame, Some(key.get_untracked()));
-        }
-    };
-    let label = move || key.with(|f| list::title(f).to_string());
-    view! {
-        if move || shown() {
-            Button(size = ButtonSize::Sm, on:click = on_click) {{label}}
-        } else {
-            Button(variant = ButtonVariant::Outline, size = ButtonSize::Sm, on:click = on_click) {{label}}
-        }
-    }
-}
-
-/// With photos selected: put them in an album, or take them out of the one shown.
-#[component]
-fn AlbumActions(photos: Photos) -> impl IntoView {
-    let s = State::current();
-    let p = photos;
-    let busy = Signal::derive_local(move || s.sending.get());
-    // The album shown, or one typed.
-    let name = RwSignal::new_local(String::new());
-    // The album shown, if photos can be put in it: not a folder.
-    let album_file = move || p.album.get().filter(|a| list::is(a, list::ALBUM));
-    let put = move |_: &mut EventCx<'_, events::Click>| {
-        let Some(frame) = s.frame.get_untracked() else { return };
-        let typed = name.get_untracked();
-        let file = match typed.trim() {
-            "" => album_file(),
-            typed => list::file_name(typed, list::ALBUM).map(|file| p.albums.with_untracked(|a| a.iter().find(|a| a.eq_ignore_ascii_case(&file)).cloned()).unwrap_or(file)),
-        };
-        match file {
-            Some(file) => {
-                name.set(String::new());
-                change_album(s, p, frame, file, true);
-            }
-            None => p.frame_status.set("Name the album with letters or numbers.".into()),
-        }
-    };
-    let take_out = move |_: &mut EventCx<'_, events::Click>| {
-        if let (Some(frame), Some(file)) = (s.frame.get_untracked(), p.album.get_untracked()) {
-            change_album(s, p, frame, file, false);
-        }
-    };
-    view! {
-        if move || album_file().is_some() {
-            text(class = "muted") {{move || format!("Leave the name empty for {}.", album_file().map(|f| list::title(&f).to_string()).unwrap_or_default())}}
-        }
-        row(class = "actions") {
-            Input(value = name, label = "Album", placeholder = "Family", class = "touch-input grow")
-            Button(variant = ButtonVariant::Outline, disabled = busy, on:click = put) {"Put in album"}
-            if move || album_file().is_some() {
-                Button(variant = ButtonVariant::Ghost, disabled = busy, on:click = take_out) {"Take out"}
-            }
-        }
-    }
+    let they = if names.len() == 1 { "It goes" } else { "They go" };
+    let text = format!("{they} from the frame and every album. The originals on your {} stay.", platform::DEVICE);
+    ask(s, title, text, move || delete(s, names.clone()));
 }
 
 /// Two-finger geometry, for pinch zoom.
@@ -847,75 +742,29 @@ fn StripItem(photos: Photos, item: Item) -> impl IntoView {
     let thumb = item.thumb.clone();
     let (has_thumb, failed) = (thumb.is_some(), item.error.is_some());
     view! {
-        column(
-            class = "strip-item",
-            class:strip-selected = move || p.selected.get() == Some(id),
+        Tap(
+            class = "thumb",
+            label = item.picked.name.clone(),
+            class:on = move || p.selected.get() == Some(id),
             on:click = move |_| if p.selected.get_untracked() != Some(id) { select(p, id) }
         ) {
             if move || has_thumb {
-                image(class = "strip-thumb", src = thumb.clone())
+                image(class = "fill", src = thumb.clone())
             } else {
-                text(class = "strip-wait") {"..."}
+                text(class = "dim") {"..."}
             }
             if move || failed {
-                text(class = "strip-error") {"!"}
+                text(class = "failed") {"!"}
             }
         }
     }
 }
 
-/// A photo on the frame: tap to select it.
-// The view's `if` needs a closure, even around a single call.
-#[allow(clippy::redundant_closure)]
+/// Before sending: each photo as the frame will show it, and the album.
 #[component]
-fn Tile(photos: Photos, name: String) -> impl IntoView {
-    let p = photos;
-    let video = is_video(&name);
-    let thumb = frame_thumb(&name);
-    let src = thumb.to_string_lossy().into_owned();
-    let has_thumb = move || {
-        p.thumbs.track();
-        thumb.exists()
-    };
-    // Its place in the selection, from 1.
-    // A Copy handle, for closures nested in the view.
-    let key = RwSignal::new_local(name.clone());
-    let order = move || p.marked.with(|m| key.with(|k| m.iter().position(|n| n == k)).map(|at| at + 1));
-    let marked = move || order().is_some();
-    let toggle = {
-        let name = name.clone();
-        move |_: &mut EventCx<'_, events::Click>| {
-            p.marked.update(|m| match m.iter().position(|n| *n == name) {
-                Some(at) => {
-                    m.remove(at);
-                }
-                None => m.push(name.clone()),
-            })
-        }
-    };
-    view! {
-        column(class = "tile", on:click = toggle) {
-            if move || has_thumb() {
-                image(class = "tile-photo", src = src.clone())
-            } else {
-                text(class = "tile-name") {{name.clone()}}
-            }
-            if move || video {
-                text(class = "tile-video") {"Video"}
-            }
-            Show(when = marked) {
-                column(class = "tile-ring") {}
-                text(class = "tile-check") {{move || order().map(|n| n.to_string()).unwrap_or_default()}}
-            }
-        }
-    }
-}
-
-/// The selected photo's placement, its controls, the strip, and Send.
-#[component]
-fn Editor(photos: Photos) -> impl IntoView {
+fn FitPage() -> impl IntoView {
     let s = State::current();
-    let p = photos;
+    let p = s.photos;
     let set_fit = move |fit: bool| {
         if p.crop.with_untracked(|c| c.fit) != fit {
             p.crop.update(|c| *c = photo::Crop { fit, zoom: 1.0, center: (0.5, 0.5), ..*c });
@@ -928,227 +777,369 @@ fn Editor(photos: Photos) -> impl IntoView {
                 p.crop.update(|c| *c = photo::Crop { turns, center: (0.5, 0.5), zoom: 1.0, ..*c });
                 p.shown.set(Some(shown));
             }
-            Err(e) => p.status.set(e),
+            Err(e) => s.status.set(e),
         });
     };
-    let add_more = move |_: &mut EventCx<'_, events::Click>| pick_photos(p);
     let send = move |_: &mut EventCx<'_, events::Click>| match s.frame.get_untracked() {
         Some(frame) => send_all(s, p, frame),
-        None => p.status.set("Connect to a frame first (Frame tab). Your photos wait here.".into()),
+        None => s.status.set("Not connected to a frame yet. Your photos wait here.".into()),
     };
     let selected_error = move || {
         let id = p.selected.get()?;
         p.items.with(|items| items.iter().find(|i| i.id == id)?.error.clone())
     };
+    let place = move || {
+        let id = p.selected.get();
+        p.items.with(|items| format!("{} of {}", items.iter().position(|i| Some(i.id) == id).map_or(1, |at| at + 1), items.len()))
+    };
     let busy = Signal::derive_local(move || s.sending.get());
+    let whole = Signal::derive_local(move || p.crop.get().fit);
+    let albums = move || p.albums.all.with(|all| all.iter().map(|g| g.file.clone()).collect::<Vec<_>>());
+    let new_album = move |_: &mut EventCx<'_, events::Click>| {
+        name(s, "New album", "Summer at the lake", move |title| {
+            if let Some(file) = p.albums.named(s, &title) {
+                p.into.set(Some(file));
+            }
+        });
+    };
     view! {
-        column(class = "card") {
-            row(class = "card-head") {
-                text(class = "section-title") {"Ready to send"}
-                spacer()
-                text(class = "muted") {{move || match p.items.with(Vec::len) {
-                    1 => "1 photo".to_string(),
-                    n => format!("{n} photos"),
+        column(class = "page over") {
+            row(class = "top") {
+                Round(icon = icons::X, label = "Do not send", disabled = busy, on:click = move |_| clear(p))
+                text(class = "title grow") {"Fit to the frame"}
+                text(class = "dim") {{place}}
+            }
+            column(class = "body") {
+                CropView(photos = p)
+                text(class = "hint") {{move || match (p.crop.get().fit, platform::CAMERA) {
+                    (true, _) => "The whole photo, over a blurred copy of itself.",
+                    (_, true) => "Drag and pinch. This is exactly what will show.",
+                    _ => "Drag, and scroll to zoom. This is exactly what will show.",
                 }}}
-            }
-            text(class = "muted") {{move || if p.crop.get().fit {
-                "The whole photo, over a blurred copy of itself."
-            } else {
-                if cfg!(target_os = "android") { "Drag to choose what shows; pinch to zoom." } else { "Drag to choose what shows; scroll to zoom." }
-            }}}
-            CropView(photos = p)
-            if move || selected_error().is_some() {
-                text(class = "error") {{move || selected_error().unwrap_or_default()}}
-            }
-            row(class = "actions") {
+                if move || selected_error().is_some() {
+                    text(class = "error") {{move || selected_error().unwrap_or_default()}}
+                }
                 row(class = "segments") {
-                    if move || p.crop.get().fit {
-                        Button(variant = ButtonVariant::Outline, class = "segment", on:click = move |_| set_fit(false)) {"Fill"}
-                        Button(class = "segment", on:click = move |_| set_fit(true)) {"Whole"}
-                    } else {
-                        Button(class = "segment", on:click = move |_| set_fit(false)) {"Fill"}
-                        Button(variant = ButtonVariant::Outline, class = "segment", on:click = move |_| set_fit(true)) {"Whole"}
+                    Tap(class:on = move || !whole.get(), on:click = move |_| set_fit(false)) { text {"Fill the screen"} }
+                    Tap(class:on = move || whole.get(), on:click = move |_| set_fit(true)) { text {"Whole photo"} }
+                }
+                row(class = "row") {
+                    row(class = "strip grow") {
+                        for item in move || p.items.get(), key = |i: &Item| (i.id, i.thumb.clone(), i.error.is_some()) {
+                            StripItem(photos = p, item = item)
+                        }
+                        Tap(class = "thumb new", label = "Add more photos", on:click = move |_| pick_photos(s)) { Icon(d = icons::PLUS) }
                     }
+                    Round(icon = icons::ROT, label = "Turn", on:click = turn)
+                    Round(icon = icons::TRASH, label = "Leave this one out", disabled = busy, on:click = move |_| if let Some(id) = p.selected.get_untracked() { remove(p, id) })
+                }
+                text(class = "h2") {"Album"}
+                row(class = "chips") {
+                    Chip(name = "None", on = Signal::derive_local(move || p.into.get().is_none()), on:click = move |_| p.into.set(None))
+                    for file in move || albums(), key = |f: &String| f.clone() {
+                        IntoChip(photos = p, file = file)
+                    }
+                    Tap(class = "chip", on:click = new_album) { text {"+ New"} }
                 }
                 spacer()
-                Button(variant = ButtonVariant::Outline, on:click = turn) {"Turn"}
-                Button(
-                    variant = ButtonVariant::Ghost,
-                    disabled = busy,
-                    on:click = move |_| if let Some(id) = p.selected.get_untracked() { remove(p, id) }
-                ) {"Remove"}
             }
-            row(class = "strip") {
-                for item in move || p.items.get(), key = |i: &Item| (i.id, i.thumb.clone(), i.error.is_some()) {
-                    StripItem(photos = p, item = item)
+            column(class = "foot") {
+                Tap(class = "main", disabled = busy, on:click = send) {
+                    Icon(d = icons::UP)
+                    text {{move || match p.items.with(Vec::len) {
+                        1 => "Send 1 photo".to_string(),
+                        n => format!("Send {n} photos"),
+                    }}}
                 }
-                column(class = "strip-item strip-add", on:click = add_more) {
-                    text(class = "strip-plus") {"+"}
-                }
-            }
-            if move || p.on_frame.with(Option::is_some) {
-                ChoiceRow(choice = p.into, none = "No album", label = "New album", example = "Or type a new album")
-            }
-            if move || p.progress.get().is_some() {
-                Progress(value = Signal::derive_local(move || p.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending photos")
-            }
-            if move || !p.status.get().is_empty() {
-                text(class = "muted") {{move || p.status.get()}}
-            }
-            Button(class = "wide", disabled = busy, on:click = send) {
-                {move || match p.items.with(Vec::len) {
-                    1 => "Send 1 photo".to_string(),
-                    n => format!("Send {n} photos"),
-                }}
             }
         }
     }
 }
 
-fn pick_photos(p: Photos) {
-    let ui = ui();
-    platform::pick("image/*", move |picked| ui.post(move || shared(p, picked)));
+#[component]
+fn IntoChip(photos: Photos, file: String) -> impl IntoView {
+    let title = list::title(&file).to_string();
+    let key = RwSignal::new_local(file);
+    let on = Signal::derive_local(move || photos.into.with(|into| key.with(|k| into.as_ref() == Some(k))));
+    view! { Chip(name = title, on = on, on:click = move |_| photos.into.set(Some(key.get_untracked()))) }
 }
 
-fn pick_videos(s: State, p: Photos) {
+fn pick_photos(s: State) {
+    let ui = ui();
+    platform::pick("image/*", move |picked| ui.post(move || shared(s, picked)));
+}
+
+fn pick_videos(s: State) {
     let Some(frame) = s.frame.get_untracked() else {
-        return p.status.set("Connect to a frame first (Frame tab).".into());
+        return s.status.set("Not connected to a frame yet.".into());
     };
     let ui = ui();
     let asked = platform::pick_videos(move |files| {
-        ui.post(move || if !files.is_empty() { send_videos(s, p, frame, files) });
+        ui.post(move || if !files.is_empty() { send_videos(s, s.photos, frame, files) });
     });
     if let Err(e) = asked {
-        p.status.set(e);
+        s.status.set(e);
     }
 }
 
 /// Picked here, or shared from another app.
-pub fn shared(p: Photos, files: Result<Vec<Picked>, String>) {
+pub fn shared(s: State, files: Result<Vec<Picked>, String>) {
     match files {
-        Err(e) => p.status.set(e),
-        Ok(files) => add(p, files),
+        Err(e) => s.status.set(e),
+        Ok(files) => add(s, files),
     }
 }
 
-/// The photos and videos on the frame, to look through, show and delete.
-// The view's `if` and `for` need closures, even around a single call.
-#[allow(clippy::redundant_closure)]
+/// The picture this phone keeps of the frame's photo `name`, once it is there.
 #[component]
-fn OnFrame(photos: Photos) -> impl IntoView {
+pub fn Thumb(name: Signal<Option<String>, LocalStorage>) -> impl IntoView {
+    let thumbs = State::current().photos.thumbs;
+    let file = move || {
+        thumbs.track();
+        name.get().map(|n| frame_thumb(&n)).filter(|f| f.exists()).map(|f| f.to_string_lossy().into_owned())
+    };
+    view! {
+        if move || file().is_some() {
+            image(class = "fill", src = file)
+        } else {
+            box(class = "fill blank") { Icon(d = icons::PHOTO) }
+        }
+    }
+}
+
+/// A photo on the frame: tap to open it, or to select it.
+#[component]
+fn Cell(photos: Photos, name: String) -> impl IntoView {
+    let p = photos;
+    let video = is_video(&name);
+    let key = RwSignal::new_local(name.clone());
+    let marked = move || p.selecting.get() && p.marked.with(|m| key.with(|k| m.contains(k)));
+    let tap = move |_: &mut EventCx<'_, events::Click>| {
+        let name = key.get_untracked();
+        if !p.selecting.get_untracked() {
+            return p.open.set(Some(name));
+        }
+        p.marked.update(|m| match m.iter().position(|n| *n == name) {
+            Some(at) => {
+                m.remove(at);
+            }
+            None => m.push(name),
+        });
+    };
+    view! {
+        Tap(class = "cell", label = name, class:on = marked, on:click = tap) {
+            Thumb(name = Signal::derive_local(move || Some(key.get())))
+            if move || video {
+                row(class = "length") { Icon(d = icons::PLAY, size = 14) text {"Video"} }
+            }
+            if move || marked() {
+                box(class = "ring")
+                box(class = "tick") { Icon(d = icons::CHECK, size = 16) }
+            }
+        }
+    }
+}
+
+/// An album's cover, name and size.
+#[component]
+fn AlbumTile(photos: Photos, file: String) -> impl IntoView {
     let s = State::current();
     let p = photos;
-    // All, or the album's.
-    let shown_photos = move || {
-        let all = p.on_frame.get().unwrap_or_default();
-        match p.album.get() {
-            None => all,
-            Some(folder) if !list::is(&folder, list::ALBUM) => {
-                all.into_iter().filter(|f| f.name.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/'))).collect()
-            }
-            Some(_) => p.members.with(|m| all.into_iter().filter(|f| m.iter().any(|n| n.eq_ignore_ascii_case(&f.name))).collect()),
-        }
-    };
-    let count = move || p.on_frame.with(Option::is_some).then(|| shown_photos().len());
-    let delete = move |_: &mut EventCx<'_, events::Click>| {
-        if let Some(frame) = s.frame.get_untracked() {
-            delete_marked(s, p, frame);
-        }
+    let title = list::title(&file).to_string();
+    let key = RwSignal::new_local(file);
+    let group = move || key.with(|file| p.albums.get(file));
+    let cover = Signal::derive_local(move || group().and_then(|g| g.members.first().cloned()));
+    let count = move || {
+        let n = group().map_or(0, |g| g.members.len());
+        let on = s.now.with(|now| now.as_ref().is_some_and(|now| now.game.is_empty() && key.with(|k| now.album.eq_ignore_ascii_case(k))));
+        if on { format!("{n}, showing now") } else { n.to_string() }
     };
     view! {
-        column(class = "card") {
-            row(class = "card-head") {
-                text(class = "section-title") {"On the frame"}
-                spacer()
-                if move || s.frame.get().is_some() {
-                    Button(variant = ButtonVariant::Ghost, size = ButtonSize::Sm, on:click = move |_| {
-                        if let Some(frame) = s.frame.get_untracked() { refresh(p, frame) }
-                    }) {"Refresh"}
-                }
+        Tap(class = "album", on:click = move |_| p.album.set(Some(key.get_untracked()))) {
+            box(class = "cover") { Thumb(name = cover) }
+            text(class = "strong") {{title}}
+            text(class = "dim") {{count}}
+        }
+    }
+}
+
+/// One photo, as large as the screen lets it.
+#[component]
+fn OpenPage() -> impl IntoView {
+    let s = State::current();
+    let p = s.photos;
+    let name = Signal::derive_local(move || p.open.get());
+    let names = Signal::derive_local(move || p.open.get().into_iter().collect::<Vec<_>>());
+    let title = move || if name.get().is_some_and(|n| is_video(&n)) { "Video" } else { "Photo" };
+    view! {
+        column(class = "page over") {
+            row(class = "top") {
+                Round(icon = icons::BACK, label = "Back", on:click = move |_| p.open.set(None))
+                text(class = "title") {{title}}
             }
-            if move || s.frame.get().is_none() {
-                text(class = "muted") {"Connect to a frame to see its photos and videos."}
-                Button(variant = ButtonVariant::Outline, on:click = move |_| s.tab.set("frame".into())) {"Find a frame"}
-            } else {
-                if move || p.marked.with(|m| !m.is_empty()) {
-                    row(class = "actions") {
-                        text {{move || match p.marked.with(Vec::len) {
-                            1 => "1 selected".to_string(),
-                            n => format!("{n} selected"),
-                        }}}
-                        spacer()
-                        if move || p.marked.with(Vec::len) == 1 {
-                            Button(variant = ButtonVariant::Outline, on:click = move |_| show_marked(s, p)) {"Show"}
-                        }
-                        Button(variant = ButtonVariant::Ghost, on:click = move |_| p.marked.set(Vec::new())) {"Clear"}
-                        AlertDialog {
-                            AlertDialogTrigger(variant = ButtonVariant::Destructive) {"Delete"}
-                            AlertDialogContent {
-                                AlertDialogHeader {
-                                    AlertDialogTitle {{move || match p.marked.with(Vec::len) {
-                                        1 => "Delete it from the frame?".to_string(),
-                                        n => format!("Delete these {n} from the frame?"),
-                                    }}}
-                                    AlertDialogDescription {{format!("They are removed from the frame's SD card. The copies on this {} stay.", platform::DEVICE)}}
-                                }
-                                AlertDialogFooter {
-                                    AlertDialogCancel {"Keep"}
-                                    AlertDialogAction(variant = ButtonVariant::Destructive, disabled = Signal::derive_local(move || s.sending.get()), on:click = delete) {"Delete"}
-                                }
-                            }
-                        }
-                    }
-                    AlbumActions(photos = p)
-                } else {
-                    text(class = "muted") {{move || {
-                        let status = p.frame_status.get();
-                        match count() {
-                            _ if !status.is_empty() => status,
-                            None => String::new(),
-                            Some(0) => "Nothing yet.".into(),
-                            Some(1) => "1 photo or video. Tap it to show it, put it in an album, or delete it.".into(),
-                            Some(n) => format!("{n} photos and videos. Tap some to put them in an album or delete them, or one to show it."),
-                        }
-                    }}}
-                }
-                AlbumChips(photos = p)
-                column(class = "grid") {
-                    for file in move || shown_photos(), key = |f: &FileInfo| f.name.clone() {
-                        Tile(photos = p, name = file.name)
-                    }
-                }
+            column(class = "body") {
+                FrameView(name = name, large = true)
+                text(class = "hint") {{move || name.get().map(|n| super::library::title(&n)).unwrap_or_default()}}
+                text(class = "h2") {"In these albums"}
+                MemberChips(groups = p.albums, names = names, new = "New album", example = "Summer at the lake")
+            }
+            row(class = "actions") {
+                Tap(on:click = move |_| if let Some(n) = name.get_untracked() { show_on_frame(s, n) }) { Icon(d = icons::PHOTO) text {"Show now"} }
+                Tap(class = "danger", on:click = move |_| ask_delete(s, names.get_untracked())) { Icon(d = icons::TRASH) text {"Delete"} }
             }
         }
     }
 }
 
 #[component]
-pub fn PhotosTab() -> impl IntoView {
+pub fn PhotosPage() -> impl IntoView {
     let s = State::current();
     let p = s.photos;
+    let shown_photos = move || {
+        let album = p.album.get().and_then(|file| p.albums.get(&file));
+        let mut all = p.on_frame.get().unwrap_or_default();
+        all.retain(|f| album.as_ref().is_none_or(|a| a.has(&f.name)) && found(p.search, &f.name));
+        all
+    };
+    let albums = move || p.albums.all.with(|all| all.iter().map(|g| g.file.clone()).collect::<Vec<_>>());
+    let album_title = move || p.album.get().map(|f| list::title(&f).to_string()).unwrap_or_default();
+    let marked = Signal::derive_local(move || p.marked.get());
     let busy = Signal::derive_local(move || s.sending.get());
+    let new_album = move |_: &mut EventCx<'_, events::Click>| {
+        name(s, "New album", "Summer at the lake", move |title| p.album.set(p.albums.named(s, &title)));
+    };
+    let all = move |_: &mut EventCx<'_, events::Click>| p.marked.set(shown_photos().into_iter().map(|f| f.name).collect());
+    let is_list = move || p.album.get().is_some_and(|a| p.albums.is_list(&a));
+    let delete_album = move |_: &mut EventCx<'_, events::Click>| {
+        let Some(file) = p.album.get_untracked() else { return };
+        ask(s, format!("Delete the album {}?", list::title(&file)), "Only the album goes. Its photos stay on the frame.", move || {
+            p.albums.delete(s, file.clone());
+            p.album.set(None);
+        });
+    };
+    let show_album = move |_: &mut EventCx<'_, events::Click>| if let Some(file) = p.album.get_untracked() { do_now(s, format!("album {file}")) };
+    let start_select = move |_: &mut EventCx<'_, events::Click>| p.selecting.set(true);
     view! {
-        column(class = "stack") {
-            if move || p.items.with(|i| !i.is_empty()) {
-                Editor(photos = p)
+        column(class = "page") {
+            if move || p.selecting.get() {
+                row(class = "top") {
+                    Round(icon = icons::X, label = "Stop selecting", on:click = move |_| p.stop_selecting())
+                    text(class = "title grow") {{move || format!("{} selected", p.marked.with(Vec::len))}}
+                    Tap(class = "plain", on:click = all) { text {"All"} }
+                }
             } else {
-                column(class = "card") {
-                    text(class = "section-title") {"Add photos and videos"}
-                    text(class = "muted") {"You choose what shows of each photo. A video is converted first, then sent: about 20 to 100 MB a minute, which takes about as long as watching it. It plays when its turn in the album comes."}
-                    if move || p.on_frame.with(Option::is_some) {
-                        ChoiceRow(choice = p.into, none = "No album", label = "New album", example = "Or type a new album")
+                if move || p.album.get().is_some() {
+                    row(class = "top") {
+                        Round(icon = icons::BACK, label = "Back", on:click = move |_| p.album.set(None))
+                        text(class = "title grow") {{album_title}}
+                        Tap(class = "plain", on:click = start_select) { text {"Select"} }
+                        if move || is_list() {
+                            Round(icon = icons::TRASH, label = "Delete this album", disabled = busy, on:click = delete_album)
+                        }
                     }
-                    if move || p.progress.get().is_some() {
-                        Progress(value = Signal::derive_local(move || p.progress.get().map(|v| v * 100.0)), max = 100.0, label = "Sending")
+                } else {
+                    row(class = "top") {
+                        text(class = "title grow") {"Photos"}
+                        if move || s.frame.get().is_some() {
+                            Tap(class = "plain", on:click = start_select) { text {"Select"} }
+                            Round(icon = icons::SEARCH, label = "Search", on:click = move |_| p.search.set(Some(String::new())))
+                        }
                     }
-                    if move || !p.status.get().is_empty() {
-                        text(class = "muted") {{move || p.status.get()}}
-                    }
-                    Button(class = "wide", on:click = move |_| pick_photos(p)) {"Choose photos"}
-                    Button(class = "wide", variant = ButtonVariant::Outline, disabled = busy, on:click = move |_| pick_videos(s, p)) {"Choose videos"}
                 }
             }
-            OnFrame(photos = p)
+            column(class = "body") {
+                if move || p.search.get().is_some() {
+                    SearchField(search = p.search)
+                }
+                if move || s.frame.get().is_none() {
+                    NoFrame(text = "Connect to your frame to see its photos and videos.")
+                } else {
+                    if move || p.album.get().is_none() && !p.selecting.get() && p.search.get().is_none() {
+                        row(class = "albums") {
+                            for file in move || albums(), key = |f: &String| f.clone() {
+                                AlbumTile(photos = p, file = file)
+                            }
+                            Tap(class = "album", on:click = new_album) {
+                                box(class = "cover new") { Icon(d = icons::PLUS, size = 30) }
+                                text(class = "strong") {"New album"}
+                            }
+                        }
+                        row(class = "row") {
+                            text(class = "h2 grow") {"Everything"}
+                            text(class = "dim") {{move || p.on_frame.with(|f| f.as_ref().map(|f| format!("{} on the frame", f.len())).unwrap_or_default())}}
+                        }
+                    }
+                    if move || p.album.get().is_some() && !p.selecting.get() && s.now.with(Option::is_some) {
+                        Tap(class = "main", on:click = show_album) { Icon(d = icons::PLAY) text {"Show it on the frame"} }
+                    }
+                    if move || p.on_frame.with(Option::is_some) && shown_photos().is_empty() {
+                        text(class = "hint") {{move || if p.album.get().is_some() { "Nothing in it yet. Add some, or open a photo to put it in." } else { "Nothing here yet." }}}
+                    }
+                    column(class = "grid") {
+                        for file in move || shown_photos(), key = |f: &FileInfo| f.name.clone() {
+                            Cell(photos = p, name = file.name)
+                        }
+                    }
+                    box(class = "gap")
+                }
+            }
+            if move || p.selecting.get() {
+                row(class = "actions") {
+                    Tap(disabled = Signal::derive_local(move || marked.with(Vec::len) != 1), on:click = move |_| if let Some(n) = marked.with_untracked(|m| m.first().cloned()) { show_on_frame(s, n) }) { Icon(d = icons::PHOTO) text {"Show now"} }
+                    Tap(disabled = Signal::derive_local(move || marked.with(Vec::is_empty)), on:click = move |_| p.choosing.set(true)) { Icon(d = icons::ALBUM) text {"Add to album"} }
+                    Tap(class = "danger", disabled = Signal::derive_local(move || busy.get() || marked.with(Vec::is_empty)), on:click = move |_| ask_delete(s, marked.get_untracked())) { Icon(d = icons::TRASH) text {"Delete"} }
+                }
+            } else {
+                if move || s.frame.get().is_some() {
+                    Tap(class = "add", disabled = busy, on:click = move |_| p.adding.set(true)) { Icon(d = icons::PLUS) text {"Add"} }
+                }
+            }
+            if move || p.open.get().is_some() {
+                OpenPage()
+            }
+            Sheet(open = p.choosing) {
+                SheetContent(side = SheetSide::Bottom, dismiss_control = false, class = "sheet") {
+                    row(class = "row") {
+                        SheetTitle {{move || format!("{} selected", marked.with(Vec::len))}}
+                        spacer()
+                        Round(icon = icons::X, label = "Close", on:click = move |_| p.choosing.set(false))
+                    }
+                    text(class = "hint left") {"Tap an album to put them in it or take them out. A photo can be in several."}
+                    MemberChips(groups = p.albums, names = marked, new = "New album", example = "Summer at the lake")
+                    Tap(class = "main", on:click = move |_| { p.choosing.set(false); p.stop_selecting() }) { text {"Done"} }
+                }
+            }
+        }
+    }
+}
+
+/// What to add: opened from here and from Home.
+#[component]
+pub fn AddSheet() -> impl IntoView {
+    let s = State::current();
+    let p = s.photos;
+    view! {
+        Sheet(open = p.adding) {
+            SheetContent(side = SheetSide::Bottom, dismiss_control = false, class = "sheet") {
+                row(class = "row") {
+                    SheetTitle {"Send to the frame"}
+                    spacer()
+                    Round(icon = icons::X, label = "Close", on:click = move |_| p.adding.set(false))
+                }
+                OptionRow(icon = icons::PHOTO, colour = "blue", title = "Photos", text = "You choose what shows of each", on:click = move |_| { p.adding.set(false); pick_photos(s) })
+                OptionRow(icon = icons::PLAY, colour = "red", title = "Videos", text = "Converted first, which takes about as long as watching them", on:click = move |_| { p.adding.set(false); pick_videos(s) })
+            }
+        }
+    }
+}
+
+/// The photos being fitted, over whatever tab is open.
+#[component]
+pub fn Fitting() -> impl IntoView {
+    let p = State::current().photos;
+    view! {
+        if move || p.items.with(|i| !i.is_empty()) {
+            FitPage()
         }
     }
 }

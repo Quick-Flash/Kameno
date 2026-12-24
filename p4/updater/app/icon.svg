@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+  <!-- Kameno's icon. The Android app has it in layers: companion/android/res/drawable. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9506a"/><stop offset=".45" stop-color="#ff8a5c"/><stop offset=".85" stop-color="#ffc04d"/></linearGradient>
+    <clipPath id="edge"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)" stroke-width="26" stroke-linejoin="round">
+    <rect width="512" height="512" fill="url(#sky)"/>
+    <circle cx="330" cy="186" r="66" fill="#f4e9d8"/>
+    <path d="M-40,540 L180,232 L400,540Z" fill="#8c3b6e" stroke="#8c3b6e"/>
+    <path d="M200,540 L374,336 L570,540Z" fill="#5a2a5e" stroke="#5a2a5e"/>
+  </g>
+</svg>

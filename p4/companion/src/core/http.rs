@@ -95,9 +95,15 @@ pub fn recipe(addr: SocketAddr, name: &str) -> Result<String, String> {
     download(addr, "recipe", name).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Downloads the frame's playlist or album `name` (by its extension).
+/// Downloads the frame's playlist, album or game group `name` (by its
+/// extension).
 pub fn list(addr: SocketAddr, name: &str) -> Result<Vec<String>, String> {
-    let what = if crate::core::list::is(name, crate::core::list::ALBUM) { "album" } else { "playlist" };
+    use crate::core::list::{ALBUM, GROUP, is};
+    let what = match name {
+        _ if is(name, ALBUM) => "album",
+        _ if is(name, GROUP) => "group",
+        _ => "playlist",
+    };
     download(addr, what, name).map(|bytes| crate::core::list::parse(&String::from_utf8_lossy(&bytes)))
 }
 
@@ -106,6 +112,69 @@ pub fn list(addr: SocketAddr, name: &str) -> Result<Vec<String>, String> {
 pub fn video_picture(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
     let (mut stream, _) = request(addr, "photo", name)?;
     crate::core::video::first_picture(&mut stream).ok_or_else(|| "no picture in it".into())
+}
+
+/// Downloads the picture `name` of a recipe, from the `RECIPES` folder.
+pub fn recipe_picture(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
+    download(addr, "recipe", name)
+}
+
+/// Downloads the PICO-8 cart `name` (`.p8.png`), which is its own picture.
+pub fn cart(addr: SocketAddr, name: &str) -> Result<Vec<u8>, String> {
+    download(addr, "cart", name)
+}
+
+/// What the frame does just now.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Now {
+    /// The photo or video on screen (empty: another screen), and its album
+    /// (empty: all of them).
+    pub showing: String,
+    pub album: String,
+    /// The game that runs, if any.
+    pub game: String,
+    /// The song, if there is any music.
+    pub song: String,
+    pub playing: bool,
+    pub playlist: String,
+    /// What it draws over its photos; empty when switched off.
+    pub clock: String,
+    pub date: String,
+    pub weather: String,
+}
+
+impl Now {
+    fn parse(text: &str) -> Self {
+        let mut now = Now::default();
+        for (key, value) in text.lines().filter_map(|l| l.split_once('\t')) {
+            match key {
+                "showing" => now.showing = value.into(),
+                "album" => now.album = value.into(),
+                "game" => now.game = value.into(),
+                "song" => now.song = value.into(),
+                "music" => now.playing = value == "playing",
+                "playlist" => now.playlist = value.into(),
+                "clock" => now.clock = value.into(),
+                "date" => now.date = value.into(),
+                "weather" => now.weather = value.into(),
+                _ => {}
+            }
+        }
+        now
+    }
+}
+
+/// Asks what the frame does. `None`: its firmware is too old to tell.
+pub fn now(addr: SocketAddr) -> Result<Option<Now>, String> {
+    let reply = ask(addr, "GET /now", "")?;
+    Ok(reply.ok().then(|| Now::parse(&reply.body)))
+}
+
+/// Has the frame do `what` (`remote` in `kameno-app`), such as `next` or
+/// `album Nature.album`, and asks what it does then.
+pub fn command(addr: SocketAddr, what: &str) -> Result<Now, String> {
+    let reply = ask(addr, "POST /do", what)?;
+    if reply.ok() { Ok(Now::parse(&reply.body)) } else { Err(reply.body) }
 }
 
 /// `GET /<what>?name=<name>`: the file's bytes.
@@ -220,6 +289,13 @@ fn parse_reply(response: &[u8]) -> Option<Reply> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn reads_what_the_frame_does() {
+        let now = Now::parse("screen\tphotos\nshowing\tSea.jpg\nmusic\tplaying\nsong\tErik Satie - Gymnopedie.mp3\ngame\t\n");
+        assert_eq!((now.showing.as_str(), now.game.as_str(), now.playing), ("Sea.jpg", "", true));
+        assert_eq!(now.song, "Erik Satie - Gymnopedie.mp3");
+    }
 
     #[test]
     fn sends_the_network() {

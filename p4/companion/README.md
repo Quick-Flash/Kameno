@@ -7,30 +7,34 @@
 A Rust app on [zgui](https://github.com/Quick-Flash/zgui) for the ESP32-P4
 frame:
 
-- **Frame:** connects to the frame used last by itself, or to the only one
-  on the phone's Wi-Fi (it asks every address of the /24), and keeps trying
-  while there is none. To set up a new frame it joins the frame's own
-  hotspot (Android asks once; the app's sockets are bound to that network)
-  and shows the networks the frame sees, to pick one.
-- **Send:** photos, each placed for the frame's 1024x600 screen in an
-  editor (turned upright from EXIF, drag and pinch to choose the crop,
-  turn, or show the whole photo over a blurred copy; "Send all" uses the
-  automatic placement) and sent as a baseline JPEG,
-  into an album if you choose one; pictures shared from the phone's gallery
-  arrive here too,
-  Game Boy/NES ROMs, and signed firmware (`kameno-update.bin`, checked
-  with the frame's own `app-image` code before sending; the frame installs
-  it and restarts).
-- **Videos:** any video, converted here for the frame and then sent: 1024x600
-  Motion JPEG with plain sound, at most 30 pictures a second (`core/video`).
-  A phone uses its own decoders; a computer needs `ffmpeg` and `ffprobe` on
-  the `PATH`. They are in the Photos tab, among the photos, as on the frame.
+- **Home:** what the frame shows now, with its clock, brightness, volume, the
+  song and a button for sleep. It connects to the frame used last by itself,
+  or to the only one on the phone's Wi-Fi (it asks every address of the /24),
+  and keeps trying while there is none.
+- **Photos:** those on the frame, and its albums. Select some to delete them or
+  put them in an album. New ones are placed for the frame's 1024x600 screen
+  (turned upright from EXIF, drag and pinch to choose the crop, turn, or show
+  the whole photo over a blurred copy) and sent as a baseline JPEG; pictures
+  shared from the phone's gallery arrive here too. Videos are converted here,
+  then sent: 1024x600 Motion JPEG with plain sound, at most 30 pictures a
+  second (`core/video`). A phone uses its own decoders; a computer needs
+  `ffmpeg` and `ffprobe` on the `PATH`.
+- **Music** and **Games:** play one on the frame, and sort them into playlists
+  and groups; one can be in several.
 - **Recipes:** from a link, pasted text, or photos of a card or a book page
-  (handwritten too), sorted into ingredients and steps to check before saving.
-  Photos are read on the device; the reader (86 MB) is downloaded the first
-  time. On a phone, share a page from the browser to the app.
-- **Settings:** the frame's settings over the Supren protocol (TCP 5155),
-  using the same schema model as `supren-gui` (`kameno-settings-model`).
+  (handwritten too), checked line by line before saving. Photos are read on the
+  device; the reader (86 MB) is downloaded the first time. Photos of the meal
+  go with it. On a phone, share a page from the browser to the app.
+- **Settings:** the frame's settings over the Supren protocol (TCP 5155), using
+  the same schema model as `supren-gui` (`kameno-settings-model`), its Wi-Fi,
+  its updates (signed firmware is checked with the frame's own `app-image` code
+  before sending), and light or dark for the app. To set up a new frame it
+  joins the frame's own hotspot (Android asks once) and shows the networks the
+  frame sees, to pick one.
+
+What the frame does now (`GET /now`) and the buttons for it (`POST /do`) need a
+frame with firmware that has them (`kameno-app/src/upload.rs`); with older
+firmware the app leaves them out, and groups of games too.
 
 No Java of its own: zgui's prebuilt `ZguiActivity` loads the Rust library.
 

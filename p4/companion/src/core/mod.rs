@@ -57,7 +57,7 @@ impl Frame {
 pub enum FileKind {
     /// Any image the app can decode; sent as a JPEG.
     Photo,
-    /// Game Boy, NES, or GBA ROM, sent as is.
+    /// Game Boy, NES or GBA ROM, or PICO-8 cart, sent as is.
     Rom,
     /// A signed Kameno update (`kameno-update.bin`).
     Firmware,
@@ -71,10 +71,14 @@ pub enum FileKind {
 
 impl FileKind {
     pub fn of(name: &str) -> Option<Self> {
+        // A PICO-8 cart is a picture too.
+        if name.to_ascii_lowercase().ends_with(".p8.png") {
+            return Some(FileKind::Rom);
+        }
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
         match ext.as_str() {
             "jpg" | "jpeg" | "png" | "webp" | "gif" => Some(FileKind::Photo),
-            "gb" | "gbc" | "nes" | "gba" => Some(FileKind::Rom),
+            "gb" | "gbc" | "nes" | "gba" | "p8" => Some(FileKind::Rom),
             "bin" => Some(FileKind::Firmware),
             "mp3" => Some(FileKind::Music),
             "txt" => Some(FileKind::Recipe),
@@ -93,6 +97,7 @@ mod tests {
         assert_eq!(FileKind::of("IMG_1.JPG"), Some(FileKind::Photo));
         assert_eq!(FileKind::of("smb3.nes"), Some(FileKind::Rom));
         assert_eq!(FileKind::of("pokemon.gba"), Some(FileKind::Rom));
+        assert_eq!(FileKind::of("Celeste.P8.png"), Some(FileKind::Rom));
         assert_eq!(FileKind::of("kameno-update.bin"), Some(FileKind::Firmware));
         assert_eq!(FileKind::of("Song.MP3"), Some(FileKind::Music));
         assert_eq!(FileKind::of("Pancakes.TXT"), Some(FileKind::Recipe));

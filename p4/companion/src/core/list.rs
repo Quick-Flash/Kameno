@@ -2,15 +2,17 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-//! Playlists (`.m3u` in `MUSIC`) and albums (`.album` in `PHOTOS`): text
-//! files that name files in their folder, one path a line, so one song or
-//! photo can be in many. The frame reads them the same way (`read_lines`
+//! Playlists (`.m3u` in `MUSIC`), albums (`.album` in `PHOTOS`) and game
+//! groups (`.group` in `ROMS`): text files that name files in their folder,
+//! one path a line, so one song, photo or game can be in many. The frame reads them the same way (`read_lines`
 //! in `kameno-app`'s `files`).
 
 /// A playlist's extension.
 pub const PLAYLIST: &str = ".m3u";
 /// An album's extension.
 pub const ALBUM: &str = ".album";
+/// A game group's extension.
+pub const GROUP: &str = ".group";
 /// Longest list file name the frame lists (its folder names hold 32).
 const NAME_MAX: usize = 32;
 

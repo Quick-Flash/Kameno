@@ -144,7 +144,8 @@ fn recipe(from: &str) -> Result<(), String> {
             let dir = std::env::temp_dir();
             scan::download(&dir, |_| {})?;
             let start = std::time::Instant::now();
-            let text = scan::read(&dir, &photo::open(from, &bytes)?)?;
+            let (rows, _) = scan::read(&dir, &photo::open(from, &bytes)?)?;
+            let text = rows.iter().map(|r| format!("{}\n", r.text)).collect::<String>();
             println!("{text}\n({:?})\n", start.elapsed());
             sort::sort(&text, true)
         } else {
