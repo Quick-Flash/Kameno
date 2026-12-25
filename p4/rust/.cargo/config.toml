@@ -13,7 +13,7 @@ target = "riscv32imafc-unknown-none-elf"
 [env]
 # Put the emulator hot paths in RAM: see kameno-p4/rwtext_hook.x.
 ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
-# Core 0's stack is what the statics leave over, and it uses up to 23 KB:
+# Core 0's stack is what the statics leave over, and it uses up to 19 KB:
 # with 22.8 KB the frame froze once, likely from this. Fail the build instead.
 ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = "26000"
 # Bounded allocation time: the default searches a list of every free piece,
@@ -27,6 +27,9 @@ kameno = "build -p kameno-p4 --release -Zbuild-std=core,alloc"
 rescue = "build -p kameno-rescue --release -Zbuild-std=core,alloc"
 
 [target.riscv32imafc-unknown-none-elf]
+# The cores also have the bit manipulation (Zba, Zbb, Zbs) and small code (Zcb)
+# instructions, tried one by one on chip v3.2. They run in order, as Rocket's.
+rustflags = ["-C", "target-feature=+zba,+zbb,+zbs,+zcb", "-Z", "tune-cpu=rocket"]
 # Flash over the "USB" port (USB-Serial-JTAG). Logs and panics are on UART0:
 # /dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00 (CH343,
 # 115200 8N1). The protocol link (protocol_ping.py) uses the JTAG port too.

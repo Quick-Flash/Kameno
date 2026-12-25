@@ -290,6 +290,12 @@ out into separate functions, undoing that. If a future upstream change adds
 more call sites to any of these, re-check with `nm` before assuming they're
 still covered.
 
+## Urgent tasks (Kameno)
+
+`raw/mod.rs`: `make_urgent`, `TaskHeader::urgent`, the `URGENT` queue and
+`run_one_from`. Both workers look at that queue first, so the display's task
+does not wait behind a long poll of a game. Test: `tests/smp_urgent.rs`.
+
 ## Verification checklist for a version bump
 
 1. `diff -rq` the new upstream release against this project's *unpatched*

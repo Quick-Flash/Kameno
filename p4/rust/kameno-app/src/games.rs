@@ -302,6 +302,20 @@ pub fn running_rom() -> Option<(GameSystem, SaveName)> {
     })
 }
 
+/// Await a future in a stack frame of its own. Inlined into the task, all the
+/// emulators' frames add up to 20 KB, most of core 0's stack, for each poll.
+macro_rules! apart {
+    ($future:expr) => {{
+        let mut future = core::pin::pin!($future);
+        core::future::poll_fn(|cx| poll_apart(future.as_mut(), cx)).await
+    }};
+}
+
+#[inline(never)]
+fn poll_apart<F: Future>(future: core::pin::Pin<&mut F>, cx: &mut core::task::Context<'_>) -> core::task::Poll<F::Output> {
+    future.poll(cx)
+}
+
 #[embassy_executor::task]
 async fn emulator() {
     // SAFETY: this is the sole owner of emulator state. The driver and
@@ -328,16 +342,16 @@ async fn emulator() {
         PLAYING.store(true, Ordering::Release);
         ROM_NAME.lock(|name| name.set(save.map(|save| (system, save))));
         let started = match system {
-            GameSystem::Nes => crate::nes::run(rom, &mut audio, show, save).await.map_err(|error| match error {
+            GameSystem::Nes => apart!(crate::nes::run(rom, &mut audio, show, save)).map_err(|error| match error {
                 crate::nes::StartError::NoMemory => warn!("nes: not started: out of memory"),
                 crate::nes::StartError::Init(e) => warn!("nes: cartridge rejected: {:?}", e),
             }),
-            GameSystem::GameBoy => crate::gameboy::run(rom, &mut audio, show, save).await.map_err(|e| warn!("gb: not started: {:?}", e)),
-            GameSystem::Pico8 => crate::pico8::run(rom, &mut audio, show, save).await.map_err(|error| match error {
+            GameSystem::GameBoy => apart!(crate::gameboy::run(rom, &mut audio, show, save)).map_err(|e| warn!("gb: not started: {:?}", e)),
+            GameSystem::Pico8 => apart!(crate::pico8::run(rom, &mut audio, show, save)).map_err(|error| match error {
                 crate::pico8::StartError::NoMemory => warn!("pico8: not started: out of memory"),
                 crate::pico8::StartError::BadCart(reason) => warn!("pico8: cartridge rejected: {:?}", reason),
             }),
-            GameSystem::Gba => crate::gba::run(rom, tail, bios, &mut audio, show, save).await.map_err(|error| match error {
+            GameSystem::Gba => apart!(crate::gba::run(rom, tail, bios, &mut audio, show, save)).map_err(|error| match error {
                 crate::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
                 crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
             }),

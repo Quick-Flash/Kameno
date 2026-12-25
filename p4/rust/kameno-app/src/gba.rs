@@ -5,6 +5,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 
 use embassy_futures::yield_now;
+use embassy_time::{Duration, with_timeout};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use alloc::boxed::Box;
@@ -106,9 +107,11 @@ fn draw_lines(job: &mut FrameRenderer, first: usize, picture: &mut platform::gfx
     let last = first + LINES_PER_POLL;
     let Some(out) = picture.pixels_mut().get_mut(first * ENLARGED_LINE..last * ENLARGED_LINE) else { return };
     let mut doubler = platform::dma::Doubler::new(out);
-    let mut lines = [0u32; LINE / 2 * LINES_PER_COPY];
+    let mut lines = [platform::pie::Pixels([0; 8]); LINE / 8 * LINES_PER_COPY];
     for first in (first..last).step_by(LINES_PER_COPY) {
-        job.render_lines_rgb565(first..first + LINES_PER_COPY, &mut lines);
+        for (line, row) in (first..).zip(lines.chunks_exact_mut(LINE / 8)) {
+            row.copy_from_slice(job.render_row(line));
+        }
         doubler.push(&lines, LINE);
     }
 }
@@ -186,8 +189,8 @@ async fn renderer(id: usize) {
             {
                 let stage = |i: usize| kameno_gba::video::STAGE_CYCLES[i].swap(0, Ordering::Relaxed) / 300;
                 info!(
-                    "gba renderer stages per frame (instructions): objects {} text {} affine {} composition {} bitmaps {}",
-                    stage(0), stage(1), stage(2), stage(3), stage(4)
+                    "gba renderer stages per frame (instructions): objects {} the rest {}",
+                    stage(0), stage(1)
                 );
             }
             stats = (0, 0, 0);
@@ -201,6 +204,10 @@ async fn renderer(id: usize) {
 pub static PICTURES: crate::pictures::Pictures = crate::pictures::Pictures::with_count(2 + RENDERERS);
 
 struct Rom(PsramBuf);
+
+/// How long after a frame's start emulation waits for a renderer: less than
+/// the 16.7 ms that a frame's sound lasts.
+const RENDERER_WAIT_US: u64 = 15_000;
 
 /// The emulator with its internal work RAM in the session region.
 type Machine = GameBoyAdvance<Rom, crate::session::GbaIwram>;
@@ -290,14 +297,15 @@ fn render_bench(machine: &mut Machine, frame: u32) {
         while machine.run(SLICE_CYCLES) != RunResult::FrameReady {}
         machine.hand_off_frame(&mut job);
     }
-    let mut out = alloc::vec![0u32; (WIDTH * HEIGHT / 2) as usize];
     // Past the profiler's warm-up, so a `pc-profile` build samples this.
     FRAMES.store(u32::MAX / 2, Ordering::Relaxed);
     for round in 0..15 {
         let start = platform::now_us();
         let (cycles, retired) = counters();
         for _ in 0..100 {
-            job.render_lines_rgb565(0..HEIGHT as usize, &mut out);
+            for line in 0..HEIGHT as usize {
+                core::hint::black_box(job.render_row(line));
+            }
         }
         let (cycles_after, retired_after) = counters();
         info!(
@@ -613,7 +621,11 @@ pub async fn run(
     if let Some(frame) = option_env!("KAMENO_GBA_RENDER_BENCH").and_then(|frame| frame.parse().ok()) {
         render_bench(&mut machine, frame);
     }
+    let mut paced = None;
     loop {
+        if !crate::games::game_visible() {
+            paced = None;
+        }
         if let Some(name) = &save
             && !crate::games::game_visible()
         {
@@ -622,6 +634,7 @@ pub async fn run(
         if !crate::games::wait_for_game(output).await {
             break;
         }
+        paced.get_or_insert_with(platform::dma::Paced::new);
 
         let frame = FRAMES.load(Ordering::Relaxed);
         let keys = BUTTONS.load(Ordering::Relaxed) | crate::game_controls::pressed_with_shoulders()
@@ -675,9 +688,16 @@ pub async fn run(
         // unless it looks the same as the last one drawn (often more than
         // half the frames): that picture stays on screen.
         if option_env!("KAMENO_GBA_NO_RENDER").is_none() && machine.picture_changed() {
-            // If both renderers are busy, this frame is not drawn: emulation never waits for them. Video
-            // memory written meanwhile reaches them with their next frames.
-            if let Some((id, mut job)) = idle_renderers.pop().or_else(|| RENDER_DONE.try_receive().ok()) {
+            // If both renderers are busy, wait for one, but not past the time
+            // that a slow frame takes: the sound must not run out. Failing
+            // that, this frame is not drawn. Video memory written meanwhile
+            // reaches them with their next frames.
+            let mut idle = idle_renderers.pop().or_else(|| RENDER_DONE.try_receive().ok());
+            if idle.is_none() {
+                let left = RENDERER_WAIT_US.saturating_sub(platform::now_us().wrapping_sub(start));
+                idle = with_timeout(Duration::from_micros(left), RENDER_DONE.receive()).await.ok();
+            }
+            if let Some((id, mut job)) = idle {
                 let handoff_start = platform::now_us();
                 machine.hand_off_frame(&mut job);
                 handoff_us += platform::now_us().wrapping_sub(handoff_start);

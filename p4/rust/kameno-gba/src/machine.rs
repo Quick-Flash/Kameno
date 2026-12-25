@@ -15,7 +15,7 @@ use crate::ram::{Ram, Words, word_bytes, zeroed_words};
 use crate::rtc::{self, Rtc};
 use crate::save::{Save, SaveType};
 use crate::timer::Timer;
-use crate::video::{FrameRenderer, Gpu, GpuMemoryMappedIO, RenderMode, WindowFlags};
+use crate::video::{FrameRenderer, Gpu, GpuMemoryMappedIO, RenderMode};
 
 pub const BIOS_SIZE: usize = 0x4000;
 pub const MAX_ROM_SIZE: usize = 32 * 1024 * 1024;
@@ -934,7 +934,25 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         }
         let (mut from, mut to) = (transfer.source, transfer.destination);
         self.ticks += 2;
-        for unit in 0..units {
+        // Per-line effects from a table in work RAM, thousands of units a
+        // frame (Final Fantasy VI): the time is counted once.
+        let table = !fifo && from >> 24 <= 3;
+        if table {
+            let cost = |access| self.bus_cycles(from, access, word) + self.bus_cycles(to, access, word);
+            self.ticks += cost(MemoryAccess::NonSeq) + (units - 1) * cost(MemoryAccess::Seq);
+            for _ in 0..units {
+                // The word around it; halfwords count twice in the latch.
+                let value = if from >> 24 == 2 { self.ewram.read_32(from) } else { self.iwram.read_32(from) };
+                self.dma_latch = if word { value } else { (value >> ((from & 2) * 8) & 0xffff) * 0x1_0001 };
+                self.video.regs.write(to & 0x3fe, self.dma_latch as u16);
+                if word {
+                    self.video.regs.write((to + 2) & 0x3fe, (self.dma_latch >> 16) as u16);
+                }
+                from = from.wrapping_add(source_step);
+                to = to.wrapping_add(destination_step);
+            }
+        }
+        for unit in 0..if table { 0 } else { units } {
             let access = if unit == 0 { MemoryAccess::NonSeq } else { MemoryAccess::Seq };
             self.dma_latch = if word {
                 self.load_32(from, access)
@@ -1232,67 +1250,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                     self.batch_break = true;
                 }
             }
-            0x008..=0x00e => self.video.regs.bgcnt[(offset as usize - 8) / 2].write(value),
-            0x010..=0x01e => {
-                let bg = (offset as usize - 0x10) / 4;
-                let scroll = if offset & 2 == 0 {
-                    &mut self.video.regs.bg_hofs
-                } else {
-                    &mut self.video.regs.bg_vofs
-                };
-                scroll[bg] = value & 0x01ff;
-            }
-            0x020..=0x03e => {
-                let bg = &mut self.video.regs.bg_aff[(offset as usize - 0x20) / 16];
-                match offset & 0xf {
-                    0 => bg.pa = value as i16,
-                    2 => bg.pb = value as i16,
-                    4 => bg.pc = value as i16,
-                    6 => bg.pd = value as i16,
-                    reg => {
-                        let (reference, internal) = if reg < 12 {
-                            (&mut bg.x, &mut bg.internal_x)
-                        } else {
-                            (&mut bg.y, &mut bg.internal_y)
-                        };
-                        let combined = if reg & 2 == 0 {
-                            (*reference & !0xffff) | i32::from(value)
-                        } else {
-                            let high = (i32::from(value & 0x0fff) << 20) >> 4;
-                            (*reference & 0xffff) | high
-                        };
-                        (*reference, *internal) = (combined, combined);
-                    }
-                }
-            }
-            0x040 | 0x042 => {
-                let window = if offset == 0x040 {
-                    &mut self.video.regs.win0
-                } else {
-                    &mut self.video.regs.win1
-                };
-                [window.right, window.left] = value.to_le_bytes();
-            }
-            0x044 | 0x046 => {
-                let window = if offset == 0x044 {
-                    &mut self.video.regs.win0
-                } else {
-                    &mut self.video.regs.win1
-                };
-                [window.bottom, window.top] = value.to_le_bytes();
-            }
-            0x048 => {
-                self.video.regs.win0.flags = WindowFlags::from_bits_truncate(value & 0xff);
-                self.video.regs.win1.flags = WindowFlags::from_bits_truncate(value >> 8);
-            }
-            0x04a => {
-                self.video.regs.winout_flags = WindowFlags::from_bits_truncate(value & 0xff);
-                self.video.regs.winobj_flags = WindowFlags::from_bits_truncate(value >> 8);
-            }
-            0x04c => self.video.regs.mosaic.0 = value,
-            0x050 => self.video.regs.bldcnt.write(value),
-            0x052 => self.video.regs.bldalpha.write(value),
-            0x054 => self.video.regs.bldy = (value & 31).min(16),
+            0x008..=0x054 => self.video.regs.write(offset, value),
             0x060..=0x0a6 => {
                 self.catch_up_audio();
                 self.audio.write(address & !1, value);
@@ -1322,6 +1280,11 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 let index = ((offset - 0x100) / 4) as usize;
                 if offset & 2 == 0 && !self.timers[index].enabled() {
                     self.timers[index].set_reload(value);
+                    return;
+                }
+                // Off and staying off: flash routines do this for every byte.
+                if offset & 2 != 0 && !self.timers[index].enabled() && value & 0x80 == 0 {
+                    self.timers[index].set_control(index, value);
                     return;
                 }
                 let next_timer = self.next_timer;
@@ -1404,6 +1367,17 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             }
             #[cfg(feature = "jit")]
             self.code.write_range(destination, bytes);
+            return;
+        }
+        // From nowhere to nowhere (Super Mario Advance 4 follows an empty
+        // pointer for a second, 18,000 words a frame): only time passes.
+        // Not across a cartridge burst's end, which costs more (`bus_cycles`).
+        let nowhere = |addr: u32| addr >> 24 >= 16 && (addr & 0x1_ffff) + count * width <= 0x2_0000;
+        if !fill && nowhere(source) && nowhere(destination) {
+            self.ticks += self.bus_cycles(source, NonSeq, word)
+                + self.bus_cycles(destination, NonSeq, word)
+                + (count - 1) * (self.bus_cycles(source, Seq, word) + self.bus_cycles(destination, Seq, word));
+            self.effects = self.effects.wrapping_add(count);
             return;
         }
         // Work RAM to work RAM or video memory, each side inside one
@@ -2133,6 +2107,29 @@ mod tests {
             let exact = f64::from(y).atan2(f64::from(x)) / core::f64::consts::TAU * 65536.0;
             let error = f64::from(arc_tan2(x, y).wrapping_sub(exact.round() as i32 as u16) as i16);
             assert!(error.abs() < 16.0, "{x} {y}: {error}");
+        }
+    }
+
+    /// The shortcut for a copy between addresses without memory takes the
+    /// time that the copy does, which a burst's end still goes through.
+    #[test]
+    fn copies_to_nowhere_only_take_time() {
+        for (source, words) in [(0xeb01_1afc, 0x30), (0xeb01_ff40, 0x30), (0xeb01_ff40, 0x38), (0x4600_0000, 8)] {
+            for (number, width) in [(0x0c, 4), (0x0b, 2)] {
+                let mut machine = GameBoyAdvance::new([0u32; 0xc0 / 4], Boot::Cartridge).unwrap();
+                let bus = &mut machine.cpu.bus;
+                let mut registers = [0; 15];
+                registers[..3].copy_from_slice(&[source, 0x46c0_56c0, words]);
+                let (ticks, effects) = (bus.ticks, bus.effects);
+                assert!(bus.firmware_call(number, &mut registers));
+                let mut expected = 1; // the call itself
+                for index in 0..words {
+                    let access = if index == 0 { MemoryAccess::NonSeq } else { MemoryAccess::Seq };
+                    expected += bus.bus_cycles(source + index * width, access, width == 4)
+                        + bus.bus_cycles(0x46c0_56c0 + index * width, access, width == 4);
+                }
+                assert_eq!((bus.ticks - ticks, bus.effects - effects), (expected, words), "{source:x} {words} {width}");
+            }
         }
     }
 

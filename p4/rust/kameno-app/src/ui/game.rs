@@ -254,7 +254,7 @@ impl Screen {
                 let picture_height = (crate::gba::HEIGHT as f32 * SCALE) as u32;
                 let (x, y) = (((1024 - picture_width) / 2) & !1, ((600 - picture_height) / 2) & !1);
                 let Some((generation, _)) = crate::gba::PICTURES
-                    .blit_latest_blended(&mut fb, x, y, SCALE / crate::gba::ENLARGED as f32, &[])
+                    .blit_next_blended(&mut fb, x, y, SCALE / crate::gba::ENLARGED as f32, &[])
                     .await
                 else {
                     Timer::after(Duration::from_millis(2)).await;
@@ -309,7 +309,7 @@ impl Screen {
                 }
                 let blit_start = platform::now_us();
                 let Some((generation, blended)) = crate::gba::PICTURES
-                    .blit_latest_blended(&mut fb, picture_x, 0, SCALE / crate::gba::ENLARGED as f32, &blends.0[..blends.1])
+                    .blit_next_blended(&mut fb, picture_x, 0, SCALE / crate::gba::ENLARGED as f32, &blends.0[..blends.1])
                     .await
                 else {
                     Timer::after(Duration::from_millis(2)).await;

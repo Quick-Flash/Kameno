@@ -394,9 +394,8 @@ impl FrameBuffer<'_> {
     }
 
     /// [`Self::blit_scaled_offloaded`], then blend `blends` over the result.
-    /// False if the blit or a blend was rejected. The scale yields while
-    /// the PPA runs; the blends run on the PPA too (the CPU if it refuses),
-    /// waited for inline.
+    /// False if the blit or a blend was rejected. Other tasks run while the
+    /// PPA does it all (the CPU blends if the PPA refuses).
     pub async fn blit_scaled_blended_offloaded(
         &mut self,
         image: &crate::gfx::Image,
@@ -405,32 +404,30 @@ impl FrameBuffer<'_> {
         scale: f32,
         blends: &[Blend],
     ) -> bool {
-        if self.stride != usize::from(self.width) || blends.len() > 8 {
+        if self.stride != usize::from(self.width) || blends.len() > crate::dma::BLENDS {
             return false;
         }
+        let (width, height) = (u32::from(self.width), u32::from(self.height));
+        // SAFETY: the caller's foregrounds stay untouched meanwhile, and only
+        // the scale below writes the frame buffer.
+        let queued = unsafe { crate::dma::blend_queue(blends, &mut self.pixels[..], (width, height)) };
         let start = crate::now_us();
         let scaled = self.blit_region_scaled_async(image, crate::gfx::Region::whole(image), x, y, scale).await;
         let blended_at = crate::now_us();
         PPA_SCALE_US.fetch_add(blended_at.wrapping_sub(start) as u32, Ordering::Relaxed);
-        let (width, height) = (u32::from(self.width), u32::from(self.height));
-        let mut ok = scaled;
-        for blend in blends.iter().take_while(|_| scaled) {
-            let fg_size = (blend.fg_pic_w, blend.y + blend.h);
-            // SAFETY: the caller's foreground stays untouched meanwhile.
-            let hardware = unsafe {
-                crate::dma::blend_half_keyed(
-                    blend.fg, fg_size, blend.fg_x, blend.y, &mut self.pixels[..], (width, height), blend.x, blend.y, blend.w, blend.h,
-                )
-            };
-            if hardware {
-                continue;
-            }
-            // SAFETY: the caller's blocks lie inside their pictures.
-            let pixels = unsafe { blend.fg.add((blend.y * blend.fg_pic_w) as usize) };
-            let fg = crate::gfx::Foreground { pixels, pic_w: blend.fg_pic_w, x: blend.fg_x, w: blend.w, h: blend.h };
-            // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
-            ok &= unsafe { crate::gfx::blend_half_keyed_raw(self.pixels.as_mut_ptr(), width, height, blend.x, blend.y, fg) };
+        if !scaled {
+            return false;
         }
+        let ok = match queued {
+            Some(job) => job.wait().await,
+            None => blends.iter().all(|blend| {
+                // SAFETY: the caller's blocks lie inside their pictures.
+                let pixels = unsafe { blend.fg.add((blend.y * blend.fg_pic_w) as usize) };
+                let fg = crate::gfx::Foreground { pixels, pic_w: blend.fg_pic_w, x: blend.fg_x, w: blend.w, h: blend.h };
+                // SAFETY: `pixels` is the whole frame buffer, exclusively borrowed.
+                unsafe { crate::gfx::blend_half_keyed_raw(self.pixels.as_mut_ptr(), width, height, blend.x, blend.y, fg) }
+            }),
+        };
         PPA_BLEND_US.fetch_add(crate::now_us().wrapping_sub(blended_at) as u32, Ordering::Relaxed);
         ok
     }

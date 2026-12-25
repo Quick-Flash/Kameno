@@ -23,6 +23,7 @@ pub mod heap;
 pub mod hosted;
 pub mod jpeg;
 pub mod logger;
+mod mem;
 pub mod net;
 pub mod offload;
 pub mod ota;
@@ -35,6 +36,8 @@ pub mod time;
 pub mod touch;
 pub mod usb;
 pub mod wifi;
+
+pub use kameno_pie as pie;
 
 mod task_runtime_hooks;
 

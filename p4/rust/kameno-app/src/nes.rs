@@ -246,9 +246,9 @@ async fn scanline_worker() {
     }
 }
 
-/// This frame's audio as stereo i16 (the core hands it over once a frame).
-static FRAME_AUDIO: Mutex<CriticalSectionRawMutex, RefCell<([i16; 2048], usize)>> =
-    Mutex::new(RefCell::new(([0; 2048], 0)));
+/// This frame's audio, 8-bit mono (the core hands it over once a frame).
+static FRAME_AUDIO: Mutex<CriticalSectionRawMutex, RefCell<([u8; 1024], usize)>> =
+    Mutex::new(RefCell::new(([0; 1024], 0)));
 
 struct P4NesHost {
     rom: PsramBuf,
@@ -360,12 +360,9 @@ impl Host for P4NesHost {
     fn audio(&mut self, samples: &[u8]) {
         FRAME_AUDIO.lock(|a| {
             let (buf, len) = &mut *a.borrow_mut();
-            for &s in samples {
-                let Some(pair) = buf.get_mut(*len..*len + 2) else { break };
-                let v = (i16::from(s) - 128) << 7;
-                pair[0] = v;
-                pair[1] = v;
-                *len += 2;
+            for (to, from) in buf.iter_mut().skip(*len).zip(samples) {
+                *to = *from;
+                *len += 1;
             }
         });
     }
@@ -507,12 +504,11 @@ pub async fn run(
 
         let n = FRAME_AUDIO.lock(|a| {
             let (buf, len) = &mut *a.borrow_mut();
-            let n = *len;
-            if let (Some(d), Some(s)) = (samples.get_mut(..n), buf.get(..n)) {
-                d.copy_from_slice(s);
+            // As stereo.
+            for (pair, &s) in samples.as_chunks_mut::<2>().0.iter_mut().zip(buf.iter().take(*len)) {
+                *pair = [(i16::from(s) - 128) << 7; 2];
             }
-            *len = 0;
-            n
+            core::mem::take(len) * 2
         });
         if audio.play_frame(samples.get_mut(..n).unwrap_or(&mut []), start, frame_us).await.is_err() {
             warn!("nes: audio write failed");

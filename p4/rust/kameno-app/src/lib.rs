@@ -59,6 +59,9 @@ static EXECUTOR1: StaticCell<Executor> = StaticCell::new();
 
 /// Worker entry for `core`, called once per core after `platform::init`.
 pub fn core_entry(core: u32) -> ! {
+    platform::pie::enable();
+    #[cfg(feature = "bench")]
+    info!("BENCH vector loops, core {core}: {} results wrong", platform::pie::selftest());
     if core == 0 {
         info!("core 0 worker starting");
         platform::watch_for_freezes();

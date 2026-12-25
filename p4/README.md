@@ -25,6 +25,7 @@ p4/
     app-image/ update-sign/  update image checks and signing (host-tested)
     hid-gamepad/ frame-beacon/ frame-settings/ frame-video/ image-meta/  (host-tested)
     kameno-gba/ kameno-pico8/  emulators
+    kameno-pie/            pixel loops on the P4's vector instructions
   companion/               the Android app (zgui): see its README
   updater/                 web page that sends the newest build to a frame;
                            app/: the app's downloads (Settings > App)

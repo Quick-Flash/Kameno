@@ -1517,6 +1517,7 @@ version = "0.1.0"
 dependencies = [
  "bitfield",
  "bitflags 2.13.2",
+ "kameno-pie",
  "lz4_flex",
 ]
 
@@ -1562,6 +1563,10 @@ dependencies = [
  "zune-core",
  "zune-png",
 ]
+
+[[package]]
+name = "kameno-pie"
+version = "0.1.0"
 
 [[package]]
 name = "kameno-protocol"
@@ -1828,6 +1833,7 @@ dependencies = [
  "esp-hal",
  "esp-println",
  "hid-gamepad",
+ "kameno-pie",
  "log",
  "scaled-jpeg",
  "sdio",

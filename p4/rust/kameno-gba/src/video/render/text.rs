@@ -11,6 +11,7 @@ use super::super::consts::*;
 use super::super::{LineRegisters, Palette, PixelFormat, Renderer, SCREEN_BLOCK_SIZE};
 use super::{ViewPort, utils};
 use crate::arm7tdmi::memory::BusIO;
+use kameno_pie::{CLEAR, Line, Tile4, Tiles};
 
 impl Renderer {
     pub(in super::super) fn render_reg_bg(&mut self, bg: usize) {
@@ -165,6 +166,11 @@ fn text_bg_line(regs: &LineRegisters, vram: &[u8], palette: &Palette, bg: usize,
 pub(in super::super) struct Covered(pub(in super::super) [u32; 8]);
 
 impl Covered {
+    /// Whether every pixel of the line is in it.
+    pub(in super::super) fn full(&self) -> bool {
+        self.0[..7].iter().all(|&w| w == u32::MAX) && self.0[7] & 0xffff == 0xffff
+    }
+
     pub(in super::super) fn new() -> Self {
         Covered([0; 8])
     }
@@ -179,7 +185,7 @@ impl Covered {
 
     /// Mark `bits` (8 pixels from `x`).
     #[inline(always)]
-    fn set(&mut self, x: usize, bits: u32) {
+    pub(in super::super) fn set(&mut self, x: usize, bits: u32) {
         let (word, shift) = (x >> 5, x & 31);
         self.0[word & 7] |= bits << shift;
         if shift > 24 {
@@ -187,20 +193,25 @@ impl Covered {
         }
     }
 
-    /// Whether every pixel of the line is painted.
-    pub(in super::super) fn full(&self) -> bool {
-        self.0[..7].iter().all(|&w| w == u32::MAX) && self.0[7] & 0xffff == 0xffff
+    /// Mark those of `other` too.
+    pub(in super::super) fn add(&mut self, other: &Self) {
+        self.0.iter_mut().zip(other.0).for_each(|(all, more)| *all |= more);
+    }
+
+    /// Call `f` with each marked pixel, left to right.
+    #[inline(always)]
+    pub(in super::super) fn each(&self, mut f: impl FnMut(usize)) {
+        for (word, &bits) in self.0.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                f(word * 32 + bits.trailing_zeros() as usize);
+                bits &= bits - 1;
+            }
+        }
     }
 }
 
-/// Where [`text_bg_behind`] draws.
-pub(in super::super) trait Paint {
-    /// Up to 8 pixels from `x`: those set in `todo` (never 0) get
-    /// `color(0..8)`. Bits of pixels off the line are clear.
-    fn tile(&mut self, x: usize, todo: u32, color: impl Fn(usize) -> u16);
-}
-
-/// Video RAM as words, for [`text_bg_behind`]. `None` if the allocator did
+/// Video RAM as words, for [`text_bg_tiles`]. `None` if the allocator did
 /// not align it (it does, but the types don't say so).
 pub(in super::super) fn vram_words(vram: &[u8]) -> Option<&[u32; VIDEO_RAM_SIZE / 4]> {
     // SAFETY: any four bytes are a `u32`.
@@ -208,26 +219,20 @@ pub(in super::super) fn vram_words(vram: &[u8]) -> Option<&[u32; VIDEO_RAM_SIZE 
     words.first_chunk()
 }
 
-/// Text background `bg` on screen line `line` (no horizontal mosaic), less
-/// the pixels in `closed`: its opaque pixels go to `out`. Returns which they
-/// were. Tiles closed entirely are not fetched.
-///
-/// The ESP32-P4 shapes this: it has no instruction to find a set bit, and
-/// reading a word from bytes takes it eleven.
-#[inline(always)]
-pub(in super::super) fn text_bg_behind(
+/// Text background `bg` on screen line `line` (no horizontal mosaic), into
+/// `out`. Returns the pixel of `out` that is the screen's first, or `None` if
+/// nothing shows.
+pub(in super::super) fn text_bg_tiles(
     regs: &LineRegisters,
     vram: &[u32; VIDEO_RAM_SIZE / 4],
     palette: &Palette,
     bg: usize,
     line: u32,
-    closed: &Covered,
-    out: &mut impl Paint,
-) -> Covered {
+    out: &mut Tiles,
+) -> Option<usize> {
     // Neither maps nor tiles reach the end of video RAM: masking the index
     // changes nothing, and saves the bounds check.
     let word = |address: usize| u32::from_le(vram[address >> 2 & (VIDEO_RAM_SIZE / 4 - 1)]);
-    let mut seen = Covered::new();
     let control = &regs.bgcnt[bg];
     let (width, height) = control.size_regular();
     let char_base = control.char_block() as usize;
@@ -236,177 +241,213 @@ pub(in super::super) fn text_bg_behind(
     let block_row = (y >> 8) * (width >> 8);
     let map_row = (control.screen_block() + block_row * SCREEN_BLOCK_SIZE + y / 8 % 32 * 64) as usize;
     let hofs = u32::from(regs.bg_hofs[bg]) & (width - 1);
-
-    // The tile's first pixel may be left of the screen: `x` runs 8 ahead.
-    let first = (hofs % 8) as usize;
-    let mut column = (hofs / 8) as usize;
     let columns = (width / 8 - 1) as usize;
-    // A map entry known to have nothing on this line: backgrounds in front
-    // are mostly the same empty tile.
-    let mut blank = u32::MAX;
-    let mut x = 8 - first;
-    while x < DISPLAY_WIDTH + 8 {
+    let first = (hofs / 8) as usize;
+    let [banks, whole] = &*palette.looked_up;
+    let banks = banks.as_chunks::<16>().0;
+    // SAFETY: as many halves as the words have; any two bytes are a `u16`.
+    let halves = unsafe { &*core::ptr::from_ref(vram).cast::<[u16; VIDEO_RAM_SIZE / 2]>() };
+    let map_row = map_row / 2;
+    let entry = |at: usize| {
         // Screen blocks are laid out left to right, then top to bottom.
-        let address = map_row + (column >> 5) * SCREEN_BLOCK_SIZE as usize + (column & 31) * 2;
-        let entry = word(address) >> ((address & 2) * 8) & 0xffff;
-        column = (column + 1) & columns;
-        let end = x;
-        x += 8;
-        if entry == blank {
-            continue;
-        }
-        // Screen position, and the tile's pixels cut off on either side.
-        let (at, cut) = if end < 8 { (0, 8 - end) } else { (end - 8, 0) };
-        let count = (end - at).min(DISPLAY_WIDTH - at);
-        let open = !closed.bits(at) & ((1 << count) - 1);
-        if open == 0 {
-            continue;
-        }
-        let entry_bits = entry;
-        let entry = TileMapEntry(entry as u16);
-        let row = if entry.y_flip() { 7 - y % 8 } else { y % 8 } as usize;
-        let tile = entry.tile_index() as usize;
-        match format {
-            PixelFormat::BPP4 => {
-                let mut packed = word(char_base + tile * 32 + row * 4);
-                if packed == 0 {
-                    blank = entry_bits;
-                    continue;
-                }
-                if entry.x_flip() {
-                    // Reverse bytes, then exchange the two pixels in each byte.
-                    packed = packed.swap_bytes();
-                    packed = ((packed & 0x0f0f_0f0f) << 4) | ((packed & 0xf0f0_f0f0) >> 4);
-                }
-                packed >>= cut * 4;
-                // One bit per nonzero nibble, gathered to bits 0..8.
-                let mut opaque = (packed | packed >> 1 | packed >> 2 | packed >> 3) & 0x1111_1111;
-                opaque = (opaque | opaque >> 3) & 0x0303_0303;
-                opaque = (opaque | opaque >> 6) & 0x000f_000f;
-                opaque |= opaque >> 12;
-                let todo = opaque & open;
-                if todo != 0 {
-                    let bank = palette.bank(usize::from(entry.palette_bank()));
-                    out.tile(at, todo, |i| bank[(packed >> (i * 4) & 15) as usize] & 0x7fff);
-                    seen.set(at, todo);
-                }
-            }
-            PixelFormat::BPP8 => {
-                let start = char_base + tile * 64 + row * 8;
-                let (mut low, mut high) = (word(start), word(start + 4));
-                if low | high == 0 {
-                    blank = entry_bits;
-                    continue;
-                }
-                if entry.x_flip() {
-                    (low, high) = (high.swap_bytes(), low.swap_bytes());
-                }
-                paint_indices(low, high, cut, at, open, palette, &mut seen, out);
-            }
-        }
-    }
-    seen
-}
-
-/// Eight 8bpp pixels, less the first `cut`, at `at`: the opaque ones that are
-/// `open` go to `out` and `seen`.
-#[inline(always)]
-#[expect(clippy::too_many_arguments)]
-fn paint_indices(low: u32, high: u32, cut: usize, at: usize, open: u32, palette: &Palette, seen: &mut Covered, out: &mut impl Paint) {
-    // One bit per nonzero byte.
-    let opaque = |word: u32| {
-        let bits = (((word & 0x7f7f_7f7f) + 0x7f7f_7f7f | word) & 0x8080_8080) >> 7;
-        (bits | bits >> 7 | bits >> 14 | bits >> 21) & 15
+        let column = (first + at) & columns;
+        let index = map_row + (column >> 5) * (SCREEN_BLOCK_SIZE as usize / 2) + (column & 31);
+        TileMapEntry(u16::from_le(halves[index & (VIDEO_RAM_SIZE / 2 - 1)]))
     };
-    let todo = (opaque(low) | opaque(high) << 4) >> cut & open;
-    if todo != 0 {
-        out.tile(at, todo, |i| {
-            let i = i + cut;
-            let half = if i < 4 { low } else { high };
-            palette.color((half >> (i % 4 * 8) & 0xff) as usize)
-        });
-        seen.set(at, todo);
+    // 7 - y is y with its three bits turned over.
+    let row_of = |entry: &TileMapEntry| ((y ^ u32::from(entry.y_flip()).wrapping_neg()) & 7) as usize;
+    let mut any = 0;
+    match format {
+        PixelFormat::BPP4 => {
+            let tiles = core::array::from_fn(|at| {
+                let entry = entry(at);
+                let mut pixels = word(char_base + entry.tile_index() as usize * 32 + row_of(&entry) * 4);
+                any |= pixels;
+                if entry.x_flip() && pixels != 0 {
+                    // Reverse bytes, then exchange the two pixels in each byte.
+                    pixels = pixels.swap_bytes();
+                    pixels = ((pixels & 0x0f0f_0f0f) << 4) | ((pixels & 0xf0f0_f0f0) >> 4);
+                }
+                Tile4 { pixels, colors: &banks[usize::from(entry.palette_bank()) & 15] }
+            });
+            if any == 0 {
+                return None;
+            }
+            kameno_pie::tiles4(out, &tiles);
+        }
+        PixelFormat::BPP8 => {
+            let tiles = core::array::from_fn(|at| {
+                let entry = entry(at);
+                let start = char_base + entry.tile_index() as usize * 64 + row_of(&entry) * 8;
+                let (low, high) = (word(start), word(start + 4));
+                any |= low | high;
+                if entry.x_flip() { [high.swap_bytes(), low.swap_bytes()] } else { [low, high] }
+            });
+            if any == 0 {
+                return None;
+            }
+            kameno_pie::tiles8(out, &tiles, whole);
+        }
     }
+    Some((hofs % 8) as usize)
 }
 
-/// As [`text_bg_behind`], for a rotated and scaled background (2 or 3),
-/// whose mosaic is not drawn. Not inline: the text backgrounds' loops around
-/// it get slower.
-#[inline(never)]
-pub(in super::super) fn affine_bg_behind(
+/// One bit per nonzero nibble, in bits 0..8; higher bits are unspecified.
+#[inline(always)]
+pub(super) fn opaque_nibbles(packed: u32) -> u32 {
+    let mut opaque = (packed | packed >> 1 | packed >> 2 | packed >> 3) & 0x1111_1111;
+    opaque = (opaque | opaque >> 3) & 0x0303_0303;
+    opaque = (opaque | opaque >> 6) & 0x000f_000f;
+    opaque | opaque >> 12
+}
+
+/// One bit per nonzero byte.
+#[inline(always)]
+pub(super) fn opaque_bytes(word: u32) -> u32 {
+    let bits = (((word & 0x7f7f_7f7f) + 0x7f7f_7f7f | word) & 0x8080_8080) >> 7;
+    (bits | bits >> 7 | bits >> 14 | bits >> 21) & 15
+}
+
+/// The part of `pixels` where a coordinate, `at` (in 1/256) at pixel 0 and
+/// `step` more at each, is in `0..size`.
+pub(super) fn within(pixels: core::ops::Range<i32>, at: i32, step: i32, size: i32) -> core::ops::Range<i32> {
+    let last = (size << 8) - 1;
+    // A falling coordinate rises when counted from the other side.
+    let (at, step) = if step < 0 { (last - at, -step) } else { (at, step) };
+    if at > last || step == 0 && at < 0 {
+        return 0..0;
+    }
+    if step == 0 {
+        return pixels;
+    }
+    let first = ((-at).max(0) + step - 1) / step;
+    // Not past the end, however far off the map that is.
+    pixels.start.max(first.min(pixels.end))..pixels.end.min((last - at) / step + 1)
+}
+
+/// As [`text_bg_tiles`], for a rotated and scaled background (2 or 3), whose
+/// mosaic is not drawn.
+pub(in super::super) fn affine_bg_tiles(
     regs: &LineRegisters,
     vram: &[u32; VIDEO_RAM_SIZE / 4],
     palette: &Palette,
     bg: usize,
-    closed: &Covered,
-    out: &mut impl Paint,
-) -> Covered {
+    out: &mut Tiles,
+) -> usize {
     // As there: the mask only saves the bounds check.
     let word = |address: usize| u32::from_le(vram[address >> 2 & (VIDEO_RAM_SIZE / 4 - 1)]);
-    let byte = |address: usize| (word(address) >> (address % 4 * 8)) as u8;
-    let mut seen = Covered::new();
+    // SAFETY: as many bytes as the words have; any byte is a `u8`.
+    let bytes = unsafe { &*core::ptr::from_ref(vram).cast::<[u8; VIDEO_RAM_SIZE]>() };
+    let byte = |address: usize| bytes[address & (VIDEO_RAM_SIZE - 1)];
     let (control, affine) = (&regs.bgcnt[bg], &regs.bg_aff[bg & 1]);
     let (map, tiles) = (control.screen_block() as usize, control.char_block() as usize);
     let size = 128i32 << control.size;
     let (step_x, step_y) = (i32::from(affine.pa), i32::from(affine.pc));
-    let (mut at_x, mut at_y) = (affine.internal_x, affine.internal_y);
-    let outside = |at: i32| at & !(size - 1) != 0 && !control.affine_wraparound;
+    let (at_x, at_y) = (affine.internal_x, affine.internal_y);
+    let whole = &palette.looked_up[1];
     if (step_x, step_y) == (0x100, 0) {
         // Neither turned nor scaled, as most title pictures: whole tiles.
-        let (left, ty) = (at_x >> 8, at_y >> 8);
-        if outside(ty) {
-            return seen;
-        }
-        let ty = (ty & (size - 1)) as usize;
-        let first = (left & 7) as usize;
-        for column in 0..=DISPLAY_WIDTH / 8 {
-            let tx = (left & !7) + column as i32 * 8;
-            let (at, cut) = if column == 0 { (0, first) } else { (column * 8 - first, 0) };
-            if outside(tx) || at >= DISPLAY_WIDTH {
-                continue;
+        let outside = |at: i32| at & !(size - 1) != 0 && !control.affine_wraparound;
+        let (left, y) = (at_x >> 8, at_y >> 8);
+        let ty = (y & (size - 1)) as usize;
+        let rows = core::array::from_fn(|column| {
+            let x = (left & !7) + column as i32 * 8;
+            if outside(x) || outside(y) {
+                return [0; 2];
             }
-            let count = (8 - cut).min(DISPLAY_WIDTH - at);
-            let open = !closed.bits(at) & ((1 << count) - 1);
-            if open == 0 {
-                continue;
-            }
-            let tile = usize::from(byte(map + ty / 8 * (size as usize / 8) + (tx & (size - 1)) as usize / 8));
+            let tile = usize::from(byte(map + ty / 8 * (size as usize / 8) + (x & (size - 1)) as usize / 8));
             let row = tiles + tile * 64 + ty % 8 * 8;
-            let (low, high) = (word(row), word(row + 4));
-            if low | high != 0 {
-                paint_indices(low, high, cut, at, open, palette, &mut seen, out);
-            }
-        }
-        return seen;
+            [word(row), word(row + 4)]
+        });
+        kameno_pie::tiles8(out, &rows, whole);
+        return (left & 7) as usize;
     }
-    for x in (0..DISPLAY_WIDTH).step_by(8) {
-        let open = !closed.bits(x) & 0xff;
-        let mut indices = [0; 8];
-        let mut todo = 0;
-        if open != 0 {
-            let (mut at_x, mut at_y) = (at_x, at_y);
-            for (i, index) in indices.iter_mut().enumerate() {
-                let (tx, ty) = (at_x >> 8, at_y >> 8);
-                at_x += step_x;
-                at_y += step_y;
-                if outside(tx | ty) {
-                    continue;
-                }
-                let (tx, ty) = ((tx & (size - 1)) as usize, (ty & (size - 1)) as usize);
-                let tile = usize::from(byte(map + ty / 8 * (size as usize / 8) + tx / 8));
-                *index = byte(tiles + tile * 64 + ty % 8 * 8 + tx % 8);
-                todo |= u32::from(*index != 0) << i;
-            }
-            todo &= open;
+    // The pixels on the map, unless it repeats: found once, not at each.
+    let mut on_map = 0..DISPLAY_WIDTH as i32;
+    if !control.affine_wraparound {
+        on_map = within(within(on_map, at_x, step_x, size), at_y, step_y, size);
+    }
+    // Both fit: maps and tiles start in the first 64 KiB.
+    let (Some(map), Some(tiles)) = (bytes.get(map..).and_then(|b| b.first_chunk::<0x4000>()), bytes.get(tiles..).and_then(|b| b.first_chunk::<0x4000>()))
+    else {
+        return 0;
+    };
+    // Pixels off the map stay 0, which is clear. Their colors are looked up
+    // together at the end.
+    let mut rows = [[0u32; 2]; 31];
+    // SAFETY: as many bytes as the words have; any bytes are words.
+    let indices = unsafe { &mut *core::ptr::from_mut(&mut rows).cast::<[u8; 31 * 8]>() };
+    // The coordinates with the map's size at the top, where they wrap: the
+    // upper bits are the tile, the three below them the pixel in it.
+    let columns = 4 + u32::from(control.size);
+    let (to_top, tile, pixel) = (21 - columns, 32 - columns, 29 - columns);
+    let place = |at: i32, step: i32| ((at + on_map.start * step) as u32) << to_top;
+    let (mut x, mut y) = (place(at_x, step_x), place(at_y, step_y));
+    let (step_x, step_y) = ((step_x << to_top) as u32, (step_y << to_top) as u32);
+    // The entry last read and its tile: enlarged, many pixels share one.
+    let (mut last, mut pixels) = (u32::MAX, 0);
+    for index in indices.get_mut(on_map.start as usize..on_map.end.max(on_map.start) as usize).unwrap_or_default() {
+        let entry = (y >> tile) << columns | x >> tile;
+        if entry != last {
+            last = entry;
+            pixels = usize::from(map[entry as usize & 0x3fff]) << 6;
         }
-        at_x += step_x * 8;
-        at_y += step_y * 8;
-        if todo != 0 {
-            out.tile(x, todo, |i| palette.color(usize::from(indices[i & 7])));
-            seen.set(x, todo);
+        *index = tiles[pixels & 0x3fc0 | ((y >> pixel & 7) << 3 | x >> pixel & 7) as usize];
+        (x, y) = (x.wrapping_add(step_x), y.wrapping_add(step_y));
+    }
+    kameno_pie::tiles8(out, &rows, whole);
+    0
+}
+
+/// As [`text_bg_tiles`], for the full-screen picture of modes 3 to 5, on
+/// background 2. Its mosaic is not drawn.
+pub(in super::super) fn bitmap_tiles(regs: &LineRegisters, vram: &[u32; VIDEO_RAM_SIZE / 4], palette: &Palette, out: &mut Tiles) -> usize {
+    // As there: the mask only saves the bounds check.
+    let word = |address: usize| u32::from_le(vram[address >> 2 & (VIDEO_RAM_SIZE / 4 - 1)]);
+    let whole = &palette.looked_up[1];
+    let mode = regs.dispcnt.mode;
+    let (width, height) = if mode == 5 { (160, 128) } else { (DISPLAY_WIDTH as i32, DISPLAY_HEIGHT as i32) };
+    let page = if mode != 3 && regs.dispcnt.display_frame_select != 0 { 0xa000 } else { 0 };
+    let affine = &regs.bg_aff[0];
+    let (step_x, step_y) = (i32::from(affine.pa), i32::from(affine.pc));
+    let (start_x, start_y) = (affine.internal_x, affine.internal_y);
+    if mode == 4 && (step_x, step_y, start_x >> 8) == (0x100, 0, 0) && (0..height).contains(&(start_y >> 8)) {
+        // Neither turned nor scaled nor moved sideways, and all of it shown.
+        let row = page + (start_y >> 8) as usize * DISPLAY_WIDTH;
+        let rows = core::array::from_fn(|at| if at < 30 { [word(row + at * 8), word(row + at * 8 + 4)] } else { [0; 2] });
+        kameno_pie::tiles8(out, &rows, whole);
+        return 0;
+    }
+    let wraps = regs.bgcnt[2].affine_wraparound;
+    let mut shown = 0..DISPLAY_WIDTH as i32;
+    if !wraps {
+        shown = within(within(shown, start_x, step_x, width), start_y, step_y, height);
+    }
+    for (at, out) in (0..).zip(kameno_pie::flat_mut(line_of(out))) {
+        *out = CLEAR;
+        if !shown.contains(&at) {
+            continue;
+        }
+        let (mut tx, mut ty) = ((start_x + at * step_x) >> 8, (start_y + at * step_y) >> 8);
+        if wraps {
+            (tx, ty) = (tx.rem_euclid(width), ty.rem_euclid(height));
+        }
+        let pixel = (ty * width + tx) as usize;
+        if mode == 4 {
+            let address = page + pixel;
+            *out = whole[(word(address) >> (address % 4 * 8) & 0xff) as usize] as u16;
+        } else {
+            let address = page + pixel * 2;
+            *out = (word(address) >> (address % 4 * 8)) as u16 & 0x7fff;
         }
     }
-    seen
+    0
+}
+
+/// The first 240 pixels of `tiles`.
+fn line_of(tiles: &mut Tiles) -> &mut Line {
+    let [line @ .., _] = tiles;
+    line
 }
 
 /// VRAM reads for the background fetches. Character data past the end of

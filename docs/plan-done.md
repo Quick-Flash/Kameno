@@ -1218,3 +1218,88 @@ full speed):
 - `affine_bg_behind` stays out of line: inlined, it made mode 0 10 % slower.
 - Bench builds count their button script from each game's start. Before, only
   the first game after a reset was played, the others stayed at their titles.
+
+## Super Mario Advance 4 and Mario Kart (2026-12-24)
+
+- Super Mario Advance 4 stood still for a second before its menu: it follows
+  an empty pointer and has the BIOS copy 18,000 words a frame from nowhere to
+  nowhere, each through the whole bus. `copy_firmware` counts their time now.
+  Its flash routines also set up an unused timer around every byte: a timer
+  that is off and stays off costs nothing. 18.6 ms a frame, now 7.4, and 1.4 s
+  of silence is gone.
+- Mario Kart draws a turning background, turned objects and see-through layers
+  at once. All of these are faster, for every game:
+  - The pixels of a background or object that are on its map come from one
+    division a line (`within` in `render/text.rs`), not a test at each.
+  - Objects that are not turned are drawn a tile at a time.
+  - Which pixels show an object, or are in the object window, are bits
+    (`obj_shown`, `obj_window`): the line of objects is never cleared, and
+    composing visits only pixels with an object.
+- Both cores share emulating, drawing and the display, so a picture is skipped
+  when these three need over 33 ms together, not when drawing alone does.
+- One way to draw slowly is left, `layer_scanline`: for horizontal mosaic, and
+  for the tests, which compare the fast paths with it.
+- The full-screen pictures of modes 3 to 5 go through the fast path too: the
+  intro of Advance Wars skipped 45 of 300 pictures, now 15.
+- Final Fantasy VI writes line registers by DMA from work RAM on every line,
+  3000 units a frame. `dma_registers` counts their time once: up to 17.2 ms a
+  frame, now 15.9.
+- Tried on the board, without gain: the text background loop in internal RAM
+  (0 %), and the backgrounds' 64 KB of video memory in internal RAM (2.4 %).
+- The same source can draw 6 % slower on the board after an unrelated change,
+  with equal instruction counts: only where the code lands differs.
+
+### Whole lines on the vector unit (2026-12-25)
+
+Count pictures by "new pictures presented", not by 300 less "not drawn": one
+drawn too late never reaches the panel. By that, in play with the controls
+shown, before and after: Final Fantasy VI 46 and 58 a second, Mario Kart 46
+and 59.7.
+
+- `kameno-pie` has the pixel loops on the P4's vector instructions (PIE), each
+  with a plain twin for the PC and the tests; `bench` builds compare them on
+  both cores at boot. The compiler knows neither the instructions nor the
+  registers: they are numbers in `asm!`, each block loads all it uses, and no
+  interrupt handler may use them. The numbers are those of chip v3; Espressif's
+  `xespv2p2-valid.s` (in its LLVM) is right, its `.td` also lists older ones.
+- `compose_scanline` lays a line's layers back to front, eight pixels at a
+  time, with windows as masks. It replaces both former fast paths.
+- The display's blends start from the interrupt that ends the scale, and its
+  task goes before others (`make_urgent`): 9.7 ms a picture, was 11.3.
+- `memcpy`, `memmove` and `memset` were the ROM's byte loops. `mem.x` points
+  them at `platform-p4/src/mem.rs`.
+- `dma::Paced`: the picture scaler's DMA made cache misses take three times as
+  long (650 cycles, 210 without). It now leaves gaps while a GBA game shows:
+  emulation 17.0 ms, now 16.2, no gaps in the sound, and a picture takes 14 ms
+  to display instead of 10. At a lower rate it would not fit a frame.
+- Emulation runs at 3 to 4 cycles an instruction, all of it waiting for
+  memory, half for translated code. Drawing runs at 2, from the pipeline.
+- The cores have the bit manipulation (Zba, Zbb, Zbs) and small code (Zcb)
+  instructions, but the target does not say so. With them on
+  (`.cargo/config.toml`), scheduled for an in-order core, and as one codegen
+  unit: drawing 8 % faster, 50 KB less code, and 10 KB more stack for core 0.
+- `compose_scanline` keeps the layer under each pixel only from the first
+  effect to the last, and never for see-through objects alone: one object
+  shows at a pixel, so what it covers is a plain background. A fade of all
+  layers is done once, on the finished line.
+- Objects mark their pixels by priority as they are drawn; sorting them for
+  each line took a third of its time.
+- When both renderers are busy the emulator waits for one, up to 15 ms into
+  its frame, before it gives up on a picture.
+- The display shows the oldest picture it has not shown, not the newest: of
+  two done at nearly the same time the first was lost. One done after a later
+  one is now counted as superseded too.
+- Mario Kart's missed pictures were in its "Choose a game" menu (23 ms to
+  draw), not in the races: turned objects took about 45 instructions a pixel,
+  most of them moving values between registers and the stack. Their loop is
+  now a function of its own (`AffineRow::draw`). With a shorter tile fetch,
+  Mario Kart draws 5 % faster. All 32 games, 38 s each: 8 pictures of 64,200
+  frames not drawn and 28 late (before: 13 and 138).
+- The emulators' futures were inlined into one task: 20 KB of stack for each
+  poll. `poll_apart` gives each a frame of its own: at most 18.3 KB of core 0's
+  stack is used, was 22.3.
+- Without gain: a higher bus priority for the caches (AXI QoS); vectors for
+  the coordinates of turned backgrounds, which wait for memory; not drawing
+  what is behind a background that covers the line, which is rare. The
+  caches' autoload, which would fetch the next line ahead, faults within
+  seconds.

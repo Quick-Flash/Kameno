@@ -8,4 +8,7 @@ fn main() {
     println!("cargo:rerun-if-changed=rwtext_hook.x");
     // linkall.x must be the last linker script.
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+    // Except this one, which changes symbols that it sets.
+    println!("cargo:rerun-if-changed=mem.x");
+    println!("cargo:rustc-link-arg=-Tmem.x");
 }

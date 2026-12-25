@@ -239,7 +239,7 @@ fn main() -> Result<(), Error> {
         }
     }
     #[cfg(feature = "render-profile")]
-    eprintln!("render stages (objects, text backgrounds, affine backgrounds, composition, bitmaps): {:?}", kameno_gba::video::STAGE_CYCLES);
+    eprintln!("render stages (objects, the rest): {:?}", kameno_gba::video::STAGE_CYCLES);
     eprintln!("{frames} frames in {:?}, {} guest cycles", start.elapsed(), machine.cycles());
     eprintln!("{:#x?}", machine.cpu_status());
     #[cfg(feature = "jit")]

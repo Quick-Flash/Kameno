@@ -24,7 +24,7 @@ use core::cell::RefCell;
 use core::future::poll_fn;
 use core::ops::Deref;
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering, compiler_fence};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering, compiler_fence};
 use core::task::Poll;
 
 use critical_section::Mutex;
@@ -40,7 +40,8 @@ use esp_hal::interrupt::{InterruptHandler, Priority, bind_handler};
 use esp_hal::peripherals::{DMA2D, Interrupt, DMA2D_RX_CH0, DMA2D_TX_CH0, DMA_AXI_CH0, PPA};
 use esp_hal::ppa::srm::Srm;
 
-use crate::board::EspError;
+use crate::board::{Blend, EspError};
+use crate::pie::{Pixels, double_line};
 
 /// Descriptors per side in one batch.
 const MAX_DESC: usize = 256;
@@ -732,11 +733,15 @@ const DSCR_RGB565: u32 = 3;
 static SRM_WAKER: AtomicWaker = AtomicWaker::new();
 
 /// The SRM's receive channel finished or failed: wake the waiting task, and
-/// mask the interrupt (the raw status stays set for `SrmJob::poll`).
+/// mask the interrupt (the raw status stays set for `srm_poll`).
+/// Blends queued behind the scale start here.
 #[esp_hal::ram]
 extern "C" fn srm_done() {
     // SAFETY: zero is a valid value (every interrupt masked).
     DMA2D::regs().in_int_ena_ch(SRM_CH).write(|w| unsafe { w.bits(0) });
+    if srm_poll() == Some(true) {
+        blend_next(QUEUED);
+    }
     SRM_WAKER.wake();
 }
 
@@ -772,6 +777,23 @@ fn srm_channels_reset() {
     }
 }
 
+/// The SRM's transfer: `Some(true)` when done, `Some(false)` on a hardware error.
+fn srm_poll() -> Option<bool> {
+    let dma = DMA2D::regs();
+    let ppa = PPA::regs();
+    let rx = dma.in_int_raw_ch(SRM_CH).read();
+    let tx = dma.out_int_raw_ch(SRM_CH).read();
+    if rx.in_dscr_err_ch_int_raw().bit()
+        || rx.in_err_eof_ch_int_raw().bit()
+        || rx.in_dscr_empty_ch_int_raw().bit()
+        || tx.out_dscr_err_ch_int_raw().bit()
+        || ppa.srm_param_err_st().read().bits() != 0
+    {
+        return Some(false);
+    }
+    rx.in_suc_eof_ch_int_raw().bit().then_some(true)
+}
+
 /// An SRM transfer in flight. Holds the engine (the `Srm` owns the PPA and
 /// both channels); dropping it stops the channels and gives the engine back.
 struct SrmJob {
@@ -780,30 +802,13 @@ struct SrmJob {
 }
 
 impl SrmJob {
-    /// `Some(true)` when done, `Some(false)` on a hardware error.
-    fn poll(&self) -> Option<bool> {
-        let dma = DMA2D::regs();
-        let ppa = PPA::regs();
-        let rx = dma.in_int_raw_ch(SRM_CH).read();
-        let tx = dma.out_int_raw_ch(SRM_CH).read();
-        if rx.in_dscr_err_ch_int_raw().bit()
-            || rx.in_err_eof_ch_int_raw().bit()
-            || rx.in_dscr_empty_ch_int_raw().bit()
-            || tx.out_dscr_err_ch_int_raw().bit()
-            || ppa.srm_param_err_st().read().bits() != 0
-        {
-            return Some(false);
-        }
-        rx.in_suc_eof_ch_int_raw().bit().then_some(true)
-    }
-
     /// Wait for the transfer, yielding to other tasks, then make the
     /// destination visible to the CPU.
     async fn wait(self) -> bool {
         let done = poll_fn(|cx| {
             // Register first, so a finish between the poll and the sleep wakes us.
             SRM_WAKER.register(cx.waker());
-            self.poll().map_or(Poll::Pending, Poll::Ready)
+            srm_poll().map_or(Poll::Pending, Poll::Ready)
         });
         let ok = with_timeout(Duration::from_micros(TIMEOUT_US), done).await.unwrap_or(false);
         self.finish(ok)
@@ -812,7 +817,7 @@ impl SrmJob {
     fn wait_blocking(self) -> bool {
         let t0 = crate::now_us();
         let ok = loop {
-            match self.poll() {
+            match srm_poll() {
                 Some(ok) => break ok,
                 None if crate::now_us().wrapping_sub(t0) >= TIMEOUT_US => break false,
                 None => core::hint::spin_loop(),
@@ -1057,6 +1062,7 @@ pub fn install(axi: DMA_AXI_CH0<'static>, ppa: PPA<'static>, srm_tx: DMA2D_TX_CH
         *SRM.borrow_ref_mut(cs) = Some(Srm::new(ppa, srm_tx, srm_rx));
     });
     bind_handler(Interrupt::DMA2D_IN_CH0, InterruptHandler::new(srm_done, Priority::Priority1));
+    bind_handler(Interrupt::DMA2D_IN_CH1, InterruptHandler::new(blend_done, Priority::Priority1));
 }
 
 /// The PPA blend engine's DMA2D channels: background in, foreground in,
@@ -1069,14 +1075,26 @@ const BLEND_BG_TRIGGER: u8 = 2;
 const BLEND_FG_TRIGGER: u8 = 3;
 const BLEND_RGB565: u8 = 2;
 
+/// Most blends queued behind one scale: the GBA controls take 7.
+pub(crate) const BLENDS: usize = 8;
+
+/// The blend queue is free, or a task is filling it or done with it.
+const IDLE: usize = usize::MAX;
+/// Blends wait for the scale. Below it, the index of the running one.
+const QUEUED: usize = BLENDS;
+const DONE: usize = BLENDS + 1;
+const FAILED: usize = BLENDS + 2;
+static BLEND_STATE: AtomicUsize = AtomicUsize::new(IDLE);
 static BLEND_BUSY: AtomicBool = AtomicBool::new(false);
+static BLEND_WAKER: AtomicWaker = AtomicWaker::new();
 
-/// Blend descriptors (background, foreground, output), alone in their
-/// cache lines.
+/// The queued blends' descriptors (background, foreground, output), alone in
+/// their cache lines, and their number.
 #[repr(C, align(128))]
-struct BlendDescs([[u32; 6]; 3]);
-static mut BLEND_DESCS: BlendDescs = BlendDescs([[0; 6]; 3]);
+struct BlendQueue([[[u32; 6]; 3]; BLENDS], usize);
+static mut BLEND_QUEUE: BlendQueue = BlendQueue([[[0; 6]; 3]; BLENDS], 0);
 
+#[esp_hal::ram]
 fn blend_channels_reset() {
     let dma = DMA2D::regs();
     for ch in [BLEND_BG_CH, BLEND_FG_CH] {
@@ -1107,54 +1125,55 @@ fn blend_channels_reset() {
     unsafe { dma.in_int_clr_ch(BLEND_RX_CH).write(|w| w.bits(u32::MAX)) };
 }
 
-/// Holds the blend engine; dropping it stops the channels and frees it.
-struct BlendJob;
+/// If the queue is still at `from`, start its next blend, or wake the task
+/// after the last. Called by the interrupts that end a scale or a blend: no
+/// task has to run in between, as each could wait for a core a few
+/// milliseconds.
+#[esp_hal::ram]
+fn blend_next(from: usize) {
+    critical_section::with(|_| {
+        if BLEND_STATE.load(Ordering::Acquire) != from {
+            return;
+        }
+        let next = if from == QUEUED { 0 } else { from + 1 };
+        // SAFETY: from `QUEUED` on, nothing changes the queue until its job
+        // is dropped, which takes this critical section.
+        let queue = unsafe { &*(&raw const BLEND_QUEUE) };
+        let Some(descs) = queue.0[..queue.1].get(next) else {
+            BLEND_STATE.store(DONE, Ordering::Release);
+            BLEND_WAKER.wake();
+            return;
+        };
+        BLEND_STATE.store(next, Ordering::Release);
+        blend_start(descs);
+    });
+}
 
-impl Drop for BlendJob {
-    fn drop(&mut self) {
-        PPA::regs().blend_trans_mode().modify(|_, w| w.blend_en().clear_bit());
-        blend_channels_reset();
-        BLEND_BUSY.store(false, Ordering::Release);
+/// The running blend finished or failed.
+#[esp_hal::ram]
+extern "C" fn blend_done() {
+    let dma = DMA2D::regs();
+    // SAFETY: zero is a valid value (every interrupt masked).
+    dma.in_int_ena_ch(BLEND_RX_CH).write(|w| unsafe { w.bits(0) });
+    let ok = dma.in_int_raw_ch(BLEND_RX_CH).read().in_suc_eof_ch_int_raw().bit();
+    let running = BLEND_STATE.load(Ordering::Acquire);
+    if running >= BLENDS {
+        return;
+    }
+    if ok {
+        blend_next(running);
+    } else {
+        BLEND_STATE.store(FAILED, Ordering::Release);
+        BLEND_WAKER.wake();
     }
 }
 
-/// Blend the `w x h` block at `fg_x, fg_y` of the RGB565 picture `fg`
-/// (`fg_size`) at half opacity over the block at `x, y` of `dst`
-/// (`dst_size`, whose rows must be whole cache lines), in place, on the
-/// PPA, waiting for it on the CPU (a few hundred microseconds). Black
-/// foreground pixels leave `dst` as it is. False if the PPA cannot do it;
-/// nothing was drawn then.
-///
-/// # Safety
-///
-/// `fg` must point to `fg_size.0 * fg_size.1` live pixels that stay
-/// untouched until this returns.
-pub(crate) unsafe fn blend_half_keyed(
-    fg: *const u16, fg_size: (u32, u32), fg_x: u32, fg_y: u32, dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, w: u32, h: u32,
-) -> bool {
-    let (fw, fh) = fg_size;
-    let (dw, dh) = dst_size;
-    if w == 0 || h == 0 || [fw, fh, dw, dh].iter().any(|&v| v > 0x3fff) || fg_x + w > fw || fg_y + h > fh || x + w > dw || y + h > dh {
-        return false;
-    }
-    let (fg_addr, fg_bytes) = (fg as usize, (fw * fh * 2) as usize);
-    let row_bytes = dw as usize * 2;
-    if dst.len() < (dw * dh) as usize || row_bytes % LINE != 0 || dst.as_ptr() as usize % LINE != 0 {
-        return false;
-    }
-    // Only the block's rows of `dst` change.
-    let dst_addr = dst.as_mut_ptr() as usize;
-    let (rows_addr, rows_bytes) = (dst_addr + y as usize * row_bytes, h as usize * row_bytes);
-    if !dma_range(fg_addr, fg_bytes) || !dma_range(rows_addr, rows_bytes) {
-        return false;
-    }
-    if BLEND_BUSY.swap(true, Ordering::Acquire) {
-        return false;
-    }
-    let job = BlendJob;
+/// Start the PPA on one blend's descriptors.
+fn blend_start(descs: &[[u32; 6]; 3]) {
     blend_channels_reset();
     let dma = DMA2D::regs();
     let ppa = PPA::regs();
+    let (w, h) = (descs[0][0] >> 14 & 0x3fff, descs[0][0] & 0x3fff);
     ppa.blend_trans_mode().modify(|_, w| w.blend_rst().set_bit());
     ppa.blend_trans_mode().modify(|_, w| w.blend_rst().clear_bit());
     // SAFETY: every field written takes the values given (as ESP-IDF's
@@ -1199,35 +1218,19 @@ pub(crate) unsafe fn blend_half_keyed(
         ppa.ck_bg_high().write(|w| w.bits(0));
         ppa.ck_default().write(|w| w.bits(0));
     }
-    const DMA2D_MODE: u32 = 1 << 29;
-    const EOF: u32 = 1 << 30;
-    const OWNER: u32 = 1 << 31;
-    let descriptor = |buffer: usize, pic: (u32, u32), offset: (u32, u32)| {
-        [h | (w << 14) | DMA2D_MODE | EOF | OWNER, pic.1 | (pic.0 << 14) | (DSCR_RGB565 << 28), offset.1 | (offset.0 << 14), buffer as u32, 0, 0]
-    };
-    // SAFETY: only this job (it holds `BLEND_BUSY`) uses the descriptors,
-    // and the hardware is idle.
-    let descs = unsafe { &mut *(&raw mut BLEND_DESCS) };
-    descs.0 = [
-        descriptor(dst_addr, dst_size, (x, y)),
-        descriptor(fg_addr, fg_size, (fg_x, fg_y)),
-        descriptor(dst_addr, dst_size, (x, y)),
-    ];
-    // SAFETY: the buffers stay untouched until the job ends and the
-    // descriptors are alone in their cache lines; writing back only makes
-    // memory current.
+    // SAFETY: the descriptors address buffers that stay valid until the
+    // job is dropped (`blend_queue`).
     unsafe {
-        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(fg_addr as *const u8, fg_bytes)).writeback();
-        DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(rows_addr as *const u8, rows_bytes)).writeback();
-        DmaAlignedMut::new_unchecked(&mut descs.0).writeback();
+        dma.out_link_addr_ch(BLEND_BG_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs[0] as u32));
+        dma.out_link_addr_ch(BLEND_FG_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs[1] as u32));
+        dma.in_link_addr_ch(BLEND_RX_CH).write(|w| w.inlink_addr_ch().bits(&raw const descs[2] as u32));
     }
-    compiler_fence(Ordering::SeqCst);
-    // SAFETY: the descriptors address valid buffers, as above.
-    unsafe {
-        dma.out_link_addr_ch(BLEND_BG_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs.0[0] as u32));
-        dma.out_link_addr_ch(BLEND_FG_CH).write(|w| w.outlink_addr_ch().bits(&raw const descs.0[1] as u32));
-        dma.in_link_addr_ch(BLEND_RX_CH).write(|w| w.inlink_addr_ch().bits(&raw const descs.0[2] as u32));
-    }
+    dma.in_int_ena_ch(BLEND_RX_CH).write(|w| {
+        w.in_suc_eof_ch_int_ena().set_bit();
+        w.in_err_eof_ch_int_ena().set_bit();
+        w.in_dscr_err_ch_int_ena().set_bit();
+        w.in_dscr_empty_ch_int_ena().set_bit()
+    });
     dma.out_link_conf_ch(BLEND_BG_CH).modify(|_, w| w.outlink_start_ch().set_bit());
     dma.out_link_conf_ch(BLEND_FG_CH).modify(|_, w| w.outlink_start_ch().set_bit());
     dma.in_link_conf_ch(BLEND_RX_CH).modify(|_, w| w.inlink_start_ch().set_bit());
@@ -1239,29 +1242,103 @@ pub(crate) unsafe fn blend_half_keyed(
         w.blend_en().set_bit()
     });
     ppa.blend_trans_mode().modify(|_, w| w.update().set_bit());
+}
 
-    // Spin: yielding would hand the core to a task that may keep it for a
-    // whole frame.
-    let start = crate::now_us();
-    let ok = loop {
-        let rx = dma.in_int_raw_ch(BLEND_RX_CH).read();
-        let errors = [BLEND_BG_CH, BLEND_FG_CH].iter().any(|&ch| dma.out_int_raw_ch(ch).read().out_dscr_err_ch_int_raw().bit());
-        if errors || rx.in_dscr_err_ch_int_raw().bit() || rx.in_err_eof_ch_int_raw().bit() || rx.in_dscr_empty_ch_int_raw().bit() {
-            break false;
+/// Blends queued behind the next scale. Dropping it stops them.
+pub(crate) struct BlendJob {
+    /// The rows they change.
+    rows: (usize, usize),
+}
+
+impl BlendJob {
+    /// Once the scale is done: wait for the blends. False if one failed.
+    pub(crate) async fn wait(self) -> bool {
+        let done = poll_fn(|cx| {
+            // Register first, so a finish between the check and the sleep
+            // wakes us.
+            BLEND_WAKER.register(cx.waker());
+            match BLEND_STATE.load(Ordering::Acquire) {
+                DONE => Poll::Ready(true),
+                FAILED => Poll::Ready(false),
+                _ => Poll::Pending,
+            }
+        });
+        let ok = with_timeout(Duration::from_micros(TIMEOUT_US), done).await.unwrap_or(false);
+        let (addr, bytes) = self.rows;
+        drop(self);
+        // SAFETY: the rows are whole cache lines (`blend_queue`), and the DMA
+        // is done with them.
+        unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(addr as *const u8, bytes)).invalidate() };
+        ok
+    }
+}
+
+impl Drop for BlendJob {
+    fn drop(&mut self) {
+        critical_section::with(|_| {
+            BLEND_STATE.store(IDLE, Ordering::Release);
+            // SAFETY: zero is a valid value (every interrupt masked).
+            DMA2D::regs().in_int_ena_ch(BLEND_RX_CH).write(|w| unsafe { w.bits(0) });
+            PPA::regs().blend_trans_mode().modify(|_, w| w.blend_en().clear_bit());
+            blend_channels_reset();
+        });
+        BLEND_BUSY.store(false, Ordering::Release);
+    }
+}
+
+/// Queue `blends` over `dst` (`dst_size`, whose rows must be whole cache
+/// lines) behind the scale started next, which must write `dst`'s caches
+/// back ([`srm_start`] does). None if the PPA cannot do them.
+///
+/// # Safety
+///
+/// The foregrounds are live pictures; they and `dst` stay untouched, but for
+/// that scale, until the job is dropped.
+pub(crate) unsafe fn blend_queue(blends: &[Blend], dst: &mut [u16], dst_size: (u32, u32)) -> Option<BlendJob> {
+    let (dw, dh) = dst_size;
+    let (dst_addr, row_bytes) = (dst.as_mut_ptr() as usize, dw as usize * 2);
+    if blends.is_empty() || blends.len() > BLENDS || dw > 0x3fff || dh > 0x3fff || dst.len() < (dw * dh) as usize {
+        return None;
+    }
+    if row_bytes % LINE != 0 || dst_addr % LINE != 0 || !dma_range(dst_addr, dh as usize * row_bytes) {
+        return None;
+    }
+    for b in blends {
+        let (fw, fh) = (b.fg_pic_w, b.y + b.h);
+        if b.w == 0 || b.h == 0 || fw > 0x3fff || b.fg_x + b.w > fw || b.x + b.w > dw || fh > dh {
+            return None;
         }
-        if rx.in_suc_eof_ch_int_raw().bit() {
-            break true;
+        if !dma_range(b.fg as usize, (fw * fh * 2) as usize) {
+            return None;
         }
-        if crate::now_us().wrapping_sub(start) >= TIMEOUT_US {
-            break false;
+    }
+    if BLEND_BUSY.swap(true, Ordering::Acquire) {
+        return None;
+    }
+    const DMA2D_MODE: u32 = 1 << 29;
+    const EOF: u32 = 1 << 30;
+    const OWNER: u32 = 1 << 31;
+    // SAFETY: `BLEND_BUSY` is held and the state is `IDLE`: nothing else
+    // uses the queue.
+    let queue = unsafe { &mut *(&raw mut BLEND_QUEUE) };
+    queue.1 = blends.len();
+    for (descs, b) in queue.0.iter_mut().zip(blends) {
+        let (size, pic) = (b.h | (b.w << 14) | DMA2D_MODE | EOF | OWNER, |w: u32, h: u32| h | (w << 14) | (DSCR_RGB565 << 28));
+        let below = [size, pic(dw, dh), b.y | (b.x << 14), dst_addr as u32, 0, 0];
+        let above = [size, pic(b.fg_pic_w, b.y + b.h), b.y | (b.fg_x << 14), b.fg as u32, 0, 0];
+        *descs = [below, above, below];
+        // SAFETY: live pixels (caller); writing back only makes memory
+        // current.
+        unsafe {
+            DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(b.fg.cast::<u8>(), (b.fg_pic_w * (b.y + b.h) * 2) as usize)).writeback();
         }
-        core::hint::spin_loop();
-    };
-    drop(job);
-    // SAFETY: the rows are whole cache lines (checked above) and the DMA is
-    // done with them.
-    unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(rows_addr as *const u8, rows_bytes)).invalidate() };
-    ok
+    }
+    // SAFETY: the queue is alone in its cache lines.
+    unsafe { DmaAlignedMut::new_unchecked(core::slice::from_mut(queue)).writeback() };
+    let first = blends.iter().map(|b| b.y).min().unwrap_or(0) as usize;
+    let end = blends.iter().map(|b| b.y + b.h).max().unwrap_or(0) as usize;
+    BLEND_STATE.store(QUEUED, Ordering::Release);
+    Some(BlendJob { rows: (dst_addr + first * row_bytes, (end - first) * row_bytes) })
 }
 
 /// Pixels of [`ROWS`]: 8 rows of a 640-pixel picture.
@@ -1278,7 +1355,7 @@ struct Rows([u16; ROWS_PIXELS]);
 static mut ROWS: core::mem::MaybeUninit<Rows> = core::mem::MaybeUninit::uninit();
 
 /// Enlarges rows twice into `out` as they are drawn, each pixel an exact
-/// square. The CPU widens a few rows in internal RAM and the DMA writes them
+/// square, from RGB555 to RGB565. The CPU widens a few rows in internal RAM and the DMA writes them
 /// out while the caller draws the next ones. Without the DMA (busy, as when
 /// two of these run at once), the CPU writes them.
 pub struct Doubler<'a> {
@@ -1294,12 +1371,11 @@ impl<'a> Doubler<'a> {
         Self { lease, out }
     }
 
-    /// Enlarge the next rows, `width` pixels each (two a word, the left one in
-    /// the low half): at most [`ROWS_PIXELS`]
-    /// once enlarged, or the CPU does them.
-    pub fn push(&mut self, src: &[u32], width: usize) {
+    /// Convert and enlarge the next rows (see [`double_line`]), `width` pixels
+    /// each: at most [`ROWS_PIXELS`] once enlarged, or the CPU writes them.
+    pub fn push(&mut self, src: &[Pixels], width: usize) {
         self.wait();
-        let size = src.len() * 8;
+        let size = src.len() * 8 * 4;
         if width == 0 || self.out.len() < size {
             return;
         }
@@ -1309,7 +1385,7 @@ impl<'a> Doubler<'a> {
             // SAFETY: the lease is held and its last batch is done, so
             // nothing else uses `ROWS`; any bit pattern is a valid pixel.
             let rows = unsafe { core::slice::from_raw_parts_mut((&raw mut ROWS).cast::<u16>(), size) };
-            widen(rows, src, width);
+            double(rows, src, width);
             // SAFETY: `out` stays borrowed by `self`'s lifetime, and is not
             // touched again; `rows` holds as many bytes, elsewhere.
             if unsafe { queue_copy(lease, out.as_mut_ptr().cast(), rows.as_ptr().cast(), size * 2) } && lease.start() {
@@ -1317,7 +1393,7 @@ impl<'a> Doubler<'a> {
             }
             self.lease = None;
         }
-        widen(out, src, width);
+        double(out, src, width);
     }
 
     /// Until the DMA has written the rows pushed last.
@@ -1342,22 +1418,13 @@ impl Drop for Doubler<'_> {
     }
 }
 
-/// `src`'s rows with every pixel twice, and every row twice. `width` is a
-/// multiple of 8.
-fn widen(out: &mut [u16], src: &[u32], width: usize) {
-    // SAFETY: two pixels are a valid word.
-    let (_, words, _) = unsafe { out.align_to_mut::<u32>() };
-    for (line, rows) in src.chunks_exact(width / 2).zip(words.chunks_exact_mut(width * 2)) {
-        let (first, second) = rows.split_at_mut(width);
-        // Eight pixels a turn.
-        let (first, second) = (first.as_chunks_mut::<8>().0, second.as_chunks_mut::<8>().0);
-        for ((first, second), pairs) in first.iter_mut().zip(second).zip(line.as_chunks::<4>().0) {
-            for (i, &pair) in pairs.iter().enumerate() {
-                let (left, right) = (pair & 0xffff | pair << 16, pair >> 16 | pair & 0xffff_0000);
-                (first[i * 2], first[i * 2 + 1]) = (left, right);
-                (second[i * 2], second[i * 2 + 1]) = (left, right);
-            }
-        }
+/// `src`'s rows of `width` pixels (a multiple of 8), converted and enlarged
+/// into `out`, which is 16-byte aligned.
+fn double(out: &mut [u16], src: &[Pixels], width: usize) {
+    // SAFETY: eight pixels are a valid `Pixels`.
+    let (_, out, _) = unsafe { out.align_to_mut::<Pixels>() };
+    for (line, rows) in src.chunks_exact(width / 8).zip(out.chunks_exact_mut(width / 2)) {
+        double_line(rows, line);
     }
 }
 
@@ -1418,4 +1485,52 @@ pub(crate) async unsafe fn integer_scale(
         sy += batch;
     }
     true
+}
+
+/// While this lives, the PPA's DMA leaves gaps between its transfers. Without
+/// them a CPU core that misses its caches waits three times as long, and a
+/// game's emulation, which misses all the time, takes a tenth longer.
+/// Scaling a picture then takes about 14 ms instead of 10.
+pub struct Paced(());
+
+impl Paced {
+    #[expect(clippy::new_without_default, reason = "changes the hardware")]
+    pub fn new() -> Self {
+        // In 1/65536 of the bus's cycles: a transfer every 114 cycles, twice
+        // that at most, one ahead of time. 640 is not enough for Final
+        // Fantasy VI; at 256 a picture takes 29 ms.
+        const RATE: u32 = 576;
+        pace_dma2d(1, RATE << 17 | RATE);
+        pace_dma2d(0, 1 << 16 | 1);
+        Self(())
+    }
+}
+
+impl Drop for Paced {
+    fn drop(&mut self) {
+        pace_dma2d(0, 0);
+    }
+}
+
+/// Set the bus's regulator for the 2D-DMA's reads and writes, as ESP-IDF's
+/// `axi_icm_ll_set_qos_burstiness` (`command` 0; bit 0 of `data` turns it
+/// on) and `axi_icm_ll_set_qos_peak_transaction_rate` (1).
+fn pace_dma2d(command: u32, data: u32) {
+    // ICM_AXI_QOS, which esp-hal does not export.
+    const COMMAND: *mut u32 = 0x500a_4408 as *mut u32;
+    const DATA: *mut u32 = 0x500a_440c as *mut u32;
+    const DMA2D_WRITE: u32 = 1 << 30 | 10 << 8;
+    const START: u32 = 1 << 31;
+    critical_section::with(|_| {
+        for channel in [0, 1 << 7] {
+            // SAFETY: valid registers that only this function uses. A command
+            // ends after a few bus cycles.
+            unsafe {
+                DATA.write_volatile(data);
+                COMMAND.write_volatile(DMA2D_WRITE | channel | command);
+                COMMAND.write_volatile(START | DMA2D_WRITE | channel | command);
+                while COMMAND.read_volatile() & START != 0 {}
+            }
+        }
+    });
 }

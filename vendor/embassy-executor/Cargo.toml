@@ -563,6 +563,10 @@ name = "smp_concurrent"
 path = "tests/smp_concurrent.rs"
 
 [[test]]
+name = "smp_urgent"
+path = "tests/smp_urgent.rs"
+
+[[test]]
 name = "static_smp"
 path = "tests/static_smp.rs"
 required-features = ["scheduler-static"]

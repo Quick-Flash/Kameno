@@ -165,6 +165,10 @@ pub(crate) struct TaskHeader {
     /// restoring today's free-migration behavior for them immediately.
     pub(crate) pinned: AtomicBool,
 
+    /// KAMENO: goes to the queue both workers look at first (see `URGENT`).
+    #[cfg(not(feature = "scheduler-static-compact"))]
+    urgent: AtomicBool,
+
     /// SMP poll ownership. `NOTIFIED` coalesces wakes; `RUNNING` prevents
     /// another executor from polling this future before current poll ends.
     poll_state: AtomicU8,
@@ -245,6 +249,18 @@ pub unsafe fn release_boot_pin() -> impl Future<Output = ()> {
             return core::task::Poll::Ready(());
         }
         task.header().pinned.store(false, Ordering::Release);
+        core::task::Poll::Ready(())
+    })
+}
+
+/// KAMENO: from now on, whichever worker first ends a task's poll runs the
+/// calling task next once woken, before the tasks that wait in either queue.
+/// Only once it may migrate ([`release_boot_pin`]). For tasks that do little
+/// at a time but hold up hardware, such as the display.
+#[cfg(not(feature = "scheduler-static-compact"))]
+pub fn make_urgent() -> impl Future<Output = ()> {
+    core::future::poll_fn(|cx| {
+        task_from_waker(cx.waker()).header().urgent.store(true, Ordering::Release);
         core::task::Poll::Ready(())
     })
 }
@@ -406,6 +422,8 @@ impl<F: Future + 'static> TaskStorage<F> {
                 state: State::new(),
                 run_queue_item: RunQueueItem::new(),
                 pinned: AtomicBool::new(true),
+                #[cfg(not(feature = "scheduler-static-compact"))]
+                urgent: AtomicBool::new(false),
                 poll_state: AtomicU8::new(0),
                 #[cfg(feature = "scheduler-static")]
                 static_slot: AtomicU8::new(u8::MAX),
@@ -867,6 +885,11 @@ fn placement_target(fallback: &'static SyncExecutor) -> &'static SyncExecutor {
     unsafe { &*peer }
 }
 
+/// KAMENO: ready urgent tasks, for either worker. Without it, one woken waits
+/// for a long poll on the core it last ran on, or behind the other's queue.
+#[cfg(not(feature = "scheduler-static-compact"))]
+static URGENT: RunQueue = RunQueue::new();
+
 pub(crate) struct SyncExecutor {
     run_queue: RunQueue,
     pender: Pender,
@@ -933,6 +956,13 @@ impl SyncExecutor {
             if task.header().pinned.load(Ordering::Acquire) {
                 unsafe { self.run_queue.enqueue_pinned(task, l) };
                 wake_idle(self);
+                return;
+            }
+
+            // Either worker takes it: wake one that sleeps, if any.
+            if task.header().urgent.load(Ordering::Acquire) {
+                unsafe { URGENT.enqueue_local(task, l) };
+                wake_idle(placement_target(self));
                 return;
             }
 
@@ -1063,23 +1093,35 @@ impl SyncExecutor {
         false
     }
 
-    /// Drain one pinned batch and claim one migratable task from own queues —
+    /// Claim one urgent task, then
+    /// drain one pinned batch and claim one migratable task from own queues —
     /// its pinned stack and its own `local` stack. It does not touch another
     /// executor's queue.
     #[cfg(not(feature = "scheduler-static-compact"))]
     unsafe fn drain_own(&'static self) -> bool {
-        let mut ran = self
-            .run_queue
-            .dequeue_all_pinned(|taskref| unsafe { self.run_one(taskref) });
+        let mut ran = unsafe { self.run_one_from(&URGENT) };
 
         if self
             .run_queue
-            .dequeue_one_local(|taskref| unsafe { self.run_one(taskref) })
+            .dequeue_all_pinned(|taskref| unsafe { self.run_one(taskref) })
         {
             ran = true;
         }
 
+        if unsafe { self.run_one_from(&self.run_queue) } {
+            ran = true;
+        }
+
         ran
+    }
+
+    /// Claim one migratable task from `queue`. One copy for every caller:
+    /// the poll is inlined into it, in RAM.
+    #[cfg(not(feature = "scheduler-static-compact"))]
+    #[inline(never)]
+    #[unsafe(link_section = ".data.ramfunc")]
+    unsafe fn run_one_from(&'static self, queue: &RunQueue) -> bool {
+        queue.dequeue_one_local(|taskref| unsafe { self.run_one(taskref) })
     }
 
     /// Steal migratable work only from peer currently stuck inside a task

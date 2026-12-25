@@ -20,6 +20,7 @@ render-profile = []
 [dependencies]
 bitfield = "0.19"
 bitflags = "2"
+kameno-pie = { path = "../kameno-pie" }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
 
 

@@ -4,7 +4,7 @@
 
 //! RGB565 pictures shared by a game and the display: the game draws
 //! into one that is not the newest, publishes it, and the display scales
-//! the newest onto the panel. Neither side ever waits for the other.
+//! it onto the panel. Neither side ever waits for the other.
 
 use core::cell::RefCell;
 
@@ -169,10 +169,16 @@ impl Pictures {
                     .take()
                     .map(|image| Drawing { index: candidate, image });
             }
-            let picture_count = slots.picture_count;
-            slots.pictures[..picture_count].iter_mut().enumerate().find_map(|(index, slot)| {
-                (latest != Some(index)).then(|| slot.take()).flatten().map(|image| Drawing { index, image })
-            })
+            // Rather one that was shown; else the oldest that was not.
+            let presented = slots.presented;
+            let index = (0..slots.picture_count)
+                .filter(|&index| latest != Some(index) && slots.pictures[index].is_some())
+                .min_by_key(|&index| {
+                    let generation = slots.generations[index]?;
+                    presented.filter(|&p| is_after(generation, p)).map(|p| generation.wrapping_sub(p))
+                })?;
+            slots.generations[index] = None;
+            slots.pictures[index].take().map(|image| Drawing { index, image })
         })
     }
 
@@ -190,6 +196,8 @@ impl Pictures {
                 slots.newest = Some(number);
                 slots.publish(drawing);
             } else {
+                // Its number stays unused: the display counts it as missed.
+                slots.generation = slots.generation.wrapping_add(1);
                 slots.pictures[drawing.index] = Some(drawing.image);
             }
         });
@@ -199,13 +207,14 @@ impl Pictures {
     pub fn generation(&self) -> Option<u32> {
         self.0.lock(|slots| {
             let slots = slots.borrow();
-            slots.latest.map(|_| slots.generation)
+            slots.generations[slots.latest?]
         })
     }
 
-    /// [`Self::blit_latest`], then blend `blends` over it, in one job.
-    /// False if the scale or a blend was refused.
-    pub async fn blit_latest_blended(
+    /// Scale the oldest picture not shown yet, or else the newest, then blend
+    /// `blends` over it, in one job: when two are done at nearly the same time,
+    /// both show. False if the scale or a blend was refused.
+    pub async fn blit_next_blended(
         &self,
         fb: &mut platform::board::FrameBuffer<'_>,
         x: u32,
@@ -215,11 +224,17 @@ impl Pictures {
     ) -> Option<(u32, bool)> {
         let (index, image, generation) = self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
-            let index = slots.latest?;
-            Some((index, slots.pictures[index].take()?, slots.generation))
+            let next = slots.presented.and_then(|p| next_pending_index(&slots.generations, slots.picture_count, p));
+            let index = next.or(slots.latest)?;
+            let generation = slots.generations[index]?;
+            Some((index, slots.pictures[index].take()?, generation))
         })?;
         let success = fb.blit_scaled_blended_offloaded(&image, x, y, scale, blends).await;
-        self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
+        self.0.lock(|slots| {
+            let mut slots = slots.borrow_mut();
+            slots.pictures[index] = Some(image);
+            slots.presented = Some(generation);
+        });
         Some((generation, success))
     }
 

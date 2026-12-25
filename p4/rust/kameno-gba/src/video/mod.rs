@@ -6,6 +6,7 @@
 use alloc::{boxed::Box, vec, vec::Vec};
 
 use crate::arm7tdmi::memory::{Addr, BusIO};
+use kameno_pie::{CLEAR, Line};
 
 macro_rules! index2d {
     ($x:expr, $y:expr, $w:expr) => {
@@ -21,9 +22,9 @@ mod render;
 /// Per-stage renderer cost (`--features render-profile`): cycles on the
 /// host, instructions on RISC-V.
 #[cfg(all(feature = "render-profile", target_has_atomic = "64"))]
-pub static STAGE_CYCLES: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
+pub static STAGE_CYCLES: [core::sync::atomic::AtomicU64; 2] = [const { core::sync::atomic::AtomicU64::new(0) }; 2];
 #[cfg(all(feature = "render-profile", not(target_has_atomic = "64")))]
-pub static STAGE_CYCLES: [core::sync::atomic::AtomicU32; 5] = [const { core::sync::atomic::AtomicU32::new(0) }; 5];
+pub static STAGE_CYCLES: [core::sync::atomic::AtomicU32; 2] = [const { core::sync::atomic::AtomicU32::new(0) }; 2];
 
 macro_rules! stage {
     ($index:expr, $call:expr) => {{
@@ -53,7 +54,8 @@ fn stage_counter() -> u64 {
     }
 }
 
-use render::{Point, text::vram_words};
+use render::{Point, text::Covered};
+use sfx::Work;
 
 mod rgb15;
 mod sfx;
@@ -121,22 +123,36 @@ pub struct BgAffine {
     pub internal_y: i32,
 }
 
-#[derive(Debug, Copy, Clone)]
-pub struct ObjBufferEntry {
-    pub(super) window: bool,
-    pub(super) alpha: bool,
-    pub(super) color: Rgb15,
-    pub(super) priority: u16,
-}
+/// The front-most object pixel at a column, in one word to store at once:
+/// its color, priority (from bit 16) and whether it is see-through (bit 24).
+#[derive(Copy, Clone, Default)]
+pub(super) struct ObjPixel(u32);
 
-impl Default for ObjBufferEntry {
-    fn default() -> ObjBufferEntry {
-        ObjBufferEntry {
-            window: false,
-            alpha: false,
-            color: Rgb15::TRANSPARENT,
-            priority: 4,
-        }
+impl ObjPixel {
+    #[inline(always)]
+    pub(super) const fn new(color: u16, priority: u8, alpha: bool) -> Self {
+        Self(color as u32 | (priority as u32 & 3) << 16 | (alpha as u32) << 24)
+    }
+
+    /// This pixel in another color.
+    #[inline(always)]
+    pub(super) const fn colored(self, color: u16) -> Self {
+        Self(self.0 & !0xffff | color as u32)
+    }
+
+    #[inline(always)]
+    pub(super) const fn color(self) -> u16 {
+        self.0 as u16
+    }
+
+    #[inline(always)]
+    pub(super) const fn priority(self) -> u8 {
+        (self.0 >> 16) as u8 & 3
+    }
+
+    #[inline(always)]
+    pub(super) const fn alpha(self) -> bool {
+        self.0 >> 24 != 0
     }
 }
 
@@ -144,12 +160,12 @@ impl Default for ObjBufferEntry {
 /// buffer when drawing a line at a time.
 pub(super) fn output_row<'a>(
     frame: &'a mut [u16],
-    row: &'a mut [u16; DISPLAY_WIDTH],
+    row: &'a mut Line,
     row_only: bool,
     y: usize,
 ) -> &'a mut [u16] {
     if row_only {
-        row
+        kameno_pie::flat_mut(row)
     } else {
         frame.get_mut(y * DISPLAY_WIDTH..(y + 1) * DISPLAY_WIDTH).unwrap_or_default()
     }
@@ -158,36 +174,60 @@ pub(super) fn output_row<'a>(
 /// Palette RAM as 512 little-endian 15-bit colors: backgrounds, then
 /// objects. Kept as halfwords, since drawing reads whole colors.
 #[derive(Clone)]
-pub struct Palette(Box<[u16; 512]>);
+pub struct Palette {
+    colors: Box<[u16; 512]>,
+    /// The background colors as the vector loops look them up: in words, less
+    /// the unused top bit, [`CLEAR`] for pixel value 0. For 4-bit pixels (in
+    /// banks of 16), then for 8-bit ones.
+    looked_up: Box<[[u32; 256]; 2]>,
+}
 
 impl Palette {
     fn new() -> Self {
-        Self(Box::new([0; 512]))
+        let mut palette = Self { colors: Box::new([0; 512]), looked_up: Box::new([[0; 256]; 2]) };
+        palette.clear();
+        palette
     }
 
     /// Color `index` (0..512), without the unused top bit.
     #[inline(always)]
     pub fn color(&self, index: usize) -> u16 {
-        self.0[index & 511] & 0x7fff
+        self.colors[index & 511] & 0x7fff
     }
 
-    /// The 16 background colors of 4-bit tiles in palette `bank` (0..16),
-    /// with their unused top bits.
+    /// The objects' colors, as they are in palette RAM.
     #[inline(always)]
-    fn bank(&self, bank: usize) -> &[u16; 16] {
-        &self.0.as_chunks().0[bank & 31]
+    fn objects(&self) -> &[u16; 256] {
+        let [_, objects] = self.colors.as_chunks::<256>().0 else { return &[0; 256] };
+        objects
     }
 
     fn read_8(&self, addr: u32) -> u8 {
-        (self.0[(addr as usize >> 1) & 511] >> ((addr & 1) * 8)) as u8
+        (self.colors[(addr as usize >> 1) & 511] >> ((addr & 1) * 8)) as u8
     }
 
+    // Not inlined into the memory bus, whose code is in scarce internal RAM.
+    #[inline(never)]
     fn write_16(&mut self, addr: u32, value: u16) {
-        self.0[(addr as usize >> 1) & 511] = value;
+        let index = (addr as usize >> 1) & 511;
+        self.colors[index] = value;
+        let [banks, whole] = &mut *self.looked_up;
+        if let (Some(bank), Some(whole)) = (banks.get_mut(index), whole.get_mut(index)) {
+            let color = u32::from(value & 0x7fff);
+            *bank = if index % 16 == 0 { u32::from(CLEAR) } else { color };
+            *whole = if index == 0 { u32::from(CLEAR) } else { color };
+        }
+    }
+
+    fn copy_from(&mut self, from: &Self) {
+        *self.colors = *from.colors;
+        *self.looked_up = *from.looked_up;
     }
 
     pub(crate) fn clear(&mut self) {
-        self.0.fill(0);
+        for index in 0..512 {
+            self.write_16(index * 2, 0);
+        }
     }
 }
 
@@ -212,6 +252,75 @@ pub struct LineRegisters {
 }
 
 impl LineRegisters {
+    /// Write the I/O register at `offset`, BG0CNT (0x008) to BLDY (0x054).
+    #[inline(always)]
+    pub(crate) fn write(&mut self, offset: u32, value: u16) {
+        match offset {
+            0x008..=0x00e => self.bgcnt[(offset as usize - 8) / 2].write(value),
+            0x010..=0x01e => {
+                let bg = (offset as usize - 0x10) / 4;
+                let scroll = if offset & 2 == 0 {
+                    &mut self.bg_hofs
+                } else {
+                    &mut self.bg_vofs
+                };
+                scroll[bg] = value & 0x01ff;
+            }
+            0x020..=0x03e => {
+                let bg = &mut self.bg_aff[(offset as usize - 0x20) / 16];
+                match offset & 0xf {
+                    0 => bg.pa = value as i16,
+                    2 => bg.pb = value as i16,
+                    4 => bg.pc = value as i16,
+                    6 => bg.pd = value as i16,
+                    reg => {
+                        let (reference, internal) = if reg < 12 {
+                            (&mut bg.x, &mut bg.internal_x)
+                        } else {
+                            (&mut bg.y, &mut bg.internal_y)
+                        };
+                        let combined = if reg & 2 == 0 {
+                            (*reference & !0xffff) | i32::from(value)
+                        } else {
+                            let high = (i32::from(value & 0x0fff) << 20) >> 4;
+                            (*reference & 0xffff) | high
+                        };
+                        (*reference, *internal) = (combined, combined);
+                    }
+                }
+            }
+            0x040 | 0x042 => {
+                let window = if offset == 0x040 {
+                    &mut self.win0
+                } else {
+                    &mut self.win1
+                };
+                [window.right, window.left] = value.to_le_bytes();
+            }
+            0x044 | 0x046 => {
+                let window = if offset == 0x044 {
+                    &mut self.win0
+                } else {
+                    &mut self.win1
+                };
+                [window.bottom, window.top] = value.to_le_bytes();
+            }
+            0x048 => {
+                self.win0.flags = WindowFlags::from_bits_truncate(value & 0xff);
+                self.win1.flags = WindowFlags::from_bits_truncate(value >> 8);
+            }
+            0x04a => {
+                self.winout_flags = WindowFlags::from_bits_truncate(value & 0xff);
+                self.winobj_flags = WindowFlags::from_bits_truncate(value >> 8);
+            }
+            0x04c => self.mosaic.0 = value,
+            0x050 => self.bldcnt.write(value),
+            0x052 => self.bldalpha.write(value),
+            0x054 => self.bldy = (value & 31).min(16),
+            _ => {}
+        }
+    }
+
     /// Copy `from` a word at a time. A plain assignment calls `memcpy` or
     /// `memmove`, which are byte loops in the ESP32-P4's ROM, and this runs
     /// for every line twice (recording and drawing). Volatile accesses keep
@@ -248,17 +357,22 @@ pub struct Renderer {
     pub palette_ram: Palette,
     pub vram: Box<[u8]>,
     pub oam: Box<[u8]>,
-    pub(super) obj_buffer: Box<[ObjBufferEntry; DISPLAY_WIDTH]>,
-    /// The columns of `obj_buffer` written since it was last cleared
-    /// (empty when `start >= end`).
-    obj_touched: core::ops::Range<usize>,
+    /// The line's object pixels, where `obj_shown` has any.
+    obj_buffer: Box<[ObjPixel; DISPLAY_WIDTH]>,
+    obj_shown: Covered,
+    /// Where the objects of each priority are, those behind others included.
+    obj_priorities: [Covered; 4],
+    /// The pixels in the object window.
+    obj_window: Covered,
     pub(super) frame_buffer: Box<[u16]>,
     /// The current line, when drawing a line at a time into a caller's
     /// buffer (`row_only`), so the full frame buffer is not touched.
-    pub(super) row: Box<[u16; DISPLAY_WIDTH]>,
+    pub(super) row: Box<Line>,
+    /// Lines that [`compose_scanline`](Self::compose_scanline) works on.
+    work: Box<Work>,
     pub(super) row_only: bool,
     pub(super) bg_line: Box<[[Rgb15; DISPLAY_WIDTH]; 4]>,
-    /// A semi-transparent object pixel was drawn on this line.
+    /// A semi-transparent object may show on this line.
     pub(super) alpha_objects: bool,
     /// Per line, the objects that cover it, when OAM is fixed for the frame.
     pub(super) obj_line_masks: Option<Box<[u128; DISPLAY_HEIGHT]>>,
@@ -325,14 +439,6 @@ impl Owed {
 /// palette copy (a slot that is never used would otherwise grow without
 /// bound).
 const OWED_PALETTE_WRITES_MAX: usize = 1024;
-
-/// Two RGB555 colors (red in the low bits) packed in a word, as RGB565
-/// (red in the high bits, green's top bit repeated below it), both at once.
-#[inline(always)]
-fn rgb565_pair(colors: u32) -> u32 {
-    let green = (colors >> 5) & 0x001f_001f;
-    (colors & 0x001f_001f) << 11 | green << 6 | (green >> 4 & 0x0001_0001) << 5 | (colors >> 10) & 0x001f_001f
-}
 
 /// What a [`FrameRenderer`] needs for one frame besides video memory.
 struct FrameLines {
@@ -410,21 +516,13 @@ impl FrameRenderer {
         }
     }
 
-    /// Draw `lines` like [`render_lines`](Self::render_lines) and store
-    /// them in `out` (240 wide, row-major, two pixels a word with the left
-    /// one in the low half) as RGB565 with red in the high bits, the usual
-    /// display format, each row converted while it is hot.
-    pub fn render_lines_rgb565(&mut self, lines: core::ops::Range<usize>, out: &mut [u32]) {
-        const PAIRS: usize = DISPLAY_WIDTH / 2;
+    /// Draw one line like [`render_lines`](Self::render_lines) and return it
+    /// (RGB555, red in the low bits) instead of keeping it.
+    pub fn render_row(&mut self, line: usize) -> &Line {
         // One row buffer stays in the cache; the full frame buffer is skipped.
         self.renderer.row_only = true;
-        for (line, target) in lines.zip(out.chunks_exact_mut(PAIRS)) {
-            self.render_lines(line..line + 1);
-            // One store per pair: the target is usually uncached memory.
-            for (target, colors) in target.iter_mut().zip(self.renderer.row.chunks_exact(2)) {
-                *target = rgb565_pair(u32::from(colors[0]) | u32::from(colors[1]) << 16);
-            }
-        }
+        self.render_lines(line..line + 1);
+        &self.renderer.row
     }
 
     /// 240×160 pixels, RGB555 with red in the low bits.
@@ -532,7 +630,7 @@ impl Gpu {
         }
         let owed = &mut self.owed[slot];
         if unsynced | core::mem::take(&mut owed.palette) {
-            *target.renderer.palette_ram.0 = *self.renderer.palette_ram.0;
+            target.renderer.palette_ram.copy_from(&self.renderer.palette_ram);
             self.recording.palette_writes.clear();
             owed.palette_writes.clear();
         } else if !owed.palette_writes.is_empty() {
@@ -585,7 +683,7 @@ impl Gpu {
     /// Store a palette entry, logging it for a deferred renderer if it
     /// changes.
     fn write_palette(&mut self, addr: u32, value: u16) {
-        if self.renderer.palette_ram.0[(addr as usize >> 1) & 511] != value {
+        if self.renderer.palette_ram.colors[(addr as usize >> 1) & 511] != value {
             self.picture_changed = true;
             self.log_palette(addr, value);
             self.renderer.palette_ram.write_16(addr & 0x3fe, value);
@@ -801,10 +899,13 @@ impl Renderer {
             palette_ram: Palette::new(),
             vram: vec![0; VIDEO_RAM_SIZE].into_boxed_slice(),
             oam: vec![0; OAM_SIZE].into_boxed_slice(),
-            obj_buffer: Box::new([ObjBufferEntry::default(); DISPLAY_WIDTH]),
-            obj_touched: 0..0,
+            obj_buffer: Box::new([ObjPixel::default(); DISPLAY_WIDTH]),
+            obj_shown: Covered::new(),
+            obj_priorities: [Covered::new(); 4],
+            obj_window: Covered::new(),
             frame_buffer: vec![0; DISPLAY_WIDTH * DISPLAY_HEIGHT].into_boxed_slice(),
-            row: Box::new([0; DISPLAY_WIDTH]),
+            row: Box::new(kameno_pie::ZERO),
+            work: Box::new(Work::new()),
             row_only: false,
             bg_line: Box::new([[Rgb15::TRANSPARENT; DISPLAY_WIDTH]; 4]),
             alpha_objects: false,
@@ -851,18 +952,6 @@ impl Renderer {
         Rgb15(self.palette_ram.color(((offset + 2 * index + 0x20 * palette_bank) >> 1) as usize))
     }
 
-    #[inline]
-    pub(super) fn obj_buffer_get(&self, x: usize) -> &ObjBufferEntry {
-        &self.obj_buffer[x]
-    }
-
-    #[inline]
-    pub(super) fn obj_buffer_get_mut(&mut self, x: usize) -> &mut ObjBufferEntry {
-        let touched = &mut self.obj_touched;
-        *touched = touched.start.min(x)..touched.end.max(x + 1);
-        &mut self.obj_buffer[x]
-    }
-
     pub fn get_ref_point(&self, bg: usize) -> Point {
         assert!(bg == 2 || bg == 3);
         (
@@ -878,11 +967,6 @@ impl Renderer {
         }
 
         if self.regs.dispcnt.enable_obj {
-            // Only the columns objects wrote on an earlier line need clearing.
-            let touched = core::mem::replace(&mut self.obj_touched, DISPLAY_WIDTH..0);
-            if let Some(columns) = self.obj_buffer.get_mut(touched) {
-                columns.fill(ObjBufferEntry::default());
-            }
             stage!(0, self.render_objs());
         }
         let affine = &self.regs.bg_aff[0];
@@ -906,25 +990,9 @@ impl Renderer {
             }
             return;
         }
-        let covers = !self.horizontal_mosaic() && vram_words(&self.vram).is_some();
         match self.regs.dispcnt.mode {
-            0..=2 if covers => match self.priority_layers() {
-                Some(layers) => stage!(1, self.paint_scanline(layers)),
-                None => stage!(3, self.cover_scanline()),
-            },
-            0..=2 => stage!(3, self.layer_scanline()),
-            3 => {
-                stage!(4, self.render_mode3(2));
-                stage!(3, self.finalize_scanline(2, 2));
-            }
-            4 => {
-                stage!(4, self.render_mode4(2));
-                stage!(3, self.finalize_scanline(2, 2));
-            }
-            5 => {
-                stage!(4, self.render_mode5(2));
-                stage!(3, self.finalize_scanline(2, 2));
-            }
+            0..=5 if !self.horizontal_mosaic() => stage!(1, self.compose_scanline()),
+            0..=5 => stage!(1, self.layer_scanline()),
             _ => self.finalize_scanline(1, 0),
         }
         // self.mosaic_sfx();
@@ -1009,19 +1077,6 @@ impl BusIO for Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rgb565_pair_converts_each_color() {
-        let one = |color: u16| {
-            let green = (color >> 5) & 31;
-            (color & 31) << 11 | green << 6 | (green >> 4) << 5 | (color >> 10) & 31
-        };
-        for color in 0..0x8000u16 {
-            let other = color.wrapping_mul(0x9e37) & 0x7fff;
-            let pair = rgb565_pair(u32::from(color) | u32::from(other) << 16);
-            assert_eq!((pair as u16, (pair >> 16) as u16), (one(color), one(other)), "{color:#06x}");
-        }
-    }
 
     /// A palette write in a frame handed to one renderer reaches the other
     /// renderer with its next frame.
