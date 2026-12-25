@@ -29,3 +29,8 @@
 *(.text.*kameno_gba8arm7tdmi*exec_arm_mul*)
 *(.text.*kameno_gba8arm7tdmi*exec_arm_swp*)
 *(.text.*kameno_gba8arm7tdmi*exec_arm_transfer_to_status*)
+/* What each line, sound sample and block change of a GBA game runs, 5 KB. */
+*(.text.*kameno_gba5audio*5Audio6sample*)
+*(.text.*kameno_gba3jit7runtime*7Runtime5block*)
+*(.text.*kameno_gba5video*3Gpu7advance*)
+*(.text.*kameno_gba5video*3Gpu*8write_16*)

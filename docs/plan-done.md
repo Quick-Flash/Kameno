@@ -1295,6 +1295,12 @@ and 59.7.
   now a function of its own (`AffineRow::draw`). With a shorter tile fetch,
   Mario Kart draws 5 % faster. All 32 games, 38 s each: 8 pictures of 64,200
   frames not drawn and 28 late (before: 13 and 138).
+- Four functions a GBA game runs for each line, sound sample and block
+  change still ran from PSRAM: `rwtext_hook.x` puts them in internal RAM
+  (5 KB). Emulation takes 2 to 4 % less time in most of the 32 games, more
+  in none. Core 0's stack: 18.8 of 32.7 KB used.
+- Updates over Wi-Fi, tried on the frame: a damaged file is refused, a signed
+  one is sent in 5 s and running 45 s after the start.
 - The emulators' futures were inlined into one task: 20 KB of stack for each
   poll. `poll_apart` gives each a frame of its own: at most 18.3 KB of core 0's
   stack is used, was 22.3.
