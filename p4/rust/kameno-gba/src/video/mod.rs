@@ -908,36 +908,11 @@ impl Renderer {
         }
         let covers = !self.horizontal_mosaic() && vram_words(&self.vram).is_some();
         match self.regs.dispcnt.mode {
-            1 | 2 if covers => match self.priority_layers() {
+            0..=2 if covers => match self.priority_layers() {
                 Some(layers) => stage!(1, self.paint_scanline(layers)),
                 None => stage!(3, self.cover_scanline()),
             },
-            0 => match self.priority_layers() {
-                Some(layers) => stage!(1, self.paint_scanline(layers)),
-                None if covers => stage!(3, self.cover_scanline()),
-                None => stage!(3, self.blend_scanline()),
-            },
-            1 => {
-                if self.regs.dispcnt.enable_bg[2] {
-                    stage!(2, self.render_aff_bg(2));
-                }
-                if self.regs.dispcnt.enable_bg[1] {
-                    stage!(1, self.render_reg_bg(1));
-                }
-                if self.regs.dispcnt.enable_bg[0] {
-                    stage!(1, self.render_reg_bg(0));
-                }
-                stage!(3, self.finalize_scanline(0, 2));
-            }
-            2 => {
-                if self.regs.dispcnt.enable_bg[3] {
-                    stage!(2, self.render_aff_bg(3));
-                }
-                if self.regs.dispcnt.enable_bg[2] {
-                    stage!(2, self.render_aff_bg(2));
-                }
-                stage!(3, self.finalize_scanline(2, 3));
-            }
+            0..=2 => stage!(3, self.layer_scanline()),
             3 => {
                 stage!(4, self.render_mode3(2));
                 stage!(3, self.finalize_scanline(2, 2));
