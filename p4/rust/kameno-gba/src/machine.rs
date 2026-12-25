@@ -569,8 +569,8 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     key_irq_match: bool,
     timers: [Timer; 4],
     timers_at: u64,
-    /// The next timer event: an overflow that raises an interrupt, clocks
-    /// a cascaded timer or asks for a sound FIFO refill. Other overflows
+    /// The next timer event: an overflow that raises an interrupt, makes a
+    /// cascaded timer overflow or asks for a sound FIFO refill. Other overflows
     /// are applied late, in order (see `advance_timers`).
     next_timer: u64,
     /// The next overflow of any timer.
@@ -684,19 +684,24 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
 
     fn update_next_timer(&mut self) {
         (self.next_timer, self.next_overflow) = (u64::MAX, u64::MAX);
+        let fed = self.dma[1].feeds(1) | self.dma[2].feeds(2);
         for (index, timer) in self.timers.iter().enumerate() {
             let Some(cycles) = timer.cycles_until_overflow() else {
                 continue;
             };
             let first = self.timers_at + cycles;
             self.next_overflow = self.next_overflow.min(first);
-            let quiet = if timer.irq_enabled() || self.timers.get(index + 1).is_some_and(Timer::counts_overflows) {
+            let mut quiet = if timer.irq_enabled() {
                 0
             } else if index < 2 {
-                self.audio.quiet_overflows(index as u8).min(1 << 16)
+                self.audio.quiet_overflows(index as u8, fed).min(1 << 16)
             } else {
                 1 << 16
             };
+            // Counted by the next timer: until that one overflows.
+            if let Some(next) = self.timers.get(index + 1).filter(|next| next.counts_overflows()) {
+                quiet = quiet.min(next.ticks_until_overflow() - 1);
+            }
             self.next_timer = self.next_timer.min(first + quiet * timer.period());
         }
     }
@@ -1302,7 +1307,15 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             0x0b0..=0x0de => {
                 let reg = offset - 0x0b0;
                 let channel = (reg / 12) as usize;
+                // Overflows until now request what was fed until now.
+                let sound = matches!(channel, 1 | 2);
+                if sound {
+                    self.count_timers();
+                }
                 self.dma[channel].write(channel, reg % 12, value);
+                if sound {
+                    self.update_next_timer();
+                }
                 self.refresh_dma_channel(channel);
             }
             0x100..=0x10e => {
@@ -1792,6 +1805,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> BusIO for SystemBus<R, I> {
             14 | 15 => u16::from(self.read_save(addr)) * 0x0101,
             2 => self.ewram.read_16(addr),
             3 => self.iwram.read_16(addr),
+            5..=7 => self.video.read_16(addr & !1),
             8..=13 => {
                 if let Some(value) = self.gpio_read(addr) {
                     return value;
@@ -2242,6 +2256,66 @@ mod tests {
         }
     }
 
+    /// Code patched back and forth: each version is translated once, and
+    /// removing one block leaves the marks of the next in the same word.
+    #[cfg(feature = "jit")]
+    #[test]
+    fn patched_code_runs_as_written() {
+        const CODE: u32 = 0x0300_1000;
+        let mut rom = [0; 0x100 / 4];
+        rom[0] = 0x4740_4730; // bx r6; bx r8
+        rom[1] = 0xe7fc; // b 0
+        let make = || {
+            let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+            let cpu = &mut machine.cpu;
+            cpu.cpsr.set(0x3f);
+            cpu.gpr = [0; 15];
+            cpu.gpr[6] = CODE | 1; // add r4, #1; add r4, #0; bx r7
+            cpu.gpr[7] = GAMEPAK + 3;
+            cpu.gpr[8] = (CODE + 6) | 1; // add r5, #1; bx r9
+            cpu.gpr[9] = GAMEPAK + 5;
+            cpu.pc = GAMEPAK;
+            cpu.reload_pipeline16();
+            cpu.bus.ticks = 0;
+            cpu.bus.iwram.write_32(CODE, 0x3400_3401);
+            cpu.bus.iwram.write_32(CODE + 4, 0x3501_4738);
+            cpu.bus.iwram.write_32(CODE + 8, 0x4748);
+            machine
+        };
+        let (mut jit, mut interpreter) = (make(), make());
+        jit.enable_jit(Box::new(crate::jit::code::HeapCode::new(1 << 20, crate::jit::emu::CODE_BASE)));
+        jit.set_jit_exact(true);
+        // Removing the first block leaves the shared word marked.
+        let mut runtime = jit.jit.take().unwrap();
+        for key in [CODE | 1, (CODE + 6) | 1] {
+            assert!(jit.jit_block(&mut runtime, key).is_some());
+        }
+        let code = &mut jit.cpu.bus.code;
+        runtime.invalidate(&[CODE..CODE + 4], &mut code.iw, &mut code.ew);
+        let word = (CODE & 0x7fff) / 4;
+        assert_eq!(code.iw[word as usize / 32] >> (word % 32) & 7, 0b110);
+        jit.jit = Some(runtime);
+        for step in 0..400u32 {
+            for machine in [&mut jit, &mut interpreter] {
+                machine.run(501);
+                // The first block's own word when it has run, and the shared
+                // word before it runs again.
+                for (pc, addr, value) in [
+                    (GAMEPAK + 2, CODE, 0x3400_3401 + step % 2),
+                    (GAMEPAK + 4, CODE + 4, 0x3501_4738 + (step % 3 << 16)),
+                ] {
+                    while machine.cpu_status().pc != pc {
+                        machine.run(1);
+                    }
+                    machine.cpu.bus.store_32(addr, value, MemoryAccess::Seq);
+                }
+            }
+            assert_eq!((jit.cycles(), jit.registers()), (interpreter.cycles(), interpreter.registers()), "step {step}");
+        }
+        let stats = jit.jit_stats().unwrap();
+        assert!(stats.blocks < 60 && stats.revived > 300, "{stats:?}");
+    }
+
     #[test]
     fn reads_past_the_cartridge_are_not_zero() {
         let mut machine = GameBoyAdvance::new(alloc::vec![0u32; 64], Boot::Cartridge).unwrap();
@@ -2482,7 +2556,10 @@ mod tests {
         let mut machine = GameBoyAdvance::new(rom, Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
         let bus = &mut machine.cpu.bus;
         bus.write_io(0x0400_0084, 0x80); // sound on
-        bus.write_io(0x0400_0082, 0x4300); // FIFO A on both sides, timer 0; B on timer 1
+        bus.write_io(0x0400_0082, 0x0300); // FIFO A on both sides; both on timer 0
+        bus.write_io(0x0400_00c0, 0x00a0); // DMA 1 refills A; nothing refills B
+        bus.write_io(0x0400_00c2, 0x0400);
+        bus.write_io(0x0400_00c6, 0xb600);
         for word in 0..8 {
             bus.write_io(0x0400_00a0, word);
             bus.write_io(0x0400_00a2, word);
@@ -2496,12 +2573,34 @@ mod tests {
 
         bus.cycles = start + 3 * 256 + 10;
         assert_eq!(bus.read_io(0x0400_0100), 0xff0a);
-        assert_eq!(bus.audio.quiet_overflows(0), 32 - 3 - 17);
+        assert_eq!(bus.audio.quiet_overflows(0, 1), 32 - 3 - 17);
         assert_eq!(bus.next_overflow, start + 4 * 256);
 
         // A sixth word in the FIFO puts the request further off.
         bus.write_io(0x0400_00a0, 0);
         assert_eq!(bus.next_timer, start + 18 * 256);
+    }
+
+    #[test]
+    fn a_counted_timer_is_an_event_when_the_counting_one_overflows() {
+        let rom = [0xeaff_fffe; 0xc0 / 4]; // b .
+        let mut machine = GameBoyAdvance::new(rom, Boot::Bios(Box::new([0; BIOS_SIZE]))).unwrap();
+        let bus = &mut machine.cpu.bus;
+        bus.write_io(0x0400_0104, 0xfffb); // timer 1: every 5 overflows of timer 0
+        bus.write_io(0x0400_0106, 0xc4);
+        bus.write_io(0x0400_0100, 0xff00); // an overflow every 256 cycles
+        bus.write_io(0x0400_0102, 0x80);
+        let start = bus.timers_at;
+        assert_eq!((bus.next_overflow, bus.next_timer), (start + 256, start + 5 * 256));
+
+        // Reads in between see the overflows that are not events.
+        bus.cycles = start + 3 * 256 + 10;
+        assert_eq!((bus.read_io(0x0400_0104), bus.irq_flags), (0xfffe, 0));
+        assert_eq!(bus.next_timer, start + 5 * 256);
+        bus.cycles = start + 5 * 256;
+        bus.advance_timing();
+        assert_eq!((bus.read_io(0x0400_0104), bus.irq_flags), (0xfffb, 1 << 4));
+        assert_eq!(bus.next_timer, start + 10 * 256);
     }
 
     #[test]

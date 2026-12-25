@@ -479,7 +479,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         unsafe { jit.install_ready(&view, &mut *iw, &mut *ew) }
     }
 
-    fn jit_block(&mut self, jit: &mut Runtime, block_key: u32) -> Option<u32> {
+    pub(super) fn jit_block(&mut self, jit: &mut Runtime, block_key: u32) -> Option<u32> {
         if !translatable(block_key & !crate::jit::CHECKED) {
             return None;
         }

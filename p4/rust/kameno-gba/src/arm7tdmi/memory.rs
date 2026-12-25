@@ -204,6 +204,19 @@ impl BusIO for [u8] {
     }
 
     #[inline]
+    fn read_16(&mut self, addr: Addr) -> u16 {
+        let bytes = self.get(addr as usize..).and_then(|bytes| bytes.first_chunk());
+        bytes.map_or(0, |bytes| u16::from_le_bytes(*bytes))
+    }
+
+    #[inline]
+    fn write_16(&mut self, addr: Addr, value: u16) {
+        if let Some(bytes) = self.get_mut(addr as usize..).and_then(|bytes| bytes.first_chunk_mut()) {
+            *bytes = value.to_le_bytes();
+        }
+    }
+
+    #[inline]
     fn write_8(&mut self, addr: Addr, value: u8) {
         if let Some(byte) = self.get_mut(addr as usize) {
             *byte = value;

@@ -60,6 +60,11 @@ impl Timer {
         self.enabled() && self.cascades()
     }
 
+    /// Counts left until this timer overflows, at least 1.
+    pub(crate) fn ticks_until_overflow(&self) -> u64 {
+        0x1_0000 - u64::from(self.counter)
+    }
+
     /// Cycles from one overflow to the next.
     pub(crate) fn period(&self) -> u64 {
         (0x1_0000 - u64::from(self.reload)) << self.prescaler_shift()

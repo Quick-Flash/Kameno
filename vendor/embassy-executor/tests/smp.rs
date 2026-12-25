@@ -34,6 +34,11 @@ fn spawn(executor: &'static Executor, future: impl Future<Output = ()> + 'static
 
 // One scenario owns the process-wide worker registry. Affine executors can
 // coexist with both workers, retain released tasks, and never steal from them.
+/// As a worker's loop does: `poll` returns after each round of work.
+unsafe fn run_until_idle(worker: &'static Executor) {
+    while !unsafe { worker.poll() } {}
+}
+
 #[test]
 fn affine_executors_are_isolated_from_smp_workers() {
     let (worker0, _) = executor(Some(0));
@@ -41,8 +46,8 @@ fn affine_executors_are_isolated_from_smp_workers() {
     let (medium, pends) = executor(None);
     let (high, _) = executor(None);
     unsafe {
-        worker1.poll(); // Reverse startup order remains valid.
-        worker0.poll();
+        run_until_idle(worker1); // Reverse startup order remains valid.
+        run_until_idle(worker0);
         medium.poll();
         high.poll();
     }
@@ -64,8 +69,8 @@ fn affine_executors_are_isolated_from_smp_workers() {
     assert_eq!(irq_polls.load(Ordering::Relaxed), 1);
     assert_eq!(pends.load(Ordering::Relaxed), 2);
     unsafe {
-        worker0.poll();
-        worker1.poll();
+        run_until_idle(worker0);
+        run_until_idle(worker1);
         high.poll();
     }
     assert_eq!(irq_polls.load(Ordering::Relaxed), 1);
@@ -86,7 +91,7 @@ fn affine_executors_are_isolated_from_smp_workers() {
         })
         .await;
     });
-    unsafe { worker0.poll() };
+    unsafe { run_until_idle(worker0) };
     assert_eq!(worker_polls.load(Ordering::Relaxed), 1);
 
     let count = worker_polls.clone();
@@ -98,10 +103,10 @@ fn affine_executors_are_isolated_from_smp_workers() {
         unsafe { high.poll() };
         assert_eq!(count.load(Ordering::Relaxed), 1);
         // A real peer worker can still steal that exact queued task.
-        unsafe { worker1.poll() };
+        unsafe { run_until_idle(worker1) };
         assert_eq!(count.load(Ordering::Relaxed), 2);
     });
-    unsafe { worker0.poll() };
+    unsafe { run_until_idle(worker0) };
     assert_eq!(smp_executor_stats(1).tasks_stolen, 1);
     assert_eq!(smp_executor_stats(1).migrations_in, 1);
     assert_eq!(irq_polls.load(Ordering::Relaxed), 2);
@@ -133,22 +138,30 @@ fn affine_executors_are_isolated_from_smp_workers() {
             } else {
                 unsafe { high.poll() };
                 assert_eq!(count.load(Ordering::Relaxed), 1, "affine executor stole worker task");
-                unsafe { worker1.poll() };
+                unsafe { run_until_idle(worker1) };
                 assert_eq!(count.load(Ordering::Relaxed), 2,
                     "ready task stranded in peer's detached batch");
             }
             Poll::<()>::Pending
         }).await;
     });
-    unsafe { worker0.poll() };
+    unsafe { run_until_idle(worker0) };
     assert_eq!(rescued.load(Ordering::Relaxed), 1);
     // Keep wake placement on worker0 so this tests stealing, not placement.
     spawn(worker1, async {});
     // TransferStack is LIFO: queue long last so it executes first.
     short_wake.lock().unwrap().as_ref().unwrap().wake_by_ref();
     long_wake.lock().unwrap().as_ref().unwrap().wake_by_ref();
-    unsafe { worker0.poll() };
+    unsafe { run_until_idle(worker0) };
     assert_eq!(rescued.load(Ordering::Relaxed), 2);
     assert_eq!(smp_executor_stats(1).tasks_stolen, 2);
 
+
+    // A task that is always ready doesn't keep the worker from its loop.
+    spawn(worker0, poll_fn(|cx| {
+        cx.waker().wake_by_ref();
+        Poll::<()>::Pending
+    }));
+    assert!(!unsafe { worker0.poll() });
+    assert!(!unsafe { worker0.poll() });
 }

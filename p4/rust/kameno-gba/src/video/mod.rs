@@ -970,6 +970,17 @@ impl BusIO for Gpu {
         }
     }
 
+    fn read_16(&mut self, addr: Addr) -> u16 {
+        if (addr >> 24) as usize != PAGE_VRAM {
+            return self.default_read_16(addr);
+        }
+        let mut ofs = addr & ((VIDEO_RAM_SIZE as u32) - 1);
+        if ofs >= 0x18000 {
+            ofs -= 0x8000;
+        }
+        self.renderer.vram.read_16(ofs)
+    }
+
     fn write_16(&mut self, addr: Addr, value: u16) {
         let page = (addr >> 24) as usize;
         match page {

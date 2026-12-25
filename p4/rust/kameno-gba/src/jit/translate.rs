@@ -11,6 +11,7 @@
 //! memory region are subtracted on each memory path.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use super::flags::{self, ALL, C, N, NZ, NZC, V, Z};
 use super::rv::*;
@@ -57,6 +58,9 @@ pub struct Output {
     pub start: u32,
     pub end: u32,
     pub guest_insns: usize,
+    /// The guest code the translation depends on: the block, and what may
+    /// run after it as far as it was looked at (for the flags it needs).
+    pub reads: [Range<u32>; 3],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -347,27 +351,23 @@ fn decode(guest: &dyn Guest, pc: u32, thumb: bool) -> Option<Insn> {
 }
 
 /// Flags that may be read at `pc` before being written, following straight
-/// line code for a few instructions.
-fn live_at(guest: &dyn Guest, pc: u32, thumb: bool) -> u8 {
+/// line code for a few instructions. Also the end of the code looked at.
+fn live_at(guest: &dyn Guest, pc: u32, thumb: bool) -> (u8, u32) {
     let size = if thumb { 2 } else { 4 };
     let mut unknown = ALL;
     let mut live = 0;
     let mut addr = pc;
     for _ in 0..24 {
-        let Some(insn) = decode(guest, addr, thumb) else {
-            return live | unknown;
-        };
+        let insn = decode(guest, addr, thumb);
+        addr = addr.wrapping_add(size);
+        let Some(insn) = insn else { break };
         live |= insn.reads & unknown;
         unknown &= !insn.reads & !insn.writes;
-        if unknown == 0 {
-            return live;
+        if unknown == 0 || insn.ends {
+            break;
         }
-        if insn.ends {
-            return live | unknown;
-        }
-        addr = addr.wrapping_add(size);
     }
-    live | unknown
+    (live | unknown, addr)
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +429,13 @@ pub struct Translator<'a> {
     /// are skipped, and a block entered with budget left runs to its end:
     /// events then start up to one block late.
     pub exact: bool,
+    /// The guest's registers about when the block first runs, to guess what
+    /// memory its loads read.
+    pub registers: Option<[u32; 16]>,
+    /// Registers the block has written so far (bits), and whether it lies in
+    /// internal work RAM: see `likely_ram`.
+    written: u16,
+    in_iwram: bool,
 }
 
 impl<'a> Translator<'a> {
@@ -469,6 +476,9 @@ impl<'a> Translator<'a> {
             nz_reg: None,
             nz_in: None,
             exact: false,
+            registers: None,
+            written: 0,
+            in_iwram: false,
         }
     }
 
@@ -524,14 +534,19 @@ impl<'a> Translator<'a> {
         }
         let last = *self.insns.last().unwrap();
         let fallthrough = last.pc.wrapping_add(size);
+        out.reads = [start..fallthrough, 0..0, 0..0];
         // Liveness: flags live after the block, then backwards.
         let mut live = if self.exact {
             ALL
         } else if last.ends {
             let mut live = 0;
-            for target in self.successors(&last) {
+            for (target, read) in self.successors(&last).into_iter().zip(&mut out.reads[1..]) {
                 live |= match target {
-                    Some(target) => live_at(self.guest, target, self.thumb),
+                    Some(target) => {
+                        let (live, end) = live_at(self.guest, target, self.thumb);
+                        *read = target..end;
+                        live
+                    }
                     None => ALL,
                 };
             }
@@ -569,6 +584,8 @@ impl<'a> Translator<'a> {
             self.prev_seq = true;
             self.bl_prefix = None;
             self.nz_reg = None;
+            self.written = 0;
+            self.in_iwram = start >> 24 == 3;
             if checked {
                 self.check(start, true);
             }
@@ -1021,6 +1038,62 @@ impl<'a> Translator<'a> {
         self.asm.li(T2, self.pending);
         self.asm.far(RA, RA, self.tramps.shared_load[kind as usize][usize::from(seq)]);
         self.asm.mv(dst, A0);
+    }
+
+    /// The work RAM region (2 or 3) a load based on guest register `base`
+    /// likely reads, if that is worth a path of its own in the block: only in
+    /// code in internal work RAM, which is little and hot.
+    fn likely_ram(&self, kind: LoadKind, base: usize) -> Option<u32> {
+        if !self.in_iwram {
+            return None;
+        }
+        if self.written >> base & 1 != 0 {
+            // A pointer just read or worked out: words are mostly tables in
+            // the fast memory, bytes in the large one.
+            return Some(if kind.word() { 3 } else { 2 });
+        }
+        let region = self.registers?.get(base)? >> 24;
+        matches!(region, 2 | 3).then_some(region)
+    }
+
+    /// `load` of a single value, without a call if it is in RAM `region`.
+    // Kept out of internal RAM, which is short: little code gets here.
+    #[inline(never)]
+    #[unsafe(link_section = ".text.jit_rare")]
+    fn load_likely(&mut self, kind: LoadKind, dst: Reg, region: Option<u32>) {
+        let Some(region) = region else {
+            return self.load(kind, false, dst, &[]);
+        };
+        let cost = u32::from(self.timing[region as usize][usize::from(kind.word())][0]);
+        let (other, done) = (self.asm.label(), self.asm.label());
+        // The address's low bits go to the top, where any fails the test.
+        let low_bits = match kind {
+            LoadKind::U8 | LoadKind::S8 => 0,
+            LoadKind::U16 | LoadKind::S16 => 1,
+            LoadKind::Word | LoadKind::Raw32 => 2,
+        };
+        if low_bits == 0 {
+            self.asm.emit(srli(T0, A0, 24));
+        } else {
+            self.asm.emit(rori(T0, A0, low_bits));
+            self.asm.emit(srli(T0, T0, 24 - low_bits));
+        }
+        self.asm.emit(addi(T0, T0, -(region as i32)));
+        self.asm.branch(Cond::Ne, T0, ZERO, other);
+        // Mirrors too: the Classic NES games use them throughout.
+        let (bits, ram) = if region == 3 { (15, T3) } else { (18, T4) };
+        self.ram_offset(bits, 1);
+        self.asm.emit(add(T1, T1, ram));
+        self.asm.emit(Self::load_op(kind, dst, T1, 0));
+        self.asm.section = Section::Cold;
+        self.asm.bind(other);
+        self.load(kind, false, dst, &[]);
+        // The other path leaves its cost pending.
+        self.asm.emit(addi(S1, S1, cost as i32));
+        self.asm.jump(done);
+        self.asm.section = Section::Hot;
+        self.asm.bind(done);
+        self.pending += cost;
     }
 
     /// Shared load routine: A0 = address, T2 = pending cycles; returns the
@@ -2030,6 +2103,20 @@ impl<'a> Translator<'a> {
     }
 
     fn arm_instruction(&mut self, insn: Insn, needed: u8, _live: u8) {
+        let (rn, rd) = (insn.op >> 16 & 15, insn.op >> 12 & 15);
+        let load = insn.op >> 20 & 1 != 0;
+        let written = match arm_class(insn.op) {
+            // Not a pointer moved on.
+            ArmClass::DataProc if rn != rd => 1 << rd,
+            ArmClass::Single | ArmClass::HalfReg | ArmClass::HalfImm if load => 1 << rd,
+            ArmClass::Block if load => insn.op as u16,
+            _ => 0,
+        };
+        self.arm_operation(insn, needed);
+        self.written |= written;
+    }
+
+    fn arm_operation(&mut self, insn: Insn, needed: u8) {
         match arm_class(insn.op) {
             ArmClass::DataProc => self.arm_data_proc(&insn, needed),
             ArmClass::Mul => self.arm_mul(&insn, needed),
@@ -2196,6 +2283,9 @@ impl<'a> Translator<'a> {
         self.set_v_zero(needed);
     }
 
+    // Out of internal RAM, as `load_likely`.
+    #[inline(never)]
+    #[unsafe(link_section = ".text.jit_rare")]
     fn arm_mul_long(&mut self, insn: &Insn, needed: u8) {
         let op = insn.op;
         let hi = host(((op >> 16) & 15) as usize);
@@ -2267,8 +2357,9 @@ impl<'a> Translator<'a> {
         }
         if load {
             let dst = if rd == 15 { A1 } else { host(rd as usize) };
-            let save: &[Reg] = if writeback { &[A2] } else { &[] };
-            self.load(if byte { LoadKind::U8 } else { LoadKind::Word }, false, dst, save);
+            let kind = if byte { LoadKind::U8 } else { LoadKind::Word };
+            let region = self.likely_ram(kind, rn as usize);
+            self.load_likely(kind, dst, region);
             if writeback {
                 self.asm.mv(host(rn as usize), A2);
             }
@@ -2333,8 +2424,8 @@ impl<'a> Translator<'a> {
                 3 => LoadKind::S16,
                 _ => LoadKind::U16,
             };
-            let save: &[Reg] = if writeback { &[A2] } else { &[] };
-            self.load(kind, false, host(rd as usize), save);
+            let region = self.likely_ram(kind, rn as usize);
+            self.load_likely(kind, host(rd as usize), region);
             if writeback {
                 self.asm.mv(host(rn as usize), A2);
             }
@@ -2357,6 +2448,9 @@ impl<'a> Translator<'a> {
         }
     }
 
+    // Out of internal RAM, as `load_likely`.
+    #[inline(never)]
+    #[unsafe(link_section = ".text.jit_rare")]
     fn arm_block(&mut self, insn: &Insn) {
         let op = insn.op;
         let pc = insn.pc;

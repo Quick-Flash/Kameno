@@ -1186,3 +1186,24 @@ full speed):
   as sections or in words ("To make the filling: ..."). Of ten cinnamon roll
   pages, two refused the app, one address was wrong and the other seven all
   gave their parts; four of the seven do not say which steps belong to which.
+
+## Slow GBA games, and the restart in Famicom Mini (2026-12-24)
+
+- The frame restarted about 35 s into both Famicom Mini games: a game slower
+  than real time never waits for its sound, so its task never gave the core
+  back and the watchdog fired. `play_frame` yields then, and the executor's
+  `poll` returns after each round, so a core with work all the time still
+  shows it is alive.
+- Timers whose overflow nobody sees no longer stop the translated code: a
+  sound timer without a DMA behind it, and a timer another one counts.
+- Mario Golf patches its own code in work RAM all the time. Earlier
+  translations are kept and put back when the code is the same again
+  (`Version` in `jit/runtime.rs`; 14.8 MB translated became 0.8 MB). Links to
+  blocks in work RAM have their own list, so a patch no longer looks through
+  all links.
+- Code in work RAM reads work RAM inline. The Classic NES and Famicom Mini
+  games use mirrored addresses there on purpose (0x02f0_xxxx, 0x0318_xxxx), so
+  a fast path has to mask addresses, not compare them.
+- Halfwords in video memory are read and written at once, not as two bytes.
+- Board, controls shown, budget 16.7 ms a frame: Mario Golf up to 24.7 ms, now
+  up to 13.2; Famicom Mini 11 19.0, now 14.0; Famicom Mini 21 18.8, now 14.7.

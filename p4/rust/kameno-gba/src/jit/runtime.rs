@@ -43,10 +43,15 @@ pub fn ram_address(addr: u32) -> u32 {
     addr & if addr >> 24 == 3 { 0xff00_7fff } else { 0xff03_ffff }
 }
 
+/// Whether the block with this key is in work RAM.
+fn in_work_ram(key: u32) -> bool {
+    matches!((key & !super::CHECKED) >> 24, 2 | 3)
+}
+
 /// Heap bytes a [`Runtime`] with this much code memory takes for its tables.
 pub const fn table_bytes(capacity: usize) -> usize {
     let slot = size_of::<Option<(u32, Block)>>() + size_of::<Link>();
-    block_slots(capacity) * slot + LEARNED_MAX * 4 + HASH_ENTRIES * 16
+    block_slots(capacity) * slot + RAM_LINKS * size_of::<Link>() + LEARNED_MAX * 4 + HASH_ENTRIES * 16
 }
 
 /// Blocks remembered for the next session at most.
@@ -62,6 +67,8 @@ pub struct Stats {
     pub bytes: u32,
     pub flushes: u32,
     pub invalidated: u32,
+    /// Blocks put back when their code in work RAM was (see `Version`).
+    pub revived: u32,
     pub links: u32,
     pub entries: u32,
     /// Blocks translated by the background worker and installed.
@@ -94,6 +101,41 @@ struct Block {
     words: Vec<u32>,
 }
 
+/// A translation of work RAM code, good again whenever the guest code it was
+/// made from is back. Some games patch their routines or copy them over each
+/// other all the time, between a few versions (Mario Golf: 70,000
+/// translations of 1,750 pieces of code in 40 s).
+#[derive(Clone)]
+struct Version {
+    /// The block's key; [`EMPTY`]: none.
+    key: u32,
+    entry: u32,
+    offset: u32,
+    reads: [Range<u32>; 3],
+    signature: [u32; 2],
+    #[cfg(debug_assertions)]
+    len: u32,
+}
+
+/// Versions kept: sets of this many, by key.
+const VERSION_WAYS: usize = 16;
+const VERSION_SETS: usize = 64;
+
+/// A hash of the work RAM code in `reads` (cartridge code never changes).
+fn signature(guest: &dyn Guest, reads: &[Range<u32>; 3]) -> [u32; 2] {
+    let (mut a, mut b) = (0x811c_9dc5u32, 0u32);
+    for read in reads.iter().filter(|read| matches!(read.start >> 24, 2 | 3)) {
+        let mut addr = read.start & !3;
+        while addr < read.end {
+            let word = guest.peek32(addr).unwrap_or(0);
+            a = (a ^ word).wrapping_mul(0x0100_0193).rotate_left(7);
+            b = b.wrapping_add(word).wrapping_mul(0x9e37_79b1) ^ (b >> 15);
+            addr += 4;
+        }
+    }
+    [a, b]
+}
+
 /// A patched direct branch: site address and the key of the block it now
 /// jumps to. Unpatched, the site calls `Tramps::link_data`.
 #[derive(Clone, Copy)]
@@ -103,6 +145,29 @@ struct Link {
     /// The block holding the site (debug ownership checks).
     #[cfg(debug_assertions)]
     source: u32,
+}
+
+/// Links to blocks in work RAM at most.
+const RAM_LINKS: usize = 4096;
+
+/// A block in work RAM: its key and [`ram_address`]es, in whole words as code
+/// is marked (two Thumb blocks may share one).
+#[derive(Clone, Copy)]
+struct RamBlock {
+    key: u32,
+    start: u32,
+    end: u32,
+}
+
+impl RamBlock {
+    fn new(key: u32, start: u32, end: u32) -> Self {
+        let first = ram_address(start);
+        Self { key, start: first & !3, end: (first + (end - start)).next_multiple_of(4) }
+    }
+
+    fn touches(&self, range: &Range<u32>) -> bool {
+        self.start < range.end && range.start < self.end
+    }
 }
 
 /// Host memory the generated code accesses.
@@ -131,10 +196,16 @@ pub struct Runtime {
     /// End of the furthest block installed since the last flush.
     written_end: usize,
     blocks: KeyMap<Block>,
-    /// Keys of the blocks in work RAM (a few dozen): a write over code
-    /// looks only through these, not the whole table.
-    ram_blocks: Vec<u32>,
+    /// The blocks in work RAM (up to hundreds): a write over code looks only
+    /// through these, not the whole table.
+    ram_blocks: Vec<RamBlock>,
+    /// Made when code in work RAM is first written over.
+    versions: Vec<Version>,
+    /// Which of a full set goes next.
+    version_next: usize,
+    /// Links to cartridge blocks, and to blocks in work RAM.
     links: Vec<Link>,
+    ram_links: Vec<Link>,
     /// Debug: which block key wrote each arena word.
     #[cfg(debug_assertions)]
     owner: Vec<u32>,
@@ -204,7 +275,10 @@ impl Runtime {
             written_end: 0,
             blocks: KeyMap::with_slots(slots),
             ram_blocks: Vec::new(),
+            versions: Vec::new(),
+            version_next: 0,
             links: Vec::with_capacity(slots),
+            ram_links: Vec::with_capacity(RAM_LINKS),
             #[cfg(debug_assertions)]
             owner: Vec::new(),
             epoch: 0,
@@ -433,7 +507,9 @@ impl Runtime {
         self.blocks.clear();
         self.written_end = 0;
         self.ram_blocks.clear();
+        self.versions.iter_mut().for_each(|version| version.key = EMPTY);
         self.links.clear();
+        self.ram_links.clear();
         self.epoch = self.epoch.wrapping_add(1);
         self.rejected.clear();
         self.prefill_next = 0;
@@ -456,15 +532,16 @@ impl Runtime {
             return;
         }
         let range = start as u32..end as u32;
+        for version in self.versions.iter_mut().filter(|version| range.contains(&version.offset)) {
+            version.key = EMPTY;
+        }
         // The block table already tells us which targets survived. Avoid
         // allocating and searching a second tree of thousands of keys.
-        let mut removed = false;
         let mut ram = false;
         self.blocks.remove_matching(|key, block| {
             if !range.contains(&block.offset) {
                 return false;
             }
-            removed = true;
             if matches!(block.start >> 24, 2 | 3) {
                 ram = true;
                 mark(block.start, block.end, iw_bitmap, ew_bitmap, false);
@@ -475,15 +552,14 @@ impl Runtime {
             }
             true
         });
-        if !removed {
-            return;
-        }
+        // Even if no block is left there: code written over in work RAM
+        // leaves its links.
         self.epoch = self.epoch.wrapping_add(1);
         let code = &mut self.code;
         let link_data = self.tramps.link_data;
         #[cfg(debug_assertions)]
         let owner = &self.owner;
-        self.links.retain(|link| {
+        let mut keep = |link: &Link| {
             let Some(site) = code.offset_of(link.site) else { return false };
             if range.contains(&(site as u32)) {
                 return false;
@@ -496,10 +572,12 @@ impl Runtime {
                 return false;
             }
             true
-        });
+        };
+        self.links.retain(&mut keep);
+        self.ram_links.retain(&mut keep);
         if ram {
-            self.ram_blocks.retain(|key| self.blocks.contains_key(key));
-            for block in self.ram_blocks.iter().filter_map(|key| self.blocks.get(key)) {
+            self.ram_blocks.retain(|block| self.blocks.contains_key(&block.key));
+            for block in &self.ram_blocks {
                 mark(block.start, block.end, iw_bitmap, ew_bitmap, true);
             }
             self.refresh_pages(iw_bitmap, ew_bitmap);
@@ -524,7 +602,7 @@ impl Runtime {
         for (key, block) in self.blocks.iter() {
             assert!(!(lo..hi).contains(&block.entry), "block {key:#x} at {:#x} in evicted range", block.entry);
         }
-        for link in &self.links {
+        for link in self.links.iter().chain(&self.ram_links) {
             assert!(!(lo..hi).contains(&link.site), "link site {:#x} in evicted range", link.site);
             assert!(self.blocks.contains_key(&link.target), "link to missing block {:#x}", link.target);
         }
@@ -739,9 +817,13 @@ impl Runtime {
         if !self.timing_is(guest.timing()) {
             self.build_shared(guest, iw_bitmap, ew_bitmap);
         }
+        if let Some(entry) = self.revive(guest, block_key, iw_bitmap, ew_bitmap) {
+            return Some(entry);
+        }
         let base = self.exec(self.next);
         let mut translator = Translator::with_scratch(guest, self.tramps, core::mem::take(&mut self.scratch));
         translator.exact = self.exact;
+        translator.registers = Some(self.ctx.r);
         let result = translator.translate(block_key, base, &mut self.out);
         self.scratch = translator.into_scratch();
         if let Err(fail) = result {
@@ -753,8 +835,71 @@ impl Runtime {
         }
         let mut out = core::mem::take(&mut self.out);
         let entry = self.install(guest, block_key, &mut out, base, iw_bitmap, ew_bitmap, true);
+        if let Some(entry) = entry {
+            self.keep_version(guest, block_key, entry, &out);
+        }
         self.out = out;
         entry
+    }
+
+    /// The versions a block may have (none before code was written over).
+    fn version_set(&mut self, block_key: u32) -> &mut [Version] {
+        let first = Self::slot(block_key) % VERSION_SETS * VERSION_WAYS;
+        self.versions.get_mut(first..first + VERSION_WAYS).unwrap_or_default()
+    }
+
+    fn keep_version(&mut self, guest: &dyn Guest, block_key: u32, entry: u32, out: &Output) {
+        if !matches!(out.start >> 24, 2 | 3) || self.versions.is_empty() {
+            return;
+        }
+        let Some(offset) = self.code.offset_of(entry) else { return };
+        let version = Version {
+            key: block_key,
+            entry,
+            offset: offset as u32,
+            reads: out.reads.clone(),
+            signature: signature(guest, &out.reads),
+            #[cfg(debug_assertions)]
+            len: out.words.len() as u32 * 4,
+        };
+        self.version_next = (self.version_next + 1) % VERSION_WAYS;
+        let next = self.version_next;
+        let set = self.version_set(block_key);
+        let way = set.iter().position(|version| version.key == EMPTY).unwrap_or(next);
+        if let Some(slot) = set.get_mut(way) {
+            *slot = version;
+        }
+    }
+
+    /// Put an earlier translation of this work RAM code back, if there is one.
+    fn revive(&mut self, guest: &dyn Guest, block_key: u32, iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) -> Option<u32> {
+        if !in_work_ram(block_key) || self.blocks.is_full() {
+            return None;
+        }
+        let version = self
+            .version_set(block_key)
+            .iter()
+            .find(|version| version.key == block_key && version.signature == signature(guest, &version.reads))?
+            .clone();
+        let Range { start, end } = version.reads[0];
+        self.blocks.insert(block_key, Block {
+            entry: version.entry,
+            start,
+            end,
+            offset: version.offset,
+            #[cfg(debug_assertions)]
+            len: version.len,
+            #[cfg(debug_assertions)]
+            words: Vec::new(),
+        });
+        self.ram_blocks.push(RamBlock::new(block_key, start, end));
+        mark(start, end, iw_bitmap, ew_bitmap, true);
+        self.mark_pages(start, end);
+        if block_key & super::CHECKED == 0 {
+            self.insert_hash(guest, block_key, version.entry);
+        }
+        self.stats.revived += 1;
+        Some(version.entry)
     }
 
     /// Place a translated block, laid out for exec address `base`, in the
@@ -809,8 +954,9 @@ impl Runtime {
             // Resolve already translated branches before publishing. This
             // saves a trip through the dispatcher and a second cache sync.
             for &(word, target) in &out.sites {
-                if self.links.len() == self.links.capacity() {
-                    break;
+                let links = if in_work_ram(target) { &mut self.ram_links } else { &mut self.links };
+                if links.len() == links.capacity() {
+                    continue;
                 }
                 let entry = if target == block_key {
                     base
@@ -822,7 +968,7 @@ impl Runtime {
                 let site = base.wrapping_add(word as u32 * 4);
                 let Some(pair) = out.words.get_mut(word..word + 2) else { continue };
                 pair.copy_from_slice(&rv::far_jump(site, entry));
-                self.links.push(Link {
+                links.push(Link {
                     site,
                     target,
                     #[cfg(debug_assertions)]
@@ -852,7 +998,7 @@ impl Runtime {
                 words: original,
             });
             if matches!(out.start >> 24, 2 | 3) {
-                self.ram_blocks.push(block_key);
+                self.ram_blocks.push(RamBlock::new(block_key, out.start, out.end));
             }
             mark(out.start, out.end, iw_bitmap, ew_bitmap, true);
             self.mark_pages(out.start, out.end);
@@ -884,7 +1030,8 @@ impl Runtime {
     /// site and checked it is unchanged: otherwise the site may be gone.
     pub fn link(&mut self, site: u32, target: u32, entry: u32) {
         // Without room to note the link the site stays as it is.
-        if !self.blocks.contains_key(&target) || self.links.len() == self.links.capacity() {
+        let links = if in_work_ram(target) { &mut self.ram_links } else { &mut self.links };
+        if !self.blocks.contains_key(&target) || links.len() == links.capacity() {
             return;
         }
         let Some(offset) = self.code.offset_of(site) else {
@@ -901,11 +1048,11 @@ impl Runtime {
             let first = self.code.read(offset);
             assert_eq!(first & 0xfff, 0x097, "site {site:#x} already patched ({first:#010x})");
             assert_eq!(self.blocks.get(&target).map(|b| b.entry), Some(entry), "stale entry for {target:#x}");
-            assert!(!self.links.iter().any(|l| l.site == site), "site {site:#x} linked twice");
+            assert!(!links.iter().any(|l| l.site == site), "site {site:#x} linked twice");
         }
         #[cfg(debug_assertions)]
         let source = self.owner[offset / 4];
-        self.links.push(Link {
+        links.push(Link {
             site,
             target,
             #[cfg(debug_assertions)]
@@ -919,20 +1066,20 @@ impl Runtime {
     /// Remove the work RAM blocks that `ranges` ([`ram_address`]es) touch.
     pub fn invalidate(&mut self, ranges: &[Range<u32>], iw_bitmap: &mut [u32], ew_bitmap: &mut [u32]) {
         let before = self.ram_blocks.len();
+        // The code no longer marked: all of the removed blocks'.
+        let mut unmarked = u32::MAX..0;
         let Self { ram_blocks, blocks, hash, .. } = self;
-        ram_blocks.retain(|key| {
-            let Some(block) = blocks.get(key) else { return false };
-            let start = ram_address(block.start);
-            let end = start + (block.end - block.start);
-            if !ranges.iter().any(|range| start < range.end && range.start < end) {
+        ram_blocks.retain(|block| {
+            if !ranges.iter().any(|range| block.touches(range)) {
                 return true;
             }
             mark(block.start, block.end, iw_bitmap, ew_bitmap, false);
-            let slot = Self::slot(*key);
-            if hash[slot][0] == *key {
+            unmarked = unmarked.start.min(block.start)..unmarked.end.max(block.end);
+            let slot = Self::slot(block.key);
+            if hash[slot][0] == block.key {
                 hash[slot] = [EMPTY, 0, 0, 0];
             }
-            blocks.remove(key);
+            blocks.remove(&block.key);
             false
         });
         self.rejected.clear();
@@ -941,9 +1088,22 @@ impl Runtime {
             return;
         }
         self.stats.invalidated += removed as u32;
+        // Without the memory they are translated again each time.
+        if self.versions.is_empty() && self.versions.try_reserve_exact(VERSION_WAYS * VERSION_SETS).is_ok() {
+            let none = Version {
+                key: EMPTY,
+                entry: 0,
+                offset: 0,
+                reads: [0..0, 0..0, 0..0],
+                signature: [0; 2],
+                #[cfg(debug_assertions)]
+                len: 0,
+            };
+            self.versions.resize(VERSION_WAYS * VERSION_SETS, none);
+        }
         let mut index = 0;
-        while let Some(&link) = self.links.get(index) {
-            if !matches!((link.target & !super::CHECKED) >> 24, 2 | 3) || self.blocks.contains_key(&link.target) {
+        while let Some(&link) = self.ram_links.get(index) {
+            if self.blocks.contains_key(&link.target) {
                 index += 1;
                 continue;
             }
@@ -953,10 +1113,10 @@ impl Runtime {
                 self.code.write(offset, &rv::far_call(link.site, self.tramps.link_data));
                 self.code.publish(offset, 8);
             }
-            self.links.swap_remove(index);
+            self.ram_links.swap_remove(index);
         }
-        // Blocks that still overlap the cleared range keep their bits.
-        for block in self.ram_blocks.iter().filter_map(|key| self.blocks.get(key)) {
+        // Blocks left that overlap the removed ones keep their marks.
+        for block in self.ram_blocks.iter().filter(|block| block.touches(&unmarked)) {
             mark(block.start, block.end, iw_bitmap, ew_bitmap, true);
         }
         self.refresh_pages(iw_bitmap, ew_bitmap);
@@ -1066,7 +1226,7 @@ impl Runtime {
                 for (i, &want) in block.words.iter().enumerate() {
                     let offset = block.offset as usize + i * 4;
                     let at = self.exec(offset);
-                    let patched = self.links.iter().any(|l| l.site == at || l.site.wrapping_add(4) == at);
+                    let patched = self.links.iter().chain(&self.ram_links).any(|l| l.site == at || l.site.wrapping_add(4) == at);
                     let got = self.code.read(offset);
                     assert!(patched || got == want, "block {key:#x} word {i} at {at:#x}: {got:#010x}, translated {want:#010x}");
                 }

@@ -1121,8 +1121,8 @@ impl SyncExecutor {
     /// — in which case this executor has been marked idle (via
     /// `mark_idle`), and the caller MUST call `clear_idle(self)` immediately
     /// after waking, before calling `poll` again. Returns `false` if a task
-    /// was found and run during the idle-recheck below; the caller should
-    /// just call `poll` again immediately rather than sleep.
+    /// was found and run; the caller should just call `poll` again
+    /// immediately rather than sleep.
     ///
     /// SUPREN PATCH: executor drains own queues first. Stealing is allowed
     /// only while peer is already polling another task; sleeping or merely
@@ -1165,25 +1165,23 @@ impl SyncExecutor {
 
         #[cfg(not(feature = "scheduler-static"))]
         {
-            loop {
-                while unsafe { self.drain_own() } {}
+            // Back to the worker after each round, so it can show it is alive
+            // when there is always work.
+            if unsafe { self.drain_own() } {
+                return false;
+            }
 
-                // Own work exhausted. Rescue work queued behind peer's current
-                // long cooperative poll before sleeping.
-                if unsafe { self.steal_from_polling_peer() } {
-                    continue;
-                }
+            // Own work exhausted. Rescue work queued behind peer's current
+            // long cooperative poll before sleeping.
+            if unsafe { self.steal_from_polling_peer() } {
+                return false;
+            }
 
-                mark_idle(self);
+            mark_idle(self);
 
-                let found_own = unsafe { self.drain_own() };
-
-                if found_own {
-                    clear_idle(self);
-                    continue;
-                }
-
-                break;
+            if unsafe { self.drain_own() } {
+                clear_idle(self);
+                return false;
             }
 
             #[cfg(feature = "_any_trace")]

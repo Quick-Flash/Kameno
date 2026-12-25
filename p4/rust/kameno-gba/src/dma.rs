@@ -80,16 +80,20 @@ impl Channel {
     }
 
     pub fn trigger_fifo(&mut self, index: usize, requests: u8) {
-        if !(1..=2).contains(&index) {
-            return;
+        if requests & self.feeds(index) != 0 {
+            self.trigger(index, Trigger::Fifo);
         }
-        let fifo = match self.destination & !3 {
+    }
+
+    /// The sound FIFO this channel refills on request (bit 0: A, 1: B).
+    pub fn feeds(&self, index: usize) -> u8 {
+        if !(1..=2).contains(&index) || !self.enabled() || self.timing() != Trigger::Fifo as u16 {
+            return 0;
+        }
+        match self.destination & !3 {
             0x0400_00a0 => 1,
             0x0400_00a4 => 2,
             _ => 0,
-        };
-        if requests & fifo != 0 {
-            self.trigger(index, Trigger::Fifo);
         }
     }
 

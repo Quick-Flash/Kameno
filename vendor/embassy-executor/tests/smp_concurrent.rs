@@ -21,6 +21,11 @@ fn spawn(executor: &'static Executor, future: impl Future<Output = ()> + Send + 
     executor.spawner().spawn(storage.spawn(move || future).unwrap());
 }
 
+/// As a worker's loop does: `poll` returns after each round of work.
+unsafe fn run_until_idle(worker: &'static Executor) {
+    while !unsafe { worker.poll() } {}
+}
+
 // Separate process owns its worker registry. Each executor is constructed and
 // polled only on its own thread. Only Send futures migrate between workers.
 #[test]
@@ -36,7 +41,7 @@ fn peer_rescues_prequeued_batch_while_owner_is_blocked() {
     let observed = counts.clone();
     let worker0 = std::thread::spawn(move || {
         let executor = Box::leak(Box::new(Executor::new_for_core(std::ptr::null_mut(), 0)));
-        unsafe { executor.poll() };
+        unsafe { run_until_idle(executor) };
         for index in 0..TASKS {
             let wakes = wakes_tx.clone();
             let counts = observed.clone();
@@ -75,18 +80,18 @@ fn peer_rescues_prequeued_batch_while_owner_is_blocked() {
                 Poll::Ready(())
             }).await;
         });
-        unsafe { executor.poll() };
+        unsafe { run_until_idle(executor) };
         go0_rx.recv_timeout(TIMEOUT).unwrap();
-        unsafe { executor.poll() };
+        unsafe { run_until_idle(executor) };
     });
     let worker1 = std::thread::spawn(move || {
         let executor = Box::leak(Box::new(Executor::new_for_core(std::ptr::null_mut(), 1)));
-        unsafe { executor.poll() };
+        unsafe { run_until_idle(executor) };
         // Disable idle-aware placement while main queues work on worker0.
         executor.clear_idle();
         ready_tx.send(()).unwrap();
         go1_rx.recv_timeout(TIMEOUT).unwrap();
-        unsafe { executor.poll() };
+        unsafe { run_until_idle(executor) };
         smp_executor_stats(1).tasks_stolen
     });
 

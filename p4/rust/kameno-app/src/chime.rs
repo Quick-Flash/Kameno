@@ -274,6 +274,11 @@ impl EmulatorAudio {
                     return Err(error);
                 }
             };
+            // A game slower than real time never waits here: let the core's
+            // other tasks run, and show the watchdog that it is alive.
+            if !waited {
+                embassy_futures::yield_now().await;
+            }
             // A write that waited left the ring full; otherwise add this
             // frame to what was queued (the gap detector's estimate).
             let after = platform::now_us();
