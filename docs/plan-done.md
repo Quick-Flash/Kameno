@@ -1309,3 +1309,7 @@ and 59.7.
   what is behind a background that covers the line, which is rare. The
   caches' autoload, which would fetch the next line ahead, faults within
   seconds.
+- A PICO-8 cart that makes many tables (Brutal Pico Race, two players) ran
+  out of memory after about 100 s: each collected table kept its storage for
+  the next one in its slot. A slot now keeps at most 16 values. Peak in the
+  same race: 22 MB before, 4.9 MB now.

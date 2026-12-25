@@ -169,6 +169,10 @@ const SHARED_LISTS_MAX: usize = 2048;
 /// At most this many lists of tables that are gone are kept for others, none
 /// with room for more keys than [`SHARED_KEYS_MAX`].
 const SPARE_LISTS_MAX: usize = 64;
+/// Room for values that a collected table keeps for the next one. With no
+/// limit every slot grows to the largest table it ever had: 27 MB in Brutal
+/// Pico Race, which ran the frame out of memory.
+const SPARE_VALUES_MAX: usize = 16;
 /// Where a [`Hint`] says that its list does not have the key.
 pub(crate) const ABSENT: u32 = u32::MAX;
 /// [`Keys::index_at`] before anyone asked.
@@ -902,10 +906,14 @@ impl Table {
         }
     }
 
-    /// Empty the table, keeping its storage for reuse.
+    /// Empty the table, keeping its storage for reuse if it is small.
     fn clear(&mut self, root: &Rc<Keys>) {
-        self.array.clear();
-        self.values.clear();
+        for values in [&mut self.array, &mut self.values] {
+            values.clear();
+            if values.capacity() > SPARE_VALUES_MAX {
+                *values = Vec::new();
+            }
+        }
         self.keys_id = root.id;
         Keys::retire(core::mem::replace(&mut self.keys, root.clone()), root);
         self.dead = 0;
@@ -1471,6 +1479,22 @@ mod tests {
         heap.collect([Value::Table(keep)]);
         heap.tables.sweep_some(SWEPT);
         assert_eq!(heap.tables.free.len(), 2);
+    }
+
+    /// Slots that are used in turn must not all grow to the largest table.
+    #[test]
+    fn collected_tables_give_back_large_storage() {
+        let mut heap = Heap::default();
+        let id = heap.table_with_capacity(0, 0);
+        for i in 1..=200 {
+            heap.table_mut(id).set(Value::num(i), Value::num(i));
+            heap.table_mut(id).set(Value::num(-i), Value::num(i));
+        }
+        heap.collect([]);
+        let again = heap.table_with_capacity(0, 0);
+        assert!(again == id, "the slot is used again");
+        let table = heap.table(again);
+        assert!(table.array.capacity() <= SPARE_VALUES_MAX && table.values.capacity() <= SPARE_VALUES_MAX);
     }
 
     #[test]
