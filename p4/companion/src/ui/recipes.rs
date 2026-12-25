@@ -14,12 +14,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use zgui::prelude::*;
 use zgui::reactive::RenderEffect;
+use zgui::vocab::{Key, NamedKey};
 use zgui_ui::prelude::*;
 
 use super::library::title;
 use super::parts::*;
 use super::platform::{self, Picked};
 use super::{State, icons, in_background};
+use crate::core::draft::{self, Draft};
 use crate::core::link::Link;
 use crate::core::recipe::{self, Recipe};
 use crate::core::{FileKind, Frame, http, photo, scan, sort, web};
@@ -744,7 +746,250 @@ fn TagChip(tag: String, tags: RwSignal<Vec<String>, LocalStorage>) -> impl IntoV
     view! { Chip(name = tag, on = Signal::derive_local(move || at().is_some()), on:click = flip) }
 }
 
-/// Writing or changing a recipe.
+/// The editor's three pages.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Dish,
+    Ingredients,
+    Steps,
+}
+
+/// The ingredients and the steps being written, and the sheet over them.
+#[derive(Clone, Copy)]
+struct Editor {
+    ingredients: RwSignal<Draft, LocalStorage>,
+    steps: RwSignal<Draft, LocalStorage>,
+    /// A row just made, to type in at once.
+    fresh: RwSignal<Option<(bool, u32)>, LocalStorage>,
+    /// The ingredient whose amount is chosen.
+    measuring: RwSignal<Option<u32>, LocalStorage>,
+    measure_open: RwSignal<bool, LocalStorage>,
+}
+
+/// The colours that tell the dish's parts apart.
+const COLOURS: [&str; 5] = ["var(--blue)", "var(--amber)", "var(--green)", "var(--red)", "var(--mint)"];
+
+impl Editor {
+    fn new() -> Self {
+        Editor {
+            ingredients: RwSignal::new_local(Draft::new(&[], true)),
+            steps: RwSignal::new_local(Draft::new(&[], false)),
+            fresh: RwSignal::new_local(None),
+            measuring: RwSignal::new_local(None),
+            measure_open: RwSignal::new_local(false),
+        }
+    }
+
+    fn list(self, steps: bool) -> RwSignal<Draft, LocalStorage> {
+        if steps { self.steps } else { self.ingredients }
+    }
+
+    /// Change a list; the row that `change` returns is typed in next.
+    fn add(self, steps: bool, change: impl FnOnce(&mut Draft) -> u32) {
+        let mut row = 0;
+        self.list(steps).update(|d| row = change(d));
+        self.fresh.set(Some((steps, row)));
+    }
+
+    /// `text` was typed in row `id`. A new line is a new row: a phone's
+    /// keyboard sends no key for it.
+    fn typed(self, steps: bool, id: u32, text: &str) {
+        let (first, more) = text.split_once('\n').map_or((text, None), |(first, more)| (first, Some(more)));
+        self.list(steps).update(|d| if let Some(r) = d.get_mut(id) { r.text = first.into() });
+        if let Some(more) = more {
+            self.add(steps, |d| more.split('\n').fold(id, |after, line| d.add_after(after, line.trim(), !steps)));
+        }
+    }
+
+    fn enter(self, steps: bool, id: u32, ev: &mut EventCx<'_, events::KeyDown>) {
+        if matches!(ev.key, Key::Named(NamedKey::Enter)) {
+            ev.prevent_default();
+            self.add(steps, |d| d.add_after(id, "", !steps));
+        }
+    }
+
+    /// A part's colour, the same among the ingredients and the steps.
+    fn colour(self, name: &str) -> &'static str {
+        let mut names = self.ingredients.with(Draft::names);
+        for name in self.steps.with(Draft::names) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        COLOURS[names.iter().position(|n| n == name.trim()).unwrap_or(0) % COLOURS.len()]
+    }
+
+    /// The parts that only the other list has.
+    fn missing(self, steps: bool) -> Vec<String> {
+        let here = self.list(steps).with(Draft::names);
+        self.list(!steps).with(Draft::names).into_iter().filter(|n| !here.contains(n)).collect()
+    }
+}
+
+/// Put the cursor in `field` when row `id` was just made.
+fn type_here(e: Editor, steps: bool, id: u32, field: NodeRef) {
+    let typing = RenderEffect::new(move |_| {
+        if field.get().is_some() && e.fresh.get() == Some((steps, id)) {
+            e.fresh.set(None);
+            field.focus();
+        }
+    });
+    on_cleanup_local(move || drop(typing));
+}
+
+/// An ingredient: its amount to tap, and its name.
+#[component]
+fn IngredientRow(e: Editor, id: u32) -> impl IntoView {
+    let list = e.ingredients;
+    let field = NodeRef::new();
+    type_here(e, false, id, field);
+    let amount = move || list.with(|d| d.get(id).map(|r| r.amount.clone())).unwrap_or_default();
+    let text = Signal::derive_local(move || list.with(|d| d.get(id).map(|r| r.text.clone())).unwrap_or_default());
+    let measure = move |_: &mut EventCx<'_, events::Click>| {
+        list.update(|d| d.part_amount(id));
+        e.measuring.set(Some(id));
+        e.measure_open.set(true);
+    };
+    view! {
+        row(class = "ingredient") {
+            Tap(class = "amount", class:none = move || amount().is_empty(), label = "How much", on:click = measure) {
+                text {{move || Some(amount()).filter(|a| !a.is_empty()).unwrap_or_else(|| "How much?".into())}}
+            }
+            Textarea(value = Binding::controlled(text, move |t: String| e.typed(false, id, &t)), label = "Ingredient", placeholder = "flour", node_ref = field, class = "input grow", on:key_down = move |ev| e.enter(false, id, ev))
+            Round(icon = icons::X, size = 18, class = "bare-round", label = "Remove this ingredient", on:click = move |_| list.update(|d| d.remove(id)))
+        }
+    }
+}
+
+/// A step: its number, its words, and the timer the frame will offer.
+#[component]
+fn StepCard(e: Editor, id: u32) -> impl IntoView {
+    let list = e.steps;
+    let field = NodeRef::new();
+    type_here(e, true, id, field);
+    let text = Signal::derive_local(move || list.with(|d| d.get(id).map(|r| r.text.clone())).unwrap_or_default());
+    let timer = move || draft::timer(&text.get());
+    let stuck = move |up| Signal::derive_local(move || !list.with(|d| d.can_move(id, up)));
+    view! {
+        column(class = "card stepcard") {
+            row(class = "row") {
+                box(class = "badge") { text {{move || list.with(|d| d.number(id)).to_string()}} }
+                if move || timer().is_some() {
+                    row(class = "timer") { Icon(d = icons::TIMER, size = 18) text {{move || timer().unwrap_or_default()}} }
+                }
+                spacer()
+                Round(icon = icons::UP, size = 20, class = "bare-round", label = "Move this step up", disabled = stuck(true), on:click = move |_| list.update(|d| d.shift(id, true)))
+                Round(icon = icons::DOWN, size = 20, class = "bare-round", label = "Move this step down", disabled = stuck(false), on:click = move |_| list.update(|d| d.shift(id, false)))
+                Round(icon = icons::TRASH, size = 20, class = "bare-round", label = "Remove this step", on:click = move |_| list.update(|d| d.remove(id)))
+            }
+            Textarea(value = Binding::controlled(text, move |t: String| e.typed(true, id, &t)), label = "What to do", placeholder = "Whisk the flour and eggs", node_ref = field, class = "input", on:key_down = move |ev| e.enter(true, id, ev))
+        }
+    }
+}
+
+/// The ingredients or steps of one part of the dish, under its name.
+#[component]
+fn PartRows(e: Editor, steps: bool, part: Option<u32>) -> impl IntoView {
+    let list = e.list(steps);
+    let name = Signal::derive_local(move || list.with(|d| part.and_then(|id| d.get(id)).map(|r| r.text.clone())).unwrap_or_default());
+    // The other list's part of that name is the same one.
+    let typed = move |text: String| {
+        let old = name.get_untracked();
+        e.list(!steps).update(|d| d.rename(&old, &text));
+        list.update(|d| if let Some(r) = part.and_then(|id| d.get_mut(id)) { r.text = text });
+    };
+    let colour = move || part.map(|_| e.colour(&name.get()).to_string());
+    view! {
+        column(class = "part", class:named = part.is_some(), style:border-color = colour) {
+            if move || part.is_some() {
+                row(class = "row") {
+                    box(class = "partdot", style:background = colour) { Icon(d = icons::RECIPE, size = 20) }
+                    Input(value = Binding::controlled(name, typed), label = "Name of this part", placeholder = "Dough", class = "input grow strong")
+                    Round(icon = icons::TRASH, size = 20, class = "bare-round", label = "Remove this name, keep what is under it", on:click = move |_| if let Some(id) = part { list.update(|d| d.remove(id)) })
+                }
+            }
+            for id in move || list.with(|d| d.items(part)), key = |id: &u32| *id {
+                if move || steps { StepCard(e = e, id = id) } else { IngredientRow(e = e, id = id) }
+            }
+            Tap(class = "addrow", on:click = move |_| e.add(steps, |d| d.add(part))) {
+                Icon(d = icons::PLUS, size = 20)
+                text {{if steps { "Add a step" } else { "Add an ingredient" }}}
+            }
+        }
+    }
+}
+
+/// All ingredients or all steps, and more parts.
+#[component]
+fn Rows(e: Editor, steps: bool) -> impl IntoView {
+    let list = e.list(steps);
+    let another = move |_: &mut EventCx<'_, events::Click>| name(State::current(), "What part is it?", "Dough", move |n| e.add(steps, |d| d.add_part(&n)));
+    view! {
+        column(class = "rows") {
+            for part in move || list.with(Draft::parts), key = |p: &Option<u32>| *p { PartRows(e = e, steps = steps, part = part) }
+            row(class = "chips wrap") {
+                for n in move || e.missing(steps), key = |n: &String| n.clone() { MissingPart(e = e, steps = steps, part = n) }
+                Tap(class = "chip", on:click = another) { text {"+ Another part"} }
+            }
+            text(class = "dim") {"For a dish made in parts, like a dough and its frosting. The frame shows a tab for each."}
+        }
+    }
+}
+
+#[component]
+fn MissingPart(e: Editor, steps: bool, part: String) -> impl IntoView {
+    let key = RwSignal::new_local(part.clone());
+    view! {
+        Tap(class = "chip", on:click = move |_| e.add(steps, |d| d.add_part(&key.get_untracked()))) { text {{format!("+ {part}")}} }
+    }
+}
+
+/// How much of an ingredient: a number, a fraction and a unit to tap.
+#[component]
+fn MeasureSheet(e: Editor) -> impl IntoView {
+    let row = move || e.measuring.get().and_then(|id| e.ingredients.with(|d| d.get(id).cloned()));
+    let amount = move || row().map(|r| r.amount).unwrap_or_default();
+    let number = Signal::derive_local(move || draft::split_unit(&amount()).0.to_string());
+    let unit = move || draft::split_unit(&amount()).1.to_string();
+    let set = move |number: &str, unit: &str| {
+        let new = draft::amount(number, unit);
+        e.ingredients.update(|d| if let Some(r) = e.measuring.get_untracked().and_then(|id| d.get_mut(id)) { r.amount = new });
+    };
+    let title = move || row().map(|r| r.text).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "this ingredient".into());
+    let fraction = move |f: &'static str| Signal::derive_local(move || number.with(|n| draft::whole(n).is_some_and(|(_, has)| has == f)));
+    let is = move |one: &'static str, more: &'static str| Signal::derive_local(move || { let u = unit(); u == one || u == more });
+    view! {
+        Sheet(open = e.measure_open) {
+            SheetContent(side = SheetSide::Bottom, dismiss_control = false, class = "sheet") {
+                SheetTitle {{move || format!("How much {}?", title())}}
+                text(class = "measured") {{move || Some(amount()).filter(|a| !a.is_empty()).unwrap_or_else(|| "No amount yet".into())}}
+                row(class = "row counter") {
+                    Tap(class = "round go", label = "Less", on:click = move |_| set(&draft::step(&number.get_untracked(), false), &unit())) { text(class = "sign") {"-"} }
+                    Input(value = Binding::controlled(number, move |n: String| set(&n, &unit())), label = "Number", placeholder = "0", class = "input grow number-input")
+                    Tap(class = "round go", label = "More", on:click = move |_| set(&draft::step(&number.get_untracked(), true), &unit())) { text(class = "sign") {"+"} }
+                }
+                row(class = "chips wrap") {
+                    for f in move || ["1/4", "1/3", "1/2", "2/3", "3/4"], key = |f: &&'static str| *f {
+                        Chip(name = f, on = fraction(f), on:click = move |_| set(&draft::with_fraction(&number.get_untracked(), f), &unit()))
+                    }
+                }
+                text(class = "field") {"Of what"}
+                row(class = "chips wrap") {
+                    Chip(name = "Just the number", on = is("", ""), on:click = move |_| set(&number.get_untracked(), ""))
+                    for u in move || draft::UNITS, key = |u: &(&'static str, &'static str)| u.0 {
+                        Chip(name = u.0, on = is(u.0, u.1), on:click = move |_| set(&number.get_untracked(), u.0))
+                    }
+                }
+                row(class = "row two") {
+                    Tap(class = "quiet", on:click = move |_| { set("", ""); e.measure_open.set(false) }) { text {"No amount"} }
+                    Tap(class = "main", on:click = move |_| e.measure_open.set(false)) { text {"Done"} }
+                }
+            }
+        }
+    }
+}
+
+/// Writing or changing a recipe: the dish, its ingredients, its steps.
 #[component]
 fn EditPage() -> impl IntoView {
     let s = State::current();
@@ -752,16 +997,19 @@ fn EditPage() -> impl IntoView {
     let busy = Signal::derive_local(move || s.sending.get());
     let file = Signal::derive_local(move || m.editing.get().unwrap_or_default());
     let text = || RwSignal::new_local(String::new());
-    let (title, notes, ingredients, steps) = (text(), text(), text(), text());
+    let (title, notes) = (text(), text());
+    let e = Editor::new();
+    let page = RwSignal::new_local(Page::Dish);
     let tags = RwSignal::new_local(Vec::<String>::new());
     // Also when another comes while this is open (shared from the browser).
     let filled = RenderEffect::new(move |_| {
         let r = m.fields.get();
         title.set(r.title);
         notes.set(r.notes.join("\n"));
-        ingredients.set(r.ingredients.join("\n"));
-        steps.set(r.steps.join("\n"));
+        e.ingredients.set(Draft::new(&r.ingredients, true));
+        e.steps.set(Draft::new(&r.steps, false));
         tags.set(r.tags);
+        page.set(Page::Dish);
     });
     on_cleanup_local(move || drop(filled));
     // The tags in use, and this one's own.
@@ -775,45 +1023,89 @@ fn EditPage() -> impl IntoView {
         all
     };
     let new_tag = move |_: &mut EventCx<'_, events::Click>| name(s, "New tag", "breakfast", move |t| tags.update(|all| all.push(t.replace(',', " "))));
-    let save = move |_: &mut EventCx<'_, events::Click>| {
-        save_recipe(s, Recipe::from_fields(&title.get_untracked(), &tags.get_untracked().join(","), &notes.get_untracked(), &ingredients.get_untracked(), &steps.get_untracked()));
+    let save = move || {
+        if title.with_untracked(|t| t.trim().is_empty()) {
+            page.set(Page::Dish);
+        }
+        for (list, at) in [(e.ingredients, Page::Ingredients), (e.steps, Page::Steps)] {
+            if let Some(name) = list.with_untracked(Draft::bad_name) {
+                page.set(at);
+                return s.status.set(format!("A part cannot be called \"{name}\". Give it a short name, like Dough."));
+            }
+        }
+        let lines = |list: RwSignal<Draft, LocalStorage>| list.with_untracked(Draft::lines).join("\n");
+        save_recipe(s, Recipe::from_fields(&title.get_untracked(), &tags.get_untracked().join(","), &notes.get_untracked(), &lines(e.ingredients), &lines(e.steps)));
+    };
+    let next = move |_: &mut EventCx<'_, events::Click>| match page.get_untracked() {
+        Page::Dish => page.set(Page::Ingredients),
+        Page::Ingredients => page.set(Page::Steps),
+        Page::Steps => save(),
     };
     let bare = move || m.waiting.with(Vec::is_empty) && (file.get().is_empty() || m.pictures_of(&file.get()).is_empty());
+    let counted = move |name: &str, list: RwSignal<Draft, LocalStorage>| match list.with(Draft::count) {
+        0 => name.to_string(),
+        n => format!("{name} {n}"),
+    };
     view! {
         column(class = "page over") {
             row(class = "top") {
                 Round(icon = icons::X, label = "Do not save", on:click = move |_| m.editing.set(None))
                 text(class = "title grow") {{move || if file.get().is_empty() { "New recipe" } else { "Edit recipe" }}}
-                Tap(class = "main short", disabled = busy, on:click = save) { text {"Save"} }
+                Tap(class = "main short", disabled = busy, on:click = move |_| save()) { text {"Save"} }
             }
-            column(class = "body") {
-                if move || bare() {
-                    Tap(class = "drop", on:click = move |_| m.picturing.set(true)) {
-                        Icon(d = icons::CAM, size = 34)
-                        text(class = "strong") {"Add a photo of the meal"}
-                        text(class = "dim") {"It shows on the frame's recipe tile"}
+            box(class = "pages-of") {
+                row(class = "segments") {
+                    Tap(class:on = move || page.get() == Page::Dish, on:click = move |_| page.set(Page::Dish)) { text {"Dish"} }
+                    Tap(class:on = move || page.get() == Page::Ingredients, on:click = move |_| page.set(Page::Ingredients)) { text {{move || counted("Ingredients", e.ingredients)}} }
+                    Tap(class:on = move || page.get() == Page::Steps, on:click = move |_| page.set(Page::Steps)) { text {{move || counted("Steps", e.steps)}} }
+                }
+            }
+            if move || page.get() == Page::Dish {
+                column(class = "body") {
+                    if move || bare() {
+                        Tap(class = "drop", on:click = move |_| m.picturing.set(true)) {
+                            Icon(d = icons::CAM, size = 34)
+                            text(class = "strong") {"Add a photo of the meal"}
+                            text(class = "dim") {"It shows on the frame's recipe tile"}
+                        }
+                    } else {
+                        text(class = "h2") {"Photos of the meal"}
+                        Meals(file = file)
                     }
-                } else {
-                    text(class = "h2") {"Photos of the meal"}
-                    Meals(file = file)
+                    text(class = "field") {"What is it called?"}
+                    Input(value = title, label = "Title", placeholder = "Fluffy pancakes", class = "input")
+                    text(class = "field") {"Tags"}
+                    row(class = "chips wrap") {
+                        for tag in move || known(), key = |t: &String| t.clone() { TagChip(tag = tag, tags = tags) }
+                        Tap(class = "chip", on:click = new_tag) { text {"+ New"} }
+                    }
+                    text(class = "field") {"Notes"}
+                    Textarea(value = notes, label = "Notes", placeholder = "Serves 4. From Grandma's card.", class = "input")
+                    box(class = "gap low")
                 }
-                text(class = "field") {"Title"}
-                Input(value = title, label = "Title", placeholder = "Fluffy pancakes", class = "input")
-                text(class = "field") {"Tags"}
-                row(class = "chips wrap") {
-                    for tag in move || known(), key = |t: &String| t.clone() { TagChip(tag = tag, tags = tags) }
-                    Tap(class = "chip", on:click = new_tag) { text {"+ New"} }
-                }
-                text(class = "field") {"Ingredients, one per line"}
-                Textarea(value = ingredients, label = "Ingredients, one per line", placeholder = "2 cups flour\n2 eggs", class = "input tall")
-                text(class = "field") {"Steps, one per line"}
-                Textarea(value = steps, label = "Steps, one per line", placeholder = "Whisk the flour and eggs.\nBake 25 minutes.", class = "input tall")
-                text(class = "dim") {"Made of parts? Name each on its own line with a colon, above its ingredients and again above its steps: \"Dough:\", \"Frosting:\". The frame shows a tab for each."}
-                text(class = "dim") {"A step that names a time (\"bake 25 minutes\") gets a timer on the frame."}
-                text(class = "field") {"Notes"}
-                Textarea(value = notes, label = "Notes", placeholder = "Serves 4. From Grandma's card.", class = "input")
-                box(class = "gap low")
             }
+            if move || page.get() == Page::Ingredients {
+                column(class = "body") {
+                    Rows(e = e, steps = false)
+                    box(class = "gap low")
+                }
+            }
+            if move || page.get() == Page::Steps {
+                column(class = "body") {
+                    Rows(e = e, steps = true)
+                    row(class = "row dim") {
+                        Icon(d = icons::TIMER, size = 20)
+                        text(class = "grow") {"Say how long (\"bake 25 minutes\") and the frame offers a timer."}
+                    }
+                    box(class = "gap low")
+                }
+            }
+            box(class = "foot") {
+                Tap(class = "main", disabled = busy, on:click = next) {
+                    text {{move || match page.get() { Page::Dish => "Next: ingredients", Page::Ingredients => "Next: steps", Page::Steps => "Save recipe" }}}
+                }
+            }
+            MeasureSheet(e = e)
         }
     }
 }

@@ -42,3 +42,5 @@ pub const ALBUM: &str = icon!(r#"<rect x="4" y="8" width="16" height="12" rx="2"
 pub const PLAY: &str = icon!(r#"<path fill="currentColor" stroke="none" d="M8 5.5v13l10.5-6.5z"/>"#);
 pub const PAUSE: &str = icon!(r#"<path fill="currentColor" stroke="none" d="M7 5.5h3.5v13H7zM13.5 5.5H17v13h-3.5z"/>"#);
 pub const SKIP: &str = icon!(r#"<path fill="currentColor" stroke="none" d="M6 6v12l8.5-6zM16 6h2.5v12H16z"/>"#);
+pub const DOWN: &str = icon!(r#"<path d="M12 4v15M6 13l6 6 6-6"/>"#);
+pub const TIMER: &str = icon!(r#"<circle cx="12" cy="13.5" r="7"/><path d="M12 9.5v4l2.5 2M9.5 3h5"/>"#);

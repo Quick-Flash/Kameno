@@ -7,6 +7,7 @@
 //! preparation, the same update checks the frame runs, and fetching the
 //! newest published build.
 
+pub mod draft;
 pub mod find;
 pub mod firmware;
 pub mod http;
