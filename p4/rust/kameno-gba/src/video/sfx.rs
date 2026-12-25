@@ -9,7 +9,7 @@
 //! layer bit masks with the window decided once per scanline.
 
 use super::regs::*;
-use super::render::text::{Covered, Paint, text_bg_behind, text_bg_pixels, vram_words};
+use super::render::text::{Covered, Paint, affine_bg_behind, text_bg_behind, text_bg_pixels, vram_words};
 use super::*;
 
 /// Layer bits, as used by BLDCNT and the window control registers.
@@ -138,7 +138,33 @@ impl Paint for TwoLayers<'_> {
     }
 }
 
+/// Background `bg` of a mode 0 to 2 line, as [`text_bg_behind`].
+#[inline(always)]
+fn bg_behind(
+    regs: &LineRegisters,
+    vram: &[u32; VIDEO_RAM_SIZE / 4],
+    palette: &Palette,
+    bg: usize,
+    closed: &Covered,
+    out: &mut impl Paint,
+) -> Covered {
+    if matches!((regs.dispcnt.mode, bg), (1, 2) | (2, _)) {
+        affine_bg_behind(regs, vram, palette, bg, closed, out)
+    } else {
+        text_bg_behind(regs, vram, palette, bg, regs.mosaic_line(bg), closed, out)
+    }
+}
+
 impl LineRegisters {
+    /// The backgrounds that modes 0 to 2 have.
+    fn backgrounds(&self) -> core::ops::Range<usize> {
+        match self.dispcnt.mode {
+            0 => 0..4,
+            1 => 0..3,
+            _ => 2..4,
+        }
+    }
+
     /// The line background `bg` shows here, with its vertical mosaic.
     fn mosaic_line(&self, bg: usize) -> u32 {
         if !self.bgcnt[bg].mosaic {
@@ -286,15 +312,16 @@ impl Renderer {
         Some(flags)
     }
 
-    /// Draw a mode 0 line that [`priority_layers`](Self::priority_layers)
-    /// allows, with its window flags `layers`: text backgrounds paint their
+    /// Draw a mode 0 line (or one of mode 1 or 2 without horizontal mosaic)
+    /// that [`priority_layers`](Self::priority_layers) allows, with its window
+    /// flags `layers`: backgrounds paint their
     /// opaque pixels straight into the row, then objects go over them by
     /// priority, blended with the layer under them where an effect applies.
     pub(super) fn paint_scanline(&mut self, layers: u16) {
         let backdrop = self.palette_ram.color(0);
         let mut backgrounds = [(0u16, 0usize); 4];
         let mut count = 0;
-        for bg in 0..4 {
+        for bg in self.regs.backgrounds() {
             if self.regs.dispcnt.enable_bg[bg] && layers & 1 << bg != 0 {
                 backgrounds[count] = (self.regs.bgcnt[bg].priority, bg);
                 count += 1;
@@ -317,9 +344,8 @@ impl Renderer {
             // opaque background, and tiles already hidden are skipped.
             let mut covered = Covered::new();
             for &(priority, bg) in backgrounds.iter() {
-                let line = self.regs.mosaic_line(bg);
                 let mut out = FrontMost { row: &mut *row, front: &mut front, layer: priority as u8 | (bg as u8) << 4 };
-                let seen = text_bg_behind(&self.regs, words, &self.palette_ram, bg, line, &covered, &mut out);
+                let seen = bg_behind(&self.regs, words, &self.palette_ram, bg, &covered, &mut out);
                 for (covered, seen) in covered.0.iter_mut().zip(seen.0) {
                     *covered |= seen;
                 }
@@ -379,7 +405,7 @@ impl Renderer {
         self.regs.mosaic.bg_hsize() != 0 && (0..4).any(|bg| self.regs.dispcnt.enable_bg[bg] && self.regs.bgcnt[bg].mosaic)
     }
 
-    /// Draw a mode 0 line with windows or color effects, without horizontal
+    /// Draw a mode 0 to 2 line with windows or color effects, without horizontal
     /// mosaic, as [`blend_scanline`](Self::blend_scanline) does but front to
     /// back: each pixel is painted once, and the layer below it is looked
     /// for only where the effect mixes the two. Pokemon Mystery Dungeon has
@@ -388,7 +414,7 @@ impl Renderer {
         let Some(words) = vram_words(&self.vram) else { return };
         let mut backgrounds = [(0u16, 0usize); 4];
         let mut count = 0;
-        for bg in 0..4 {
+        for bg in self.regs.backgrounds() {
             if self.regs.dispcnt.enable_bg[bg] {
                 backgrounds[count] = (self.regs.bgcnt[bg].priority, bg);
                 count += 1;
@@ -425,7 +451,7 @@ impl Renderer {
             let layer = priority as u8 | (bg as u8) << 4;
             let mut out =
                 TwoLayers { top: FrontMost { row: &mut *row, front: &mut front, layer }, painted: top, below: &mut below };
-            let seen = text_bg_behind(&self.regs, words, &self.palette_ram, bg, self.regs.mosaic_line(bg), &closed, &mut out);
+            let seen = bg_behind(&self.regs, words, &self.palette_ram, bg, &closed, &mut out);
             for (i, seen) in seen.0.into_iter().enumerate() {
                 let effect = if target1 & 1 << bg != 0 { seen & !top.0[i] & windows[5].0[i] } else { 0 };
                 top.0[i] |= seen;
@@ -760,6 +786,83 @@ mod tests {
             assert_eq!(covered, &renderer.frame_buffer[line], "dispcnt {bits:#x}, {:?}", renderer.regs.bldcnt);
         }
         assert!(modes.iter().all(|&count| count > 1000), "{modes:?}");
+    }
+
+    /// Modes 1 and 2 draw the same with the fast paths as layer by layer.
+    #[test]
+    fn affine_lines_match_the_general_path() {
+        let mut seed = 0x6a09_e667_f3bc_c909u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as u32
+        };
+        let mut renderer = Renderer::new(Gpu::new().regs);
+        for row in renderer.vram.chunks_exact_mut(4) {
+            let empty = next() % 2 == 0;
+            row.fill_with(|| if empty || next() % 3 == 0 { 0 } else { next() as u8 });
+        }
+        for index in 0..512 {
+            renderer.palette_ram.write_16(index * 2, next() as u16);
+        }
+        let (mut painted, mut covered) = (0, 0);
+        for _ in 0..12_000 {
+            if next() % 16 == 0 {
+                renderer.oam.fill_with(|| next() as u8);
+            }
+            let regs = &mut renderer.regs;
+            regs.dispcnt.write(next() as u16 & 0xff40 & [0x1fff, 0xffff][next() as usize % 2] | 1 + (next() % 2) as u16);
+            for bg in 0..4 {
+                regs.bgcnt[bg].write(next() as u16);
+                regs.bg_hofs[bg] = next() as u16 & 0x1ff;
+                regs.bg_vofs[bg] = next() as u16 & 0x1ff;
+            }
+            for affine in &mut regs.bg_aff {
+                // As drawn, or turned and scaled; often partly off the map.
+                (affine.pa, affine.pc) = if next() % 3 == 0 { (0x100, 0) } else { (next() as i16 >> 5, next() as i16 >> 6) };
+                (affine.internal_x, affine.internal_y) = (next() as i32 >> 14, next() as i32 >> 14);
+            }
+            regs.mosaic = RegMosaic(next() as u16 & 0xf0);
+            let mut window = || Window {
+                left: next() as u8,
+                right: next() as u8,
+                top: 0,
+                bottom: 160,
+                flags: WindowFlags::from_bits_truncate(next() as u16),
+            };
+            (regs.win0, regs.win1) = (window(), window());
+            regs.winout_flags = WindowFlags::from_bits_truncate(next() as u16);
+            regs.winobj_flags = WindowFlags::from_bits_truncate(next() as u16);
+            regs.bldcnt.write(next() as u16 & [0x3fd0, 0x3fff][next() as usize % 2]);
+            regs.bldalpha.write(next() as u16 & 0x1f1f);
+            regs.bldy = (next() as u16 & 31).min(16);
+            regs.vcount = next() % 160;
+            renderer.obj_buffer.fill(ObjBufferEntry::default());
+            renderer.obj_touched = DISPLAY_WIDTH..0;
+            renderer.render_objs();
+            let y = renderer.regs.vcount as usize;
+            let line = y * DISPLAY_WIDTH..(y + 1) * DISPLAY_WIDTH;
+            if let Some(layers) = renderer.priority_layers() {
+                painted += 1;
+                renderer.paint_scanline(layers);
+            } else {
+                covered += 1;
+                renderer.cover_scanline();
+            }
+            let fast = renderer.frame_buffer[line.clone()].to_vec();
+            let backgrounds = renderer.regs.backgrounds();
+            for bg in backgrounds.clone() {
+                if (renderer.regs.dispcnt.mode, bg) == (1, 0) || (renderer.regs.dispcnt.mode, bg) == (1, 1) {
+                    renderer.render_reg_bg(bg);
+                } else {
+                    renderer.render_aff_bg(bg);
+                }
+            }
+            renderer.finalize_scanline(backgrounds.start, backgrounds.end - 1);
+            assert_eq!(fast, &renderer.frame_buffer[line], "{:?} {:?}", renderer.regs.dispcnt, renderer.regs.bldcnt);
+        }
+        assert!(painted > 1000 && covered > 1000, "{painted} {covered}");
     }
 
     #[test]

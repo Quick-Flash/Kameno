@@ -906,11 +906,16 @@ impl Renderer {
             }
             return;
         }
+        let covers = !self.horizontal_mosaic() && vram_words(&self.vram).is_some();
         match self.regs.dispcnt.mode {
+            1 | 2 if covers => match self.priority_layers() {
+                Some(layers) => stage!(1, self.paint_scanline(layers)),
+                None => stage!(3, self.cover_scanline()),
+            },
             0 => match self.priority_layers() {
                 Some(layers) => stage!(1, self.paint_scanline(layers)),
-                None if self.horizontal_mosaic() || vram_words(&self.vram).is_none() => stage!(3, self.blend_scanline()),
-                None => stage!(3, self.cover_scanline()),
+                None if covers => stage!(3, self.cover_scanline()),
+                None => stage!(3, self.blend_scanline()),
             },
             1 => {
                 if self.regs.dispcnt.enable_bg[2] {

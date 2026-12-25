@@ -1207,3 +1207,14 @@ full speed):
 - Halfwords in video memory are read and written at once, not as two bytes.
 - Board, controls shown, budget 16.7 ms a frame: Mario Golf up to 24.7 ms, now
   up to 13.2; Famicom Mini 11 19.0, now 14.0; Famicom Mini 21 18.8, now 14.7.
+
+## Title screens of Pokemon Ruby and Sapphire (2026-12-24)
+
+- Drawing the title took 38.7 ms a picture, so 37 % were skipped; now 22.0 ms
+  and 1 %. Video modes 1 and 2 (backgrounds that turn and scale) still drew
+  every layer in full, then mixed them. They go through the front-to-back paths
+  of mode 0 now (`affine_bg_behind` in `render/text.rs`), and such a background
+  that is neither turned nor scaled is read a tile at a time.
+- `affine_bg_behind` stays out of line: inlined, it made mode 0 10 % slower.
+- Bench builds count their button script from each game's start. Before, only
+  the first game after a reset was played, the others stayed at their titles.

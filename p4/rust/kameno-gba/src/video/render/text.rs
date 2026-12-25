@@ -301,21 +301,109 @@ pub(in super::super) fn text_bg_behind(
                 if entry.x_flip() {
                     (low, high) = (high.swap_bytes(), low.swap_bytes());
                 }
-                let index = |i: usize| {
-                    let i = i + cut;
-                    let half = if i < 4 { low } else { high };
-                    (half >> (i % 4 * 8) & 0xff) as usize
-                };
-                let mut todo = 0;
-                for i in 0..count {
-                    todo |= u32::from(index(i) != 0) << i;
-                }
-                todo &= open;
-                if todo != 0 {
-                    out.tile(at, todo, |i| palette.color(index(i)));
-                    seen.set(at, todo);
-                }
+                paint_indices(low, high, cut, at, open, palette, &mut seen, out);
             }
+        }
+    }
+    seen
+}
+
+/// Eight 8bpp pixels, less the first `cut`, at `at`: the opaque ones that are
+/// `open` go to `out` and `seen`.
+#[inline(always)]
+#[expect(clippy::too_many_arguments)]
+fn paint_indices(low: u32, high: u32, cut: usize, at: usize, open: u32, palette: &Palette, seen: &mut Covered, out: &mut impl Paint) {
+    // One bit per nonzero byte.
+    let opaque = |word: u32| {
+        let bits = (((word & 0x7f7f_7f7f) + 0x7f7f_7f7f | word) & 0x8080_8080) >> 7;
+        (bits | bits >> 7 | bits >> 14 | bits >> 21) & 15
+    };
+    let todo = (opaque(low) | opaque(high) << 4) >> cut & open;
+    if todo != 0 {
+        out.tile(at, todo, |i| {
+            let i = i + cut;
+            let half = if i < 4 { low } else { high };
+            palette.color((half >> (i % 4 * 8) & 0xff) as usize)
+        });
+        seen.set(at, todo);
+    }
+}
+
+/// As [`text_bg_behind`], for a rotated and scaled background (2 or 3),
+/// whose mosaic is not drawn. Not inline: the text backgrounds' loops around
+/// it get slower.
+#[inline(never)]
+pub(in super::super) fn affine_bg_behind(
+    regs: &LineRegisters,
+    vram: &[u32; VIDEO_RAM_SIZE / 4],
+    palette: &Palette,
+    bg: usize,
+    closed: &Covered,
+    out: &mut impl Paint,
+) -> Covered {
+    // As there: the mask only saves the bounds check.
+    let word = |address: usize| u32::from_le(vram[address >> 2 & (VIDEO_RAM_SIZE / 4 - 1)]);
+    let byte = |address: usize| (word(address) >> (address % 4 * 8)) as u8;
+    let mut seen = Covered::new();
+    let (control, affine) = (&regs.bgcnt[bg], &regs.bg_aff[bg & 1]);
+    let (map, tiles) = (control.screen_block() as usize, control.char_block() as usize);
+    let size = 128i32 << control.size;
+    let (step_x, step_y) = (i32::from(affine.pa), i32::from(affine.pc));
+    let (mut at_x, mut at_y) = (affine.internal_x, affine.internal_y);
+    let outside = |at: i32| at & !(size - 1) != 0 && !control.affine_wraparound;
+    if (step_x, step_y) == (0x100, 0) {
+        // Neither turned nor scaled, as most title pictures: whole tiles.
+        let (left, ty) = (at_x >> 8, at_y >> 8);
+        if outside(ty) {
+            return seen;
+        }
+        let ty = (ty & (size - 1)) as usize;
+        let first = (left & 7) as usize;
+        for column in 0..=DISPLAY_WIDTH / 8 {
+            let tx = (left & !7) + column as i32 * 8;
+            let (at, cut) = if column == 0 { (0, first) } else { (column * 8 - first, 0) };
+            if outside(tx) || at >= DISPLAY_WIDTH {
+                continue;
+            }
+            let count = (8 - cut).min(DISPLAY_WIDTH - at);
+            let open = !closed.bits(at) & ((1 << count) - 1);
+            if open == 0 {
+                continue;
+            }
+            let tile = usize::from(byte(map + ty / 8 * (size as usize / 8) + (tx & (size - 1)) as usize / 8));
+            let row = tiles + tile * 64 + ty % 8 * 8;
+            let (low, high) = (word(row), word(row + 4));
+            if low | high != 0 {
+                paint_indices(low, high, cut, at, open, palette, &mut seen, out);
+            }
+        }
+        return seen;
+    }
+    for x in (0..DISPLAY_WIDTH).step_by(8) {
+        let open = !closed.bits(x) & 0xff;
+        let mut indices = [0; 8];
+        let mut todo = 0;
+        if open != 0 {
+            let (mut at_x, mut at_y) = (at_x, at_y);
+            for (i, index) in indices.iter_mut().enumerate() {
+                let (tx, ty) = (at_x >> 8, at_y >> 8);
+                at_x += step_x;
+                at_y += step_y;
+                if outside(tx | ty) {
+                    continue;
+                }
+                let (tx, ty) = ((tx & (size - 1)) as usize, (ty & (size - 1)) as usize);
+                let tile = usize::from(byte(map + ty / 8 * (size as usize / 8) + tx / 8));
+                *index = byte(tiles + tile * 64 + ty % 8 * 8 + tx % 8);
+                todo |= u32::from(*index != 0) << i;
+            }
+            todo &= open;
+        }
+        at_x += step_x * 8;
+        at_y += step_y * 8;
+        if todo != 0 {
+            out.tile(x, todo, |i| palette.color(usize::from(indices[i & 7])));
+            seen.set(x, todo);
         }
     }
     seen

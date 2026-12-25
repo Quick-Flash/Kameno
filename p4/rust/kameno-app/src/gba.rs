@@ -492,12 +492,12 @@ impl Saver {
     /// Leaving the game: finish the background write, then write what is
     /// left (save and clock) and wait for it.
     async fn finish(&mut self, machine: &mut Machine, name: &SaveName, clock: &mut Option<Clock>) {
-        if option_env!("KAMENO_GBA_BENCH_INPUT").is_some() {
-            return;
-        }
         while self.pending.is_some() {
             embassy_time::Timer::after_millis(5).await;
             self.poll(machine, name, clock).await;
+        }
+        if option_env!("KAMENO_GBA_BENCH_INPUT").is_some() {
+            return;
         }
         if (machine.save_dirty() || self.retry) && crate::files::store_save(name, machine.save_data()).await {
             machine.mark_save_clean();
@@ -555,6 +555,7 @@ pub async fn run(
     let mut pcm = [0i16; AUDIO_FRAME_SAMPLES];
     let benchmark_limit = option_env!("KAMENO_GBA_BENCH_FRAMES")
         .and_then(|limit| limit.parse::<u32>().ok());
+    let first_frame = FRAMES.load(Ordering::Relaxed);
     let mut since_save = 0;
     let mut worst = 0;
     let mut window = platform::now_us();
@@ -624,7 +625,7 @@ pub async fn run(
 
         let frame = FRAMES.load(Ordering::Relaxed);
         let keys = BUTTONS.load(Ordering::Relaxed) | crate::game_controls::pressed_with_shoulders()
-            | benchmark_buttons(frame);
+            | benchmark_buttons(frame.wrapping_sub(first_frame));
         // A/B: from frame 1800, alternate 600 interpreted and 600 translated frames.
         #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
         if option_env!("KAMENO_GBA_JIT_AB").is_some() {
