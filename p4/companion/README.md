@@ -29,7 +29,8 @@ frame:
 - **Settings:** the frame's settings over the Supren protocol (TCP 5155), using
   the same schema model as `supren-gui` (`kameno-settings-model`), its Wi-Fi,
   its updates (signed firmware is checked with the frame's own `app-image` code
-  before sending), and light or dark for the app. To set up a new frame it
+  before sending), the app's own (on a phone it downloads the APK, checks it and
+  opens Android's installer), and light or dark for the app. To set up a new frame it
   joins the frame's own hotspot (Android asks once) and shows the networks the
   frame sees, to pick one.
 

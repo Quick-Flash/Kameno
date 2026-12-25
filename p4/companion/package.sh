@@ -43,7 +43,9 @@ for pair in aarch64-linux-android:arm64-v8a x86_64-linux-android:x86_64; do
     cp "target/$target/$profile/libkameno_companion.so" "$work/lib/$abi/"
     "$llvm/llvm-strip" "$work/lib/$abi/libkameno_companion.so"
 done
-"$build_tools/aapt" package -f "${package[@]}" -M android/AndroidManifest.xml -S android/res -I "$android_jar" -F "$work/app.apk"
+# Android installs only a newer build over the app.
+build="${KAMENO_BUILD:-$(git rev-list --count HEAD)}"
+"$build_tools/aapt" package -f "${package[@]}" --version-code "$build" --version-name "$build" -M android/AndroidManifest.xml -S android/res -I "$android_jar" -F "$work/app.apk"
 # Uncompressed, 16 KiB-aligned native library for devices with 16 KiB pages.
 python3 - "$work" <<'PY'
 import pathlib, sys, zipfile

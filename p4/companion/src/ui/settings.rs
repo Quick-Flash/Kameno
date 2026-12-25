@@ -84,18 +84,60 @@ pub fn check_for_update(s: State) {
     s.checking.set(true);
     in_background(
         || update::newest(&platform::cache_dir()),
-        move |result| {
+        move |(build, app)| {
             s.checking.set(false);
-            if let Ok(build) = result {
+            if let Ok(build) = build {
                 s.newest.set(Some(Arc::new(build)));
+            }
+            if app.is_some() {
+                s.newest_app.set(app);
             }
         },
     );
 }
 
-/// Whether the app itself is older than the newest published build.
+/// Whether the app itself is older than the newest published one.
 fn app_is_old(s: State) -> bool {
-    matches!((update::app_build(), s.newest.get()), (Some(own), Some(newest)) if own < newest.number)
+    matches!((update::app_build(), s.newest_app.get()), (Some(own), Some(newest)) if own < newest.number)
+}
+
+/// Download the newest app and open the phone's installer with it.
+#[cfg(target_os = "android")]
+fn update_app(s: State) {
+    use super::installer;
+    let Some(app) = s.newest_app.get_untracked() else { return };
+    s.sending.set(true);
+    s.progress.set(Some(0.0));
+    s.status.set("Downloading the app...".into());
+    let ui = ui();
+    std::thread::spawn(move || {
+        let mut shown = 0.0;
+        let progress_ui = ui.clone();
+        let result = installer::file()
+            .and_then(|file| {
+                update::download_app(&app, &file, move |part| {
+                    if part >= shown + 0.02 {
+                        shown = part;
+                        progress_ui.post(move || s.progress.set(Some(part)));
+                    }
+                })
+            })
+            .and_then(|()| installer::open());
+        ui.post(move || {
+            s.sending.set(false);
+            s.progress.set(None);
+            s.status.set(match result {
+                Ok(true) => "Confirm the update, then open Kameno again.".into(),
+                Ok(false) => "Allow Kameno to install its updates, then tap Update again.".into(),
+                Err(e) => e,
+            });
+        });
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn update_app(_s: State) {
+    platform::open_url(update::APP_PAGE);
 }
 
 /// Whether an update waits, for the frame or the app.
@@ -104,9 +146,9 @@ pub fn update_ready(s: State) -> bool {
 }
 
 /// A build's number and how it compares with the newest published.
-fn build_state(s: State, own: Option<u32>) -> String {
+fn build_state(s: State, own: Option<u32>, newest: Option<u32>) -> String {
     let own_text = own.filter(|b| *b != 0).map_or_else(|| "Built by hand".to_string(), |b| format!("Build {b}"));
-    match s.newest.get().map(|n| n.number) {
+    match newest {
         _ if s.checking.get() => format!("{own_text}. Checking..."),
         None => format!("{own_text}. Could not check for a newer one"),
         Some(newest) if own.is_some_and(|b| b < newest) => format!("{own_text}. Build {newest} is ready"),
@@ -121,7 +163,7 @@ fn Updates() -> impl IntoView {
     let s = State::current();
     let busy = Signal::derive_local(move || s.sending.get());
     let frame = move || match (s.frame.get(), s.frame_build.get()) {
-        (Some(_), Some(build)) => build_state(s, Some(build)),
+        (Some(_), Some(build)) => build_state(s, Some(build), s.newest.get().map(|n| n.number)),
         _ => "Not connected".to_string(),
     };
     view! {
@@ -139,13 +181,14 @@ fn Updates() -> impl IntoView {
             row(class = "item") {
                 column(class = "words") {
                     text(class = "strong") {"This app"}
-                    text(class = "dim") {{move || build_state(s, update::app_build())}}
+                    text(class = "dim") {{move || build_state(s, update::app_build(), s.newest_app.get().map(|n| n.number))}}
                 }
                 if move || app_is_old(s) {
-                    Tap(class = "install", on:click = move |_| platform::open_url(update::APP_PAGE)) { text {"Update"} }
+                    Tap(class = "install", disabled = busy, on:click = move |_| update_app(s)) { text {"Update"} }
                 }
             }
             MoreRow(name = "Check again", text = Signal::stored_local(String::new()), on:click = move |_| check_for_update(s))
+            MoreRow(name = "Download page", text = Signal::stored_local(String::from("Install the app by hand")), on:click = move |_| platform::open_url(update::APP_PAGE))
         }
         if move || waiting(s).is_some() {
             text(class = "dim") {"The frame restarts to update, about a minute."}

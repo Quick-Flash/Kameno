@@ -88,6 +88,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+    outputs:
+      sha256: ${{ steps.publish.outputs.sha256 }}
     defaults:
       run:
         working-directory: p4/companion
@@ -129,6 +131,7 @@ jobs:
           cargo build --release --locked
           tar -C target/release -czf dist/kameno-linux-x86_64.tar.gz kameno-companion
       - name: Publish
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -137,6 +140,7 @@ jobs:
           gh release view app > /dev/null 2>&1 || gh release create app --title "Kameno app" --prerelease \
             --notes "The newest app for Android and Linux. How to install: https://quick-flash.github.io/Kameno/app/"
           gh release upload app dist/* --clobber
+          echo "sha256=$(sha256sum dist/kameno.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
   release:
     needs: firmware
@@ -224,10 +228,15 @@ jobs:
           name: signed-update
           path: site
       - name: Site
+        env:
+          APP_SHA256: ${{ needs.app.outputs.sha256 }}
         run: |
           set -euo pipefail
           cp -r p4/updater/index.html p4/updater/app site/
-          printf '{"build": %s, "commit": "%s", "date": "%s"}\n' "$(git rev-list --count HEAD)" "$GITHUB_SHA" "$(date -u +%Y-%m-%d)" > site/build.json
+          build="$(git rev-list --count HEAD)"
+          app=""
+          if [ -n "$APP_SHA256" ]; then app=", \"app_build\": $build, \"app_sha256\": \"$APP_SHA256\""; fi
+          printf '{"build": %s, "commit": "%s", "date": "%s"%s}\n' "$build" "$GITHUB_SHA" "$(date -u +%Y-%m-%d)" "$app" > site/build.json
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site

@@ -20,6 +20,7 @@ pub fn android_main(android_app: zgui::app::AndroidApp) {
     if ENTERED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         std::process::exit(0);
     }
+    ui::installer::init(&android_app);
     let _tokio = zgui_tokio::install().expect("Tokio runtime starts");
     ui::run(move |handler| zgui::app::run_android(android_app, handler));
 }
