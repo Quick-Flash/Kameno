@@ -192,7 +192,7 @@ jobs:
           if [ "$head" != "$GITHUB_SHA" ]; then echo "Superseded by $head; not released."; exit 0; fi
           build="$(git rev-list --count HEAD)"
           tag="build-${build}"
-          printf 'Automatic ESP32-P4 build %s from %s.\n\nkameno-update.bin: signed update file; send it with p4/tools/protocol_ping.py PORT upload kameno-update.bin.\nkameno.bin: app image for espflash (USB, --target-app-partition ota_0).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
+          printf 'Automatic ESP32-P4 build %s from %s.\n\nThe phone app: https://quick-flash.github.io/Kameno/app/\n\nkameno-update.bin: signed update file; send it with p4/tools/protocol_ping.py PORT upload kameno-update.bin.\nkameno.bin: app image for espflash (USB, --target-app-partition ota_0).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Kameno build ${build}" --notes-file notes.md --prerelease
           echo "released=true" >> "$GITHUB_OUTPUT"
 

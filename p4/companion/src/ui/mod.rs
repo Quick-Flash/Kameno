@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::net::Ipv4Addr;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use zgui::prelude::*;
 use zgui::reactive::RenderEffect;
@@ -43,6 +43,9 @@ const ROUND: Duration = Duration::from_secs(3);
 const CHECK_ROUNDS: u32 = 5;
 /// How many rounds a message stays.
 const MESSAGE_ROUNDS: u32 = 3;
+/// How old the last look for an update may get. The site's answers are kept
+/// as long on the way here. By the clock: a phone may hold the app for days.
+const CHECK_EVERY: Duration = Duration::from_secs(600);
 
 /// The tabs at the bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,9 +352,14 @@ pub fn App() -> impl IntoView {
     keep_connected(s, 0);
     let mut round = 0;
     let mut said = (String::new(), 0);
+    let mut checked = SystemTime::now();
     let rounds = set_interval(ROUND, move || {
         round += 1;
         keep_connected(s, round);
+        if checked.elapsed().map_or(true, |age| age >= CHECK_EVERY) && !s.sending.get_untracked() {
+            checked = SystemTime::now();
+            settings::check_for_update(s);
+        }
         // A message goes by itself, once nothing runs.
         let status = s.status.get_untracked();
         if status != said.0 || s.sending.get_untracked() {
