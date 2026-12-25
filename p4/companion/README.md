@@ -24,7 +24,8 @@ frame:
 - **Recipes:** from a link, pasted text, or photos of a card or a book page
   (handwritten too), checked line by line before saving. Photos are read on the
   device; the reader (86 MB) is downloaded the first time. Photos of the meal
-  go with it. On a phone, share a page from the browser to the app.
+  go with it. On a phone, share a page from the browser to the app. The parts of
+  a dish (dough, filling, frosting) stay apart.
 - **Settings:** the frame's settings over the Supren protocol (TCP 5155), using
   the same schema model as `supren-gui` (`kameno-settings-model`), its Wi-Fi,
   its updates (signed firmware is checked with the frame's own `app-image` code

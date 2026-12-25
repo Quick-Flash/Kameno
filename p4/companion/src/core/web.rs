@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::recipe::{Recipe, Section, heading};
-use super::sort::{plain, sort};
+use super::sort::{first_named, names_part, part_line, part_lines, plain, sort};
 
 /// Largest page and picture read.
 const PAGE_MAX: u64 = 12 * 1024 * 1024;
@@ -60,7 +60,9 @@ fn read(page: &str) -> Option<(Recipe, Option<String>)> {
         let json: String = json.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let value: Value = serde_json::from_str(json.trim().trim_end_matches(';')).ok()?;
         let found = find(&value)?;
-        let recipe = from_schema(found);
+        let mut recipe = from_schema(found);
+        recipe.ingredients = in_parts(recipe.ingredients, page);
+        recipe.steps = part_lines(&recipe.steps);
         (!recipe.ingredients.is_empty() || !recipe.steps.is_empty()).then(|| (recipe, address(&found["image"])))
     });
     described.or_else(|| Some((from_text(page)?, meta(page, "og:image"))))
@@ -113,13 +115,14 @@ fn texts(value: &Value, out: &mut Vec<String>) {
         Value::Object(o) => match (o.get("itemListElement"), o.get("text"), o.get("name")) {
             // A section: its name, then its steps.
             (Some(steps), _, name) => {
-                let mut title = Vec::new();
-                name.into_iter().for_each(|n| texts(n, &mut title));
-                let from = out.len();
+                let title = name.and_then(Value::as_str).map(strip).filter(|t| !t.trim().is_empty() && heading(t).is_none());
+                out.extend(title.map(|t| part_line(&t)));
                 texts(steps, out);
-                if let (Some(title), Some(first)) = (title.first(), out.get_mut(from)) {
-                    *first = format!("{}: {first}", title.trim_end_matches(':'));
-                }
+            }
+            // "Make the dough", as a step's own heading.
+            (_, Some(text), Some(Value::String(name))) if name.to_ascii_lowercase().starts_with("make the ") && !text.as_str().is_some_and(|t| t.starts_with(name.as_str())) => {
+                out.push(part_line(&strip(name)));
+                texts(text, out);
             }
             (_, Some(text), _) => texts(text, out),
             (_, _, Some(name)) => texts(name, out),
@@ -201,6 +204,50 @@ fn from_schema(r: &Value) -> Recipe {
     let ingredients: Vec<String> = ingredients.iter().map(|i| amount(i)).collect();
     let tags = list("recipeCategory").join(",").to_lowercase();
     Recipe::from_fields(&list("name").join(" "), &tags, &notes.join("\n"), &ingredients.join("\n"), &list("recipeInstructions").join("\n"))
+}
+
+/// `ingredients` with the names of the dish's parts ("Dough:"), which are
+/// only on the page: it lists the same ingredients with a heading above
+/// each part's.
+fn in_parts(ingredients: Vec<String>, page: &str) -> Vec<String> {
+    // How amounts are written differs.
+    let letters = |l: &str| l.chars().filter(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
+    let text = strip(page);
+    let lines: Vec<(&str, String)> = text.lines().map(|l| (l.trim(), letters(l))).filter(|(_, l)| !l.is_empty()).collect();
+    let wanted: Vec<String> = ingredients.iter().map(|i| letters(i)).collect();
+    // The lines from `at` that hold `w`: its note can be on the next.
+    let holds = |at: usize, w: &str| {
+        let mut read = String::new();
+        (at..lines.len().min(at + 4)).find(|&i| {
+            let more = read.is_empty() || w.starts_with(&read);
+            read += &lines[i].1;
+            more && !w.is_empty() && read.contains(w)
+        })
+    };
+    // Where each ingredient is, when the list begins at line `from`.
+    let places = |from: usize| {
+        let mut at = from;
+        wanted.iter().map(|w| {
+            let (first, last) = (at..lines.len().min(at + 4)).find_map(|i| Some((i, holds(i, w)?)))?;
+            at = last + 1;
+            Some((first, last))
+        }).collect::<Option<Vec<(usize, usize)>>>()
+    };
+    let begins = |i: &usize| wanted.first().is_some_and(|w| holds(*i, w).is_some());
+    let Some(places) = (0..lines.len()).filter(begins).find_map(places) else { return ingredients };
+    let name = |line: usize| {
+        let (text, _) = lines[line];
+        let names = heading(text).is_none() && text.split_whitespace().count() <= 6 && !text.contains(|c: char| c.is_ascii_digit());
+        names.then(|| part_line(text))
+    };
+    let parts: Vec<Option<String>> = (0..places.len())
+        .map(|i| if i == 0 { places[0].0.checked_sub(1).and_then(|l| names_part(lines[l].0, lines[l + 1].0)) } else { (places[i - 1].1 + 1..places[i].0).rev().find_map(name) })
+        .collect();
+    if parts.iter().skip(1).all(Option::is_none) {
+        // What is above the only list is no part of the dish.
+        return ingredients;
+    }
+    first_named(parts.into_iter().zip(ingredients).flat_map(|(part, i)| part.into_iter().chain([i])).collect())
 }
 
 /// The page's `property` for sharing it (`og:title`).
@@ -333,10 +380,46 @@ mod tests {
         assert_eq!((r.title.as_str(), r.tags.as_slice()), ("Mom's Crepes", ["breakfast".to_string()].as_slice()));
         assert_eq!(r.notes, ["4 servings", "Prep 10 min, Total 1 h 30 min"]);
         assert_eq!(r.ingredients, ["1 1/2 cups flour", "2 eggs, beaten"]);
-        assert_eq!(r.steps, ["Batter: Mix well.", "Rest 10 min.", "Bake at 350 F."]);
+        assert_eq!(r.steps, ["Batter:", "Mix well.", "Rest 10 min.", "Bake at 350 F."]);
         assert_eq!(picture.as_deref(), Some("https://x.com/a.jpg?a=1&b=2"));
         let one = r#"<script type=application/ld+json>{"@type":"Recipe","name":"Toast","recipeIngredient":"bread","recipeInstructions":"<p>Toast it.</p><p>Eat.</p>"}</script>"#;
         assert_eq!(read(one).unwrap().0.steps, ["Toast it.", "Eat."]);
+    }
+
+    #[test]
+    fn parts() {
+        let page = r#"<script type="application/ld+json">{"@type":"Recipe","name":"Rolls","recipeIngredient":["0.5 cup milk","4 cups flour","1 cup brown sugar","4 ounces cream cheese"],
+            "recipeInstructions":[{"@type":"HowToStep","name":"Make the dough","text":"Knead."},{"@type":"HowToStep","text":"To make the icing: beat it."}]}</script>
+            <p>You need flour.</p><h3>Ingredients</h3><h4>For the Dough:</h4><ul><li><span>&frac12;</span> <span>cup</span> milk</li><li>4 cups flour</li></ul><p>Filling</p><ul><li>1 cup brown sugar</li></ul><h4>Icing</h4><ul><li>4 ounces (113 g) cream cheese</li></ul>"#;
+        let r = read(page).unwrap().0;
+        assert_eq!(r.steps, ["Dough:", "Knead.", "Icing:", "Beat it."]);
+        // "(113 g)" is only on the page: left alone rather than guessed.
+        assert_eq!(r.ingredients.len(), 4);
+        let r = read(&page.replace(" (113 g)", "")).unwrap().0;
+        assert_eq!(r.ingredients, ["Dough:", "1/2 cup milk", "4 cups flour", "Filling:", "1 cup brown sugar", "Icing:", "4 ounces cream cheese"]);
+        // Above the list, a switch is no part.
+        let r = read(&page.replace("For the Dough:", "MetricUS").replace(" (113 g)", "")).unwrap().0;
+        assert_eq!(r.ingredients[0], "Main:");
+        // A first part without a name; a note in its own box.
+        let r = read(&page.replace("<h4>For the Dough:</h4>", "").replace(" (113 g)", "").replace("cream cheese</li>", "cream <div>cheese</div></li>")).unwrap().0;
+        assert_eq!((r.ingredients.len(), r.ingredients[0].as_str()), (7, "Main:"));
+        let one = page.replace("<p>Filling</p>", "").replace("<h4>Icing</h4>", "");
+        assert_eq!(read(&one).unwrap().0.ingredients.len(), 4);
+    }
+
+    /// Pages saved by hand, to see what is made of them:
+    /// `PAGES=dir cargo test pages -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn pages() {
+        for file in std::fs::read_dir(std::env::var("PAGES").unwrap()).unwrap() {
+            let path = file.unwrap().path();
+            println!("=== {}", path.display());
+            match read(&String::from_utf8_lossy(&std::fs::read(path).unwrap())) {
+                Some((r, _)) => println!("{}", r.text()),
+                None => println!("no recipe"),
+            }
+        }
     }
 
     #[test]

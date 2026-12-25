@@ -4,12 +4,15 @@
 
 //! A recipe as the app edits it, and as the frame reads it: the title on
 //! the first line, notes, an `Ingredients` heading with one per line, a
-//! `Steps` heading with one step per line. The same rules as the frame's
+//! `Steps` heading with one step per line. A dish made of parts names each
+//! above its ingredients and its steps, on a line ending in a colon and
+//! without a list mark (`Dough:`, `Frosting:`). The same rules as the frame's
 //! reader (`frame-ui`'s recipes screen).
 
 use super::sort::plain;
 
-/// The parts of a recipe, one line per entry.
+/// What a recipe holds, one line per entry. Among the ingredients and the
+/// steps, a [`part`] is the name of what follows, with its colon.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recipe {
     pub title: String,
@@ -50,6 +53,27 @@ pub(super) fn unmarked(line: &str) -> &str {
     }
 }
 
+/// Longest name of a part (bytes).
+const PART_MAX: usize = 48;
+
+/// The name of the part of the dish a line begins (`Dough:`); a list line
+/// begins none.
+pub fn part(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let name = line.strip_suffix(':')?.trim_end();
+    (!name.is_empty() && name.len() <= PART_MAX && unmarked(line) == line && heading(line).is_none()).then_some(name)
+}
+
+/// A line of the ingredients or steps: a part's name, or without its mark.
+pub(super) fn entry(line: &str) -> String {
+    if let Some(name) = part(line) {
+        return format!("{name}:");
+    }
+    let line = unmarked(line);
+    // "1. Mix these:" is a step, also without its number.
+    part(line).unwrap_or(line).to_string()
+}
+
 /// `a, b,c` as its tags.
 fn split_tags(text: &str) -> Vec<String> {
     text.split(',').map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect()
@@ -73,6 +97,7 @@ impl Recipe {
                 section = s;
                 continue;
             }
+            let whole = line;
             let line = unmarked(line);
             if line.is_empty() {
                 continue;
@@ -85,8 +110,8 @@ impl Recipe {
             }
             match section {
                 Section::Notes => r.notes.push(line.into()),
-                Section::Ingredients => r.ingredients.push(line.into()),
-                Section::Steps => r.steps.push(line.into()),
+                Section::Ingredients => r.ingredients.push(entry(whole)),
+                Section::Steps => r.steps.push(entry(whole)),
             }
         }
         r
@@ -100,8 +125,8 @@ impl Recipe {
             title: title.trim().to_string(),
             tags: split_tags(&tags),
             notes: lines(&notes),
-            ingredients: lines(&ingredients).iter().map(|l| unmarked(l).to_string()).collect(),
-            steps: lines(&steps).iter().map(|l| unmarked(l).to_string()).collect(),
+            ingredients: lines(&ingredients).iter().map(|l| entry(l)).collect(),
+            steps: lines(&steps).iter().map(|l| entry(l)).collect(),
         }
     }
 
@@ -117,13 +142,13 @@ impl Recipe {
         if !self.ingredients.is_empty() {
             out += "\nIngredients\n";
             for i in &self.ingredients {
-                out += &format!("- {i}\n");
+                out += &if part(i).is_some() { format!("{i}\n") } else { format!("- {i}\n") };
             }
         }
         if !self.steps.is_empty() {
             out += "\nSteps\n";
-            for (n, s) in self.steps.iter().enumerate() {
-                out += &format!("{}. {s}\n", n + 1);
+            for (n, s) in numbered(&self.steps) {
+                out += &n.map_or(format!("{s}\n"), |n| format!("{n}. {s}\n"));
             }
         }
         out
@@ -144,6 +169,15 @@ impl Recipe {
         let stem: String = stem.chars().take(56).collect();
         format!("{}.txt", if stem.is_empty() { "Recipe" } else { &stem })
     }
+}
+
+/// Each line with its number, from 1; a part's name has none.
+pub fn numbered(lines: &[String]) -> impl Iterator<Item = (Option<usize>, &String)> {
+    lines.iter().scan(0, |n, line| {
+        let item = part(line).is_none();
+        *n += usize::from(item);
+        Some((item.then_some(*n), line))
+    })
 }
 
 /// The file's name without its extension.
@@ -199,6 +233,19 @@ mod tests {
         assert_eq!(text, "Fluffy pancakes\nServes 4.\n\nIngredients\n- 2 cups flour\n- 2 eggs\n\nSteps\n1. Whisk.\n2. Rest 10 minutes.\n");
         assert_eq!(Recipe::parse(&text), r);
         assert_eq!(r.file_name(), "Fluffy_pancakes.txt");
+    }
+
+    #[test]
+    fn parts() {
+        let rolls = "Rolls\nFor two:\n\nIngredients\nDough:\n- 2 cups flour\nFrosting:\n- 4 oz cream cheese\n\nSteps\n1. Heat the oven.\nDough:\n2. Knead.\nFrosting:\n3. Beat.\n";
+        let r = Recipe::parse(rolls);
+        assert_eq!(r.notes, ["For two:"]);
+        assert_eq!(r.ingredients, ["Dough:", "2 cups flour", "Frosting:", "4 oz cream cheese"]);
+        assert_eq!(r.text(), rolls);
+        assert_eq!(Recipe::from_fields("Rolls", "", "For two:", &r.ingredients.join("\n"), &r.steps.join("\n")), r);
+        // A list line is no name, however it ends, and stays none.
+        let r = Recipe::parse("Tea\nSteps\n1. Do this:\n2. Brew.\n");
+        assert_eq!(r.steps, ["Do this", "Brew."]);
     }
 
     #[test]

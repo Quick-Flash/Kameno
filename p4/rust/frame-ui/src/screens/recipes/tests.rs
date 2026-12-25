@@ -9,6 +9,8 @@ use std::string::String;
 
 const PANCAKES: &str = "# Fluffy pancakes\r\nServes 4. From Grandma's card.\r\n\r\nIngredients:\r\n- 2 cups flour\r\n- 2 tbsp sugar\r\n- 1 tbsp baking powder\r\n- 1/2 tsp salt\r\n- 1 3/4 cups milk, warmed a little so the butter does not set again\r\n- 2 eggs\r\n- 3 tbsp melted butter\r\n\r\nSteps\r\n1. Whisk the flour, sugar, baking powder and salt in a large bowl.\r\n2. In another bowl beat the milk, eggs and melted butter together, then pour into the dry mix and stir until just combined; a few lumps are fine.\r\n3. Rest the batter 10 minutes.\r\n4) Heat a pan over medium heat and cook 1/4 cup of batter at a time, 2-3 minutes a side.\r\n";
 
+const ROLLS: &str = "Cinnamon rolls\nMakes 12.\n\nIngredients\nDough:\n- 1 cup warm milk\n- 2 1/2 tsp instant yeast\n- 2 eggs\n- 1/3 cup butter, melted\n- 4 1/2 cups flour\n- 1/2 cup sugar\nCinnamon filling:\n- 1 cup brown sugar\n- 3 tbsp cinnamon\n- 1/3 cup butter, soft\nFrosting:\n- 4 oz cream cheese\n- 1/4 cup butter, soft\n- 1 1/2 cups powdered sugar\n- 1/2 tsp vanilla\n\nSteps\n1. Butter a 9x13 pan.\nDough:\n2. Mix the milk, yeast, eggs, butter, flour and sugar; knead 8 minutes.\n3. Let rise 1 hour.\nFilling:\n4. Roll out, spread with the butter, sugar and cinnamon, roll up and cut in 12.\n5. Bake 20 minutes at 375 F.\nFrosting:\n6. Beat everything smooth and spread on the warm rolls.\n";
+
 fn book(text: &str) -> Box<Book> {
     // SAFETY: all-zero is a valid Book.
     let mut b: Box<Book> = unsafe { Box::new_zeroed().assume_init() };
@@ -113,16 +115,16 @@ fn scales_amounts() {
 fn ticks_off_and_scales_ingredients() {
     let mut b = cooking(PANCAKES);
     // The note takes two rows.
-    assert_eq!(hit(&b, row(1)), None, "a note is not an ingredient");
-    assert_eq!(hit(&b, row(2)), Some(Target::Ingredient(0)));
+    assert_eq!(hit(&b, row(1, 0)), None, "a note is not an ingredient");
+    assert_eq!(hit(&b, row(2, 0)), Some(Target::Ingredient(0)));
     b.tap(Target::Ingredient(0), 0);
     assert_eq!(b.got, 1);
     b.tap(Target::Ingredient(0), 0);
     assert_eq!(b.got, 0);
     // The milk wraps: each of its rows ticks it.
-    let milk: std::vec::Vec<_> = rows(b.recipe()).enumerate().filter(|(_, r)| r.item == Some(4)).map(|(i, _)| i).collect();
+    let milk: std::vec::Vec<_> = rows(b.recipe(), 0).enumerate().filter(|(_, r)| r.item == Some(4)).map(|(i, _)| i).collect();
     assert!(milk.len() > 1, "{milk:?}");
-    assert!(milk.iter().filter(|&&i| i < ROWS).all(|&i| hit(&b, row(i)) == Some(Target::Ingredient(4))));
+    assert!(milk.iter().filter(|&&i| i < ROWS).all(|&i| hit(&b, row(i, 0)) == Some(Target::Ingredient(4))));
     b.tap(Target::Smaller, 0);
     assert_eq!(b.scaling(), (1, 2));
     assert_eq!(hit(&b, SMALLER), None, "half is the least");
@@ -217,15 +219,16 @@ fn writes_a_recipe() {
     assert_eq!(b.tap(Target::New, 0), Action::None);
     typed(&mut b, "Chili");
     b.tap(Target::Draft(edit::Target::Done), 0);
-    // The rows: title, Notes, add note, Ingredients, add, Steps, add.
+    // The rows: title, Notes, add note, Ingredients, add, add a part, Steps,
+    // add, add a part.
     b.tap(Target::Draft(edit::Target::Row(4)), 0);
     typed(&mut b, "2 cans beans");
     b.tap(Target::Draft(edit::Target::Done), 0);
-    b.tap(Target::Draft(edit::Target::Row(7)), 0);
+    b.tap(Target::Draft(edit::Target::Row(8)), 0);
     typed(&mut b, "Simmer 20 min");
     b.tap(Target::Back, 0);
     // Now Steps, the simmering, then its add row.
-    b.tap(Target::Draft(edit::Target::Row(8)), 0);
+    b.tap(Target::Draft(edit::Target::Row(9)), 0);
     typed(&mut b, "Brown the onions");
     b.tap(Target::Draft(edit::Target::Earlier), 0);
     b.tap(Target::Draft(edit::Target::Done), 0);
@@ -349,6 +352,15 @@ fn snapshot() {
     look_at(&mut b, 0, PANCAKES);
     b.tap(Target::Tag(Side::At(0)), 0);
     shot(&b, 0, "recipes-look");
+    look_at(&mut b, 0, ROLLS);
+    shot(&b, 0, "recipes-parts-look");
+    let mut b = cooking(ROLLS);
+    shot(&b, 0, "recipes-parts");
+    b.tap(Target::Dot(3), 0);
+    shot(&b, 0, "recipes-parts-step");
+    b.tap(Target::Edit, 0);
+    b.tap(Target::Draft(edit::Target::Down), 0);
+    shot(&b, 0, "recipes-parts-edit");
 }
 
 /// Five recipes, three with tags, one with pictures.
@@ -386,7 +398,7 @@ fn tags_filter_the_list() {
     assert_eq!(b.tag_shown(), None, "a new one");
     // The tag line is not an ingredients row.
     let r = Recipe::parse("Lasagna\nServes 6\nTags: dinner\nIngredients\n- pasta\n");
-    assert_eq!(rows(r).count(), 2);
+    assert_eq!(rows(r, 0).count(), 2);
     assert_eq!(r.notes().count(), 2);
 }
 
@@ -566,4 +578,99 @@ fn a_tag_is_shown_by_name() {
     assert_eq!(b.shown().collect::<std::vec::Vec<_>>(), [1]);
     b.show_tagged("gone");
     assert_eq!(b.shown().count(), 2);
+}
+
+#[test]
+fn a_dish_of_parts() {
+    let mut b = cooking(ROLLS);
+    let r = b.recipe();
+    assert_eq!((r.notes().count(), r.ingredients().count(), r.steps().count()), (1, 13, 6), "names are no lines");
+    let parts: std::vec::Vec<_> = (0..7).map(|s| r.step_part(s)).collect();
+    assert_eq!(parts, [None, Some("Dough"), Some("Dough"), Some("Filling"), Some("Filling"), Some("Frosting"), None]);
+    let shown = |b: &Book| rows(b.recipe(), b.part).filter(|l| l.first).filter_map(|l| l.item).collect::<std::vec::Vec<_>>();
+    // It begins with all; a name cannot be ticked.
+    assert_eq!((b.part, shown(&b).len(), b.tabs()), (0, 13, 4));
+    let low = b.lower();
+    assert_eq!((hit(&b, row(1, low)), hit(&b, row(2, low))), (None, Some(Target::Ingredient(0))));
+    // The ingredients follow the step's part.
+    b.tap(Target::Next, 0);
+    assert_eq!((b.part, shown(&b)), (1, (0..6).collect()));
+    b.tap(Target::Part(0), 0);
+    b.tap(Target::Next, 0);
+    assert_eq!((b.part, b.step), (0, 2), "same part: left as chosen");
+    b.tap(Target::Done, 0);
+    assert_eq!((b.part, shown(&b)), (2, std::vec![6, 7, 8]));
+    // A tab goes to its steps, unless already there.
+    b.tap(Target::Next, 0);
+    let filling = hit(&b, tab(2, 4)).unwrap();
+    assert_eq!(filling, Target::Part(2));
+    b.tap(filling, 0);
+    assert_eq!(b.step, 4);
+    b.tap(Target::Part(3), 0);
+    assert_eq!((b.step, shown(&b)), (5, (9..13).collect()));
+    assert_eq!(hit(&b, row(0, low)), Some(Target::Ingredient(9)));
+    // One without parts has no tabs, and the cards where they were.
+    let plain = cooking(PANCAKES);
+    assert_eq!((plain.tabs(), plain.cards(), plain.fit()), (0, (INGREDIENTS, STEP), ROWS));
+    // More parts than tabs: the rest are among all.
+    let mut many = String::from("Feast\nIngredients\n");
+    (0..9).for_each(|i| many += &std::format!("P{i}:\n- salt\n"));
+    many += "Steps\nP8:\nSalt it.\n";
+    let b = cooking(&many);
+    assert_eq!((b.tabs(), b.part), (MAX_TABS, 0));
+    // A list line is never a name; nor is a note.
+    let r = Recipe::parse("Tea\nFor two:\nIngredients\n- tea:\nSteps\n1. Do this:\nBrew.");
+    assert_eq!((r.notes().count(), r.ingredients().count(), r.steps().count()), (1, 1, 2));
+}
+
+#[test]
+fn writes_the_parts() {
+    let mut b = cooking(ROLLS);
+    b.tap(Target::Edit, 0);
+    b.tap(Target::Draft(edit::Target::Save), 0);
+    assert_eq!(std::str::from_utf8(b.saved().1).unwrap(), ROLLS, "kept as it was");
+    // Rows: title, Notes, a note, add, Ingredients, Dough, its 6, add.
+    b.tap(Target::Edit, 0);
+    b.tap(Target::Draft(edit::Target::Row(12)), 0);
+    typed(&mut b, "salt");
+    b.tap(Target::Back, 0);
+    // Then the filling: its name, 3, add; the frosting: its name, 4, add, part.
+    b.tap(Target::Draft(edit::Target::Row(25)), 0);
+    typed(&mut b, "Glaze");
+    b.tap(Target::Back, 0);
+    b.tap(Target::Draft(edit::Target::Save), 0);
+    let text = std::str::from_utf8(b.saved().1).unwrap();
+    assert!(text.contains("- 1/2 cup sugar\n- salt\nCinnamon filling:\n"), "{text}");
+    assert!(text.contains("- 1/2 tsp vanilla\nGlaze:\n\nSteps\n"), "{text}");
+}
+
+#[test]
+fn a_long_step_scrolls() {
+    let long = ROLLS.replace("spread with the butter", &"spread it evenly over all of the dough, right up to the edges; ".repeat(6));
+    let mut b = cooking(&long);
+    assert_eq!(b.step_page().1, 0, "a short one does not");
+    b.tap(Target::Dot(3), 0);
+    let (page, last) = b.step_page();
+    let lines: std::vec::Vec<_> = wrap(page.font, b.step_text(), page.width).collect();
+    assert_eq!(last + page.lines, lines.len(), "to its last line");
+    let find = |b: &Book, t| targets(b).find(|(u, _)| *u == t).map(|(_, r)| r);
+    assert!(find(&b, Target::StepUp).is_none());
+    let down = find(&b, Target::StepDown).unwrap();
+    assert!(down.x > b.cards().1.x + PAD + page.width && down.bottom() <= DONE.y);
+    while let Some(r) = find(&b, Target::StepDown) {
+        assert_eq!(hit(&b, r), Some(Target::StepDown));
+        b.tap(Target::StepDown, 0);
+    }
+    assert_eq!(b.line, last);
+    let mut px = std::vec![0u16; 1024 * 600];
+    draw(&mut Canvas::new(&mut px, 1024, 600), &b, &Pictures::default(), 0, None);
+    crate::snapshot::save("recipes-parts-long", &px, 1024, 600);
+    // Dragging down goes back up; sideways to the next step, at its top.
+    b.drag(600, 300, 0, 400);
+    b.drag_end(600, 300, 0, 400, 0);
+    assert_eq!((b.line, b.step, b.more), (0, 3, 0));
+    b.tap(Target::StepDown, 0);
+    b.drag(600, 300, -200, 0);
+    b.drag_end(600, 300, -200, 0, 0);
+    assert_eq!((b.line, b.step), (0, 4));
 }

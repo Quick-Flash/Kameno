@@ -5,15 +5,15 @@
 //! Writing a recipe on the frame: its title, notes, ingredients and steps,
 //! one line at a time, typed on an on-screen keyboard.
 
-use super::{Recipe, format};
+use super::{PART_MAX, Recipe, Section, format};
 use crate::fonts::{BODY, LABEL, SMALL};
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
 
 /// Longest line kept (bytes).
 pub const LINE_MAX: usize = 240;
-/// Most lines (notes, ingredients and steps together).
-pub const MAX_LINES: usize = 64;
+/// Most lines (notes, ingredients, steps and names of parts together).
+pub const MAX_LINES: usize = 96;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -72,7 +72,10 @@ enum Row {
     Title,
     Header(Part),
     Line(usize),
-    Add(Part),
+    /// Add a line, to go in at this place.
+    Add(Part, usize),
+    /// Begin another part of the dish (a dough, a filling) there.
+    AddPart(Part, usize),
 }
 
 /// The recipe being written; all-zero is valid (empty).
@@ -82,6 +85,8 @@ pub struct Draft {
     lines: [[u8; LINE_MAX]; MAX_LINES],
     lens: [u8; MAX_LINES],
     parts: [u8; MAX_LINES],
+    /// The line is the name of a part of the dish.
+    names: [bool; MAX_LINES],
     count: usize,
     /// The line on the keyboard: 0 none, 1 the title, 2 + `i` line `i`.
     typing: usize,
@@ -187,12 +192,12 @@ impl Draft {
         let title = cut(r.title, LINE_MAX);
         self.title[..title.len()].copy_from_slice(title.as_bytes());
         self.title_len = title.len();
-        r.notes().for_each(|l| self.push(Part::Note, l));
-        r.ingredients().for_each(|l| self.push(Part::Ingredient, l));
-        r.steps().for_each(|l| self.push(Part::Step, l));
+        for (part, section) in PARTS.into_iter().zip([Section::Notes, Section::Ingredients, Section::Steps]) {
+            r.entries(section).for_each(|(name, l)| self.push(part, name, l));
+        }
     }
 
-    fn push(&mut self, part: Part, line: &str) {
+    fn push(&mut self, part: Part, name: bool, line: &str) {
         let line = cut(line, LINE_MAX);
         let i = self.count;
         if let (Some(slot), Some(len), Some(p)) = (
@@ -203,6 +208,7 @@ impl Draft {
             slot[..line.len()].copy_from_slice(line.as_bytes());
             *len = line.len() as u8;
             *p = part.code();
+            self.names[i] = name;
             self.count += 1;
         }
     }
@@ -237,14 +243,29 @@ impl Draft {
 
     fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         core::iter::once(Row::Title).chain(PARTS.into_iter().flat_map(move |p| {
+            // Lines stay in part order.
+            let start = self.parts[..self.count].iter().take_while(|&&k| k < p.code()).count();
+            let end = self.parts[..self.count].iter().take_while(|&&k| k <= p.code()).count();
             core::iter::once(Row::Header(p))
-                .chain(
-                    (0..self.count)
-                        .filter(move |&i| self.parts[i] == p.code())
-                        .map(Row::Line),
-                )
-                .chain(core::iter::once(Row::Add(p)))
+                .chain((start..end).flat_map(move |i| {
+                    // Each part of the dish can be added to.
+                    let ends = self.names[i] && i > start;
+                    ends.then_some(Row::Add(p, i)).into_iter().chain(core::iter::once(Row::Line(i)))
+                }))
+                .chain(core::iter::once(Row::Add(p, end)))
+                .chain((p != Part::Note).then_some(Row::AddPart(p, end)))
         }))
+    }
+
+    /// Put an empty line in at `at`, and type it.
+    fn insert(&mut self, at: usize, part: Part, name: bool) {
+        self.lines.copy_within(at..self.count, at + 1);
+        self.lens.copy_within(at..self.count, at + 1);
+        self.parts.copy_within(at..self.count, at + 1);
+        self.names.copy_within(at..self.count, at + 1);
+        self.count += 1;
+        (self.lens[at], self.parts[at], self.names[at]) = (0, part.code(), name);
+        (self.typing, self.shift) = (at + 2, true);
     }
 
     /// The recipe as a file: what [`Recipe::parse`] reads back.
@@ -261,6 +282,7 @@ impl Draft {
                 }
                 first = false;
                 let _ = match p {
+                    _ if self.names[i] => writeln!(w, "{}:", cut(self.line(i), PART_MAX).trim_end()),
                     Part::Note => writeln!(w, "{}", self.line(i)),
                     Part::Ingredient => writeln!(w, "- {}", self.line(i)),
                     Part::Step => {
@@ -303,6 +325,7 @@ impl Draft {
             self.lines.copy_within(i + 1..self.count, i);
             self.lens.copy_within(i + 1..self.count, i);
             self.parts.copy_within(i + 1..self.count, i);
+            self.names.copy_within(i + 1..self.count, i);
             self.count -= 1;
         }
     }
@@ -312,6 +335,7 @@ impl Draft {
         if i < self.count && j < self.count && self.parts[i] == self.parts[j] {
             self.lines.swap(i, j);
             self.lens.swap(i, j);
+            self.names.swap(i, j);
             self.typing = j + 2;
         }
     }
@@ -322,18 +346,8 @@ impl Draft {
             Target::Row(i) => match { self.rows().nth(i) } {
                 Some(Row::Title) => (self.typing, self.shift) = (1, self.title_len == 0),
                 Some(Row::Line(k)) => (self.typing, self.shift) = (k + 2, self.lens[k] == 0),
-                Some(Row::Add(p)) if self.count < MAX_LINES => {
-                    // After the part's last line (lines stay in part order).
-                    let at = (0..self.count)
-                        .filter(|&k| self.parts[k] <= p.code())
-                        .count();
-                    self.lines.copy_within(at..self.count, at + 1);
-                    self.lens.copy_within(at..self.count, at + 1);
-                    self.parts.copy_within(at..self.count, at + 1);
-                    self.count += 1;
-                    (self.lens[at], self.parts[at]) = (0, p.code());
-                    (self.typing, self.shift) = (at + 2, true);
-                }
+                Some(Row::Add(p, at)) if self.count < MAX_LINES => self.insert(at, p, false),
+                Some(Row::AddPart(p, at)) if self.count < MAX_LINES => self.insert(at, p, true),
                 _ => {}
             },
             Target::Up => self.scroll = self.scroll.saturating_sub(ROWS - 1),
@@ -457,7 +471,7 @@ impl Draft {
         widgets::top_bar(c, title, "Tap a line to change it", back);
         let mut number = 0;
         for (i, row) in self.rows().enumerate() {
-            if matches!(row, Row::Line(k) if self.part(k) == Some(Part::Step)) {
+            if matches!(row, Row::Line(k) if self.part(k) == Some(Part::Step) && !self.names[k]) {
                 number += 1;
             }
             let Some(k) = i.checked_sub(self.scroll).filter(|&k| k < ROWS) else {
@@ -482,6 +496,10 @@ impl Draft {
                 }
                 Row::Line(k) => {
                     c.round_rect(r, 12, if down { theme::CARD_HI } else { theme::CARD }, 255);
+                    if self.names[k] {
+                        c.text_fit(&BODY, r.x + 16, base, r.w - 32, theme::ACCENT, self.line(k));
+                        continue;
+                    }
                     let mut buf = [0; 8];
                     let mark = match self.part(k) {
                         Some(Part::Step) => format(&mut buf, format_args!("{number}.")),
@@ -491,7 +509,7 @@ impl Draft {
                     c.text(&BODY, r.x + 16, base, theme::MUTED, mark);
                     c.text_fit(&BODY, r.x + 56, base, r.w - 72, theme::TEXT, self.line(k));
                 }
-                Row::Add(p) => {
+                Row::Add(p, _) | Row::AddPart(p, _) => {
                     if down {
                         c.round_rect(r, 12, theme::CARD_HI, 255);
                     }
@@ -501,7 +519,7 @@ impl Draft {
                         r.x + 16,
                         base,
                         if full { theme::MUTED } else { theme::ACCENT },
-                        p.add(),
+                        if matches!(row, Row::AddPart(..)) { "+ Add a part (dough, filling, sauce)" } else { p.add() },
                     );
                 }
             }
@@ -530,12 +548,13 @@ impl Draft {
         let mut buf = [0; 24];
         let name = match line.and_then(|i| self.part(i)) {
             None => "Title",
+            _ if line.is_some_and(|i| self.names[i]) => "Name of the part",
             Some(Part::Note) => "Note",
             Some(Part::Ingredient) => "Ingredient",
             Some(Part::Step) => {
                 let i = line.unwrap_or(0);
                 let n = (0..=i)
-                    .filter(|&k| self.part(k) == Some(Part::Step))
+                    .filter(|&k| self.part(k) == Some(Part::Step) && !self.names[k])
                     .count();
                 format(&mut buf, format_args!("Step {n}"))
             }

@@ -149,6 +149,7 @@
 .unpin .icon { padding:4px; border-radius:12px; background:#000000b0; box-sizing:content-box; }
 .about-meal { white-space:pre-line; margin-top:4px; }
 .plainlist { gap:7px; }
+.partname { font-weight:700; color:var(--accent); margin-top:4px; }
 .drop { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; height:150px; border:2px dashed var(--accent); border-radius:20px; background:#38d6aa14; color:var(--accent); }
 .input.input { min-height:48px; padding:11px 13px; border:none; border-radius:12px; background:var(--raised); color:var(--text); font-size:calc(16px * var(--zgui-text-scale, 1)); line-height:1.45; box-shadow:none; }
 .input.tall { min-height:150px; }

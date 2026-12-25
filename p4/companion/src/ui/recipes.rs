@@ -661,7 +661,6 @@ fn RecipePage() -> impl IntoView {
         let r = read();
         r.notes.into_iter().chain((!r.tags.is_empty()).then(|| r.tags.join(", "))).collect::<Vec<_>>().join("\n")
     };
-    let numbered = |all: Vec<String>| all.into_iter().enumerate().collect::<Vec<_>>();
     let busy = Signal::derive_local(move || s.sending.get());
     let remove = move |_: &mut EventCx<'_, events::Click>| {
         let mut files = vec![file.get_untracked()];
@@ -695,15 +694,11 @@ fn RecipePage() -> impl IntoView {
                     Meals(file = file)
                     if move || !read().ingredients.is_empty() {
                         text(class = "h2") {"Ingredients"}
-                        column(class = "card plainlist") {
-                            for line in move || numbered(read().ingredients), key = |l: &(usize, String)| l.clone() { text {{line.1.clone()}} }
-                        }
+                        Listed(lines = Signal::derive_local(move || read().ingredients), numbers = false)
                     }
                     if move || !read().steps.is_empty() {
                         text(class = "h2") {"Steps"}
-                        column(class = "card plainlist") {
-                            for line in move || numbered(read().steps), key = |l: &(usize, String)| l.clone() { text {{format!("{}. {}", line.0 + 1, line.1)}} }
-                        }
+                        Listed(lines = Signal::derive_local(move || read().steps), numbers = true)
                     }
                     box(class = "gap low")
                 }
@@ -713,6 +708,26 @@ fn RecipePage() -> impl IntoView {
                 Tap(disabled = busy, on:click = edit) { Icon(d = icons::PEN) text {"Edit"} }
                 Tap(class = "danger", disabled = busy, on:click = remove) { Icon(d = icons::TRASH) text {"Delete"} }
             }
+        }
+    }
+}
+
+/// The ingredients or the steps, under the names of the dish's parts.
+#[component]
+fn Listed(lines: Signal<Vec<String>, LocalStorage>, numbers: bool) -> impl IntoView {
+    // Where it is, whether it is a name, and what it says.
+    let shown = move || {
+        let lines = lines.get();
+        let line = |(i, (n, l)): (usize, (Option<usize>, &String))| match n {
+            None => (i, true, l.trim_end_matches(':').to_string()),
+            Some(n) if numbers => (i, false, format!("{n}. {l}")),
+            Some(_) => (i, false, l.clone()),
+        };
+        recipe::numbered(&lines).enumerate().map(line).collect::<Vec<_>>()
+    };
+    view! {
+        column(class = "card plainlist") {
+            for line in move || shown(), key = |l: &(usize, bool, String)| l.clone() { text(class = if line.1 { "partname" } else { "" }) {{line.2.clone()}} }
         }
     }
 }
@@ -793,6 +808,7 @@ fn EditPage() -> impl IntoView {
                 Textarea(value = ingredients, label = "Ingredients, one per line", placeholder = "2 cups flour\n2 eggs", class = "input tall")
                 text(class = "field") {"Steps, one per line"}
                 Textarea(value = steps, label = "Steps, one per line", placeholder = "Whisk the flour and eggs.\nBake 25 minutes.", class = "input tall")
+                text(class = "dim") {"Made of parts? Name each on its own line with a colon, above its ingredients and again above its steps: \"Dough:\", \"Frosting:\". The frame shows a tab for each."}
                 text(class = "dim") {"A step that names a time (\"bake 25 minutes\") gets a timer on the frame."}
                 text(class = "field") {"Notes"}
                 Textarea(value = notes, label = "Notes", placeholder = "Serves 4. From Grandma's card.", class = "input")

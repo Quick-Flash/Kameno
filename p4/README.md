@@ -165,7 +165,10 @@ The app and the upload page put files here; copying them by hand works too.
   frame's Playlists screen makes and changes these files.
 - `/RECIPES`: `.txt` recipes (format: `frame-ui/src/screens/recipes.rs`).
   A note `Tags: dinner, quick` under the title puts it under those tags
-  in the list; the frame can make tags and tick recipes for them.
+  in the list; the frame can make tags and tick recipes for them. A dish made
+  of parts names each on its own line, ending in a colon and without a list
+  mark, above its ingredients and above its steps (`Dough:`, `Frosting:`):
+  while cooking, the frame has a tab for each.
   Pictures of a recipe sit next to it, named after its file:
   `Lasagna.jpg`, `Lasagna_2.jpg` for `Lasagna.txt` (the app makes them
   1024x600). The first is the recipe's tile in the list; tap the picture

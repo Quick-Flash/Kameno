@@ -1171,3 +1171,18 @@ full speed):
 - App: Settings starts with "Updates" (frame and app, each with its build);
   Home says when one is ready and links the tour. The app's build number comes
   from CI (`KAMENO_BUILD`); an app from before this doesn't know its own.
+
+## Recipes in parts (2026-12-24)
+
+- Cinnamon rolls have a dough, a filling and a frosting: a line `Dough:` in the
+  ingredients or steps, without a list mark, names what follows. Older files
+  have marks on every line, so they read as before.
+- Cooking one, the frame has tabs (All, then up to six parts). A tab shows its
+  ingredients and goes to its steps; going through the steps changes the tab. A
+  step's part is an ingredients' part when one name holds the other.
+- Its editor names parts too ("+ Add a part") and adds a line to any of them.
+- Links: a page's JSON-LD lists all ingredients as one. `core/web.rs` finds the
+  same list in the page and takes the headings from there; steps give theirs
+  as sections or in words ("To make the filling: ..."). Of ten cinnamon roll
+  pages, two refused the app, one address was wrong and the other seven all
+  gave their parts; four of the seven do not say which steps belong to which.

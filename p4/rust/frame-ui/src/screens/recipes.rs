@@ -14,7 +14,10 @@
 //! A recipe file: the title on the first line, then an `Ingredients`
 //! heading and its lines, then a `Steps` (or `Method`, `Directions`,
 //! `Instructions`) heading and one step per line. List marks (`-`, `*`,
-//! `1.`) are dropped. Lines before the first heading are notes, shown above
+//! `1.`) are dropped. A dish made of parts names each on a line of its own,
+//! ending in a colon and without a list mark, above its ingredients and
+//! again above its steps: `Dough:`, `Filling:`, `Frosting:` ([`part`]).
+//! Lines before the first heading are notes, shown above
 //! the ingredients; a file without headings is all steps. A note
 //! `Tags: dinner, quick` files the recipe under those tags: the list
 //! filters by them (a recipe shows when it has every tag picked).
@@ -43,6 +46,8 @@ pub const TIMERS: usize = 3;
 const RING_MS: u32 = 2 * 60 * 1000;
 /// Steps and ingredients tracked (ticks, timers set by hand).
 const TRACKED: usize = 64;
+/// Longest name of a part (bytes).
+const PART_MAX: usize = 48;
 
 /// Tags known across the recipes (a bit each).
 pub const MAX_TAGS: usize = 32;
@@ -73,6 +78,16 @@ const EDIT: Rect = Rect::new(846, 30, 138, 56);
 /// A sideways drag this long over the step goes to the next or last step.
 const SWIPE: i32 = 80;
 
+/// A dish made of parts has a tab for each over the cards, which begin
+/// lower ([`Book::cards`]).
+const TABS_Y: i32 = 112;
+const TAB_H: i32 = 48;
+const TAB_W: i32 = 240;
+const TAB_GAP: i32 = 8;
+const TABS_H: i32 = 52;
+/// Most tabs, with the one for all ingredients.
+const MAX_TABS: usize = 7;
+
 const INGREDIENTS: Rect = Rect::new(40, 120, 380, 460);
 /// The first ingredient row and the rows' height; how many fit.
 const ROWS_Y: i32 = 182;
@@ -94,6 +109,8 @@ const DOT: i32 = 44;
 const DOT_GAP: i32 = 10;
 const MAX_DOTS: usize = 10;
 const STEP: Rect = Rect::new(440, 176, 544, 324);
+/// Beside a step too long for the card: scrolling, from the card's top.
+const STEP_SCROLL: Rect = Rect::new(914, 12, 58, 58);
 /// Along the step card's foot: the step's timer, and Done.
 const LESS: Rect = Rect::new(456, 436, 52, 52);
 const STEP_TIMER: Rect = Rect::new(516, 436, 216, 52);
@@ -131,6 +148,8 @@ pub enum Target {
     Pictures,
     StartOver,
     Edit,
+    /// Show the ingredients of part `i` (0: all) and go to its steps.
+    Part(usize),
     /// Tick ingredient `i` off (or back on).
     Ingredient(usize),
     Smaller,
@@ -139,6 +158,9 @@ pub enum Target {
     MoreDown,
     /// Go to step `i`.
     Dot(usize),
+    /// Scroll a long step.
+    StepUp,
+    StepDown,
     Prev,
     Next,
     /// Mark the step done and go to the next one left.
@@ -248,6 +270,10 @@ pub struct Book {
     /// First recipe shown, counting only those the filter keeps.
     scroll: usize,
     step: usize,
+    /// First line of the step shown.
+    line: usize,
+    /// The part whose ingredients are shown, from 1; 0: all.
+    part: usize,
     /// First ingredient row shown.
     more: usize,
     /// Servings: an index into [`SCALES`], less one (0 is as written).
@@ -420,7 +446,13 @@ impl Book {
         let (list, cook) = (self.listing(), self.open && !self.editing);
         if !self.dragging {
             self.dragging = true;
-            self.anchor = if list { self.scroll } else { self.more };
+            self.anchor = if list {
+                self.scroll
+            } else if self.cards().1.contains(x, y) {
+                self.line
+            } else {
+                self.more
+            };
             self.row_anchor = self.row;
             self.draft.grab();
         }
@@ -431,9 +463,12 @@ impl Book {
             let total = self.shown().count();
             self.scroll = shelf::tiles_dragged(total, COLUMNS, self.anchor, (x, y), dy).unwrap_or(self.scroll);
             self.row = shelf::rows_dragged(self.tag_rows(), self.row_anchor, (x, y), dy).unwrap_or(self.row);
-        } else if cook && INGREDIENTS.contains(x, y) {
-            let last = rows(self.recipe()).count().saturating_sub(ROWS);
+        } else if cook && self.cards().0.contains(x, y) {
+            let last = rows(self.recipe(), self.part).count().saturating_sub(self.fit());
             self.more = crate::touch::scrolled(self.anchor, dy, ROW_H, 1, last);
+        } else if cook && self.cards().1.contains(x, y) {
+            let (page, last) = self.step_page();
+            self.line = crate::touch::scrolled(self.anchor, dy, page.line_h, 1, last);
         }
     }
 
@@ -445,7 +480,7 @@ impl Book {
         let next = dx < 0;
         if self.editing || dx.abs() <= SWIPE || dx.abs() <= dy.abs() {
             Action::None
-        } else if self.open && STEP.contains(x, y) {
+        } else if self.open && self.cards().1.contains(x, y) {
             self.tap(if next { Target::Next } else { Target::Prev }, now_ms)
         } else if !self.open && self.look > 0 {
             self.tap(if next { Target::After } else { Target::Before }, now_ms)
@@ -551,9 +586,42 @@ impl Book {
 
     /// Clear the ticks, timers and servings.
     fn start_over(&mut self) {
-        (self.step, self.more, self.scale, self.got, self.done) = (0, 0, 0, 0, 0);
+        (self.step, self.line, self.more, self.scale, self.got, self.done) = (0, 0, 0, 0, 0, 0);
         self.set = [0; TRACKED];
         self.timers = [FREE; TIMERS];
+        self.part = self.part_of(0);
+    }
+
+    /// How many tabs there are over the cards.
+    fn tabs(&self) -> usize {
+        match self.recipe().parts().count() {
+            0 => 0,
+            n => (n + 1).min(MAX_TABS),
+        }
+    }
+
+    /// How much lower the cards begin, for the tabs.
+    fn lower(&self) -> i32 {
+        if self.tabs() > 0 { TABS_H } else { 0 }
+    }
+
+    /// The ingredients' card and the step's.
+    fn cards(&self) -> (Rect, Rect) {
+        let low = |r: Rect| Rect::new(r.x, r.y + self.lower(), r.w, r.h - self.lower());
+        (low(INGREDIENTS), low(STEP))
+    }
+
+    /// Ingredient rows that fit.
+    fn fit(&self) -> usize {
+        ROWS - (self.lower() as usize).div_ceil(ROW_H as usize)
+    }
+
+    /// The tab with step `step`'s ingredients; 0 (all) when it has no part,
+    /// or one without ingredients of its own.
+    fn part_of(&self, step: usize) -> usize {
+        let r = self.recipe();
+        let at = r.step_part(step).and_then(|p| r.parts().position(|q| same_part(p, q)));
+        at.map(|i| i + 1).filter(|&i| i < MAX_TABS).unwrap_or(0)
     }
 
     /// Show the recipe being cooked (a timer rang on another screen).
@@ -685,6 +753,49 @@ impl Book {
         (name, 0)
     }
 
+    /// What the step's card says.
+    fn step_text(&self) -> &str {
+        self.recipe().steps().nth(self.step).unwrap_or("Nothing to do: this recipe has no steps. Tap Change to add some.")
+    }
+
+    /// The step's part, when no tab says so.
+    fn step_label(&self) -> Option<&str> {
+        self.recipe().step_part(self.step).filter(|_| self.part == 0 || self.part_of(self.step) != self.part)
+    }
+
+    /// How the step is written, and the last line it scrolls to: large when
+    /// all of it fits, else smaller, and beside the scroll buttons if need be.
+    fn step_page(&self) -> (Page, usize) {
+        let card = self.cards().1;
+        let top = card.y + PAD + if self.step_label().is_some() { 36 } else { 0 };
+        let room = LESS.y - 8 - top;
+        let width = card.w - 2 * PAD - 40;
+        let page = |font, line_h, width| Page { font, line_h, width, top, lines: (room / line_h) as usize };
+        let count = |p: &Page| wrap(p.font, self.step_text(), p.width).count();
+        let (big, small) = (page(&LABEL, 40, width), page(&BODY, 34, width));
+        if let Some(p) = [big, small].into_iter().find(|p| count(p) <= p.lines) {
+            return (p, 0);
+        }
+        let p = page(&BODY, 34, STEP_SCROLL.x - card.x - 2 * PAD);
+        let last = count(&p).saturating_sub(p.lines);
+        (p, last)
+    }
+
+    /// Go to `step`; when it is of another part, so are the ingredients.
+    fn go(&mut self, step: usize) {
+        let r = self.recipe();
+        if r.step_part(step) != r.step_part(self.step) {
+            self.show_part(self.part_of(step));
+        }
+        (self.step, self.line) = (step, 0);
+    }
+
+    fn show_part(&mut self, part: usize) {
+        if self.part != part {
+            (self.part, self.more) = (part, 0);
+        }
+    }
+
     pub fn tap(&mut self, t: Target, now_ms: u32) -> Action {
         // Start over and Delete ask twice.
         let armed = core::mem::replace(&mut self.armed, Armed::Nothing);
@@ -745,16 +856,31 @@ impl Book {
             }
             Target::StartOver if armed == Armed::StartOver => self.start_over(),
             Target::StartOver => self.armed = Armed::StartOver,
+            Target::Part(i) => {
+                self.show_part(i);
+                let steps = self.recipe().steps().count();
+                if i > 0
+                    && self.part_of(self.step) != i
+                    && let Some(step) = (0..steps).find(|&s| self.part_of(s) == i)
+                {
+                    (self.step, self.line) = (step, 0);
+                }
+            }
             Target::Ingredient(i) if i < TRACKED => self.got ^= 1 << i,
             Target::Ingredient(_) => {}
             Target::Smaller => self.scale = (self.scale - 1).max(-1),
             Target::Bigger => self.scale = (self.scale + 1).min(SCALES.len() as i8 - 2),
-            Target::MoreUp => self.more = self.more.saturating_sub(ROWS - 1),
-            Target::MoreDown => self.more += ROWS - 1,
-            Target::Dot(i) => self.step = i,
-            Target::Prev => self.step = self.step.saturating_sub(1),
+            Target::MoreUp => self.more = self.more.saturating_sub(self.fit() - 1),
+            Target::MoreDown => self.more += self.fit() - 1,
+            Target::StepUp => self.line = self.line.saturating_sub(self.step_page().0.lines - 1),
+            Target::StepDown => {
+                let (page, last) = self.step_page();
+                self.line = (self.line + page.lines - 1).min(last);
+            }
+            Target::Dot(i) => self.go(i),
+            Target::Prev => self.go(self.step.saturating_sub(1)),
             Target::Next => {
-                self.step = (self.step + 1).min(self.recipe().steps().count().saturating_sub(1))
+                self.go((self.step + 1).min(self.recipe().steps().count().saturating_sub(1)))
             }
             Target::Done if bit(self.done, self.step) => self.done &= !(1 << self.step),
             Target::Done => {
@@ -768,7 +894,7 @@ impl Book {
                     .find(left)
                     .or_else(|| (0..self.step).find(left))
                 {
-                    self.step = s;
+                    self.go(s);
                 }
             }
             Target::StepTimer => match self.timer_for(self.step) {
@@ -822,7 +948,7 @@ impl Book {
                     if timer.rung(now_ms) {
                         *timer = FREE;
                     } else if let Some(step) = timer.step() {
-                        self.step = step;
+                        self.go(step);
                     }
                 }
             }
@@ -910,6 +1036,20 @@ fn unmarked(line: &str) -> &str {
     }
 }
 
+/// The name of the part a line begins (`Dough:`); a list line begins none.
+fn part(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let name = line.strip_suffix(':')?.trim_end();
+    (!name.is_empty() && name.len() <= PART_MAX && unmarked(line) == line).then_some(name)
+}
+
+/// Whether a part of the steps is one of the ingredients: one name holds
+/// the other ("Filling", "Cinnamon filling"; case ignored).
+fn same_part(a: &str, b: &str) -> bool {
+    let (long, short) = if a.len() < b.len() { (b, a) } else { (a, b) };
+    !short.is_empty() && long.as_bytes().windows(short.len()).any(|w| w.eq_ignore_ascii_case(short.as_bytes()))
+}
+
 /// The tags of a `Tags: a, b` note.
 fn tags_line(line: &str) -> Option<&str> {
     let line = line.trim();
@@ -991,8 +1131,9 @@ impl<'a> Recipe<'a> {
         }
     }
 
-    /// The lines of `section`, without marks or blank lines.
-    fn lines(self, want: Section) -> impl Iterator<Item = &'a str> + Clone {
+    /// The lines of `section`, without marks or blank lines; true for the
+    /// name of a part (never among the notes).
+    fn entries(self, want: Section) -> impl Iterator<Item = (bool, &'a str)> + Clone {
         let any_heading = self.text.lines().any(|l| heading(l).is_some());
         self.text
             .lines()
@@ -1009,10 +1150,39 @@ impl<'a> Recipe<'a> {
                 } else {
                     Section::Steps
                 };
-                Some((here == want).then(|| unmarked(line)))
+                Some((here == want).then(|| match part(line) {
+                    Some(name) if want != Section::Notes => (true, name),
+                    _ => (false, unmarked(line)),
+                }))
             })
             .flatten()
-            .filter(|l| !l.is_empty())
+            .filter(|(_, l)| !l.is_empty())
+    }
+
+    /// The same without the names of the parts.
+    fn lines(self, want: Section) -> impl Iterator<Item = &'a str> + Clone {
+        self.entries(want).filter(|(part, _)| !part).map(|(_, l)| l)
+    }
+
+    /// The names of the parts its ingredients are in.
+    fn parts(self) -> impl Iterator<Item = &'a str> + Clone {
+        self.entries(Section::Ingredients).filter(|(part, _)| *part).map(|(_, l)| l)
+    }
+
+    /// The part step `step` belongs to.
+    fn step_part(self, step: usize) -> Option<&'a str> {
+        let mut name = None;
+        let mut steps = 0;
+        for (part, line) in self.entries(Section::Steps) {
+            if part {
+                name = Some(line);
+            } else if steps == step {
+                return name;
+            } else {
+                steps += 1;
+            }
+        }
+        None
     }
 
     pub fn notes(self) -> impl Iterator<Item = &'a str> + Clone {
@@ -1199,37 +1369,67 @@ fn first_dot(step: usize, steps: usize) -> usize {
         .min(steps.saturating_sub(MAX_DOTS))
 }
 
-fn dot(i: usize) -> Rect {
-    Rect::new(DOTS_X + i as i32 * (DOT + DOT_GAP), DOTS_Y, DOT, DOT)
+fn tab(i: usize, tabs: usize) -> Rect {
+    let n = tabs.max(1) as i32;
+    let w = ((STEP.right() - INGREDIENTS.x + TAB_GAP) / n - TAB_GAP).min(TAB_W);
+    Rect::new(INGREDIENTS.x + i as i32 * (w + TAB_GAP), TABS_Y, w, TAB_H)
+}
+
+/// The rects under the tabs are `lower`.
+fn dot(i: usize, lower: i32) -> Rect {
+    Rect::new(DOTS_X + i as i32 * (DOT + DOT_GAP), DOTS_Y + lower, DOT, DOT)
 }
 
 fn chip(i: usize) -> Rect {
     Rect::new(CHIP_X + i as i32 * (CHIP_W + 12), CHIP_Y, CHIP_W, CHIP_H)
 }
 
+/// How the step is written on its card.
+struct Page {
+    font: &'static Font,
+    line_h: i32,
+    width: i32,
+    /// The top of the first line, and how many fit.
+    top: i32,
+    lines: usize,
+}
+
 /// One row of the ingredients card.
 #[derive(Clone, Copy)]
 struct Row<'a> {
-    /// The ingredient it belongs to; `None` for a note.
+    /// The ingredient it belongs to; `None` for a note or a part's name.
     item: Option<usize>,
+    /// The name of a part.
+    part: bool,
     /// The ingredient's first row (it has the tick box, and the amount).
     first: bool,
     text: &'a str,
 }
 
-/// Every row of the ingredients card: the notes, then the ingredients.
-fn rows<'a>(r: Recipe<'a>) -> impl Iterator<Item = Row<'a>> + Clone + 'a {
+/// Every row of the ingredients card: the notes, then the ingredients under
+/// the names of their parts; or only the ingredients of part `only`, from 1.
+fn rows<'a>(r: Recipe<'a>, only: usize) -> impl Iterator<Item = Row<'a>> + Clone + 'a {
     let width = INGREDIENTS.w - 2 * PAD;
-    let notes = r.notes().filter(|l| tags_line(l).is_none()).flat_map(move |l| {
+    let notes = r.notes().filter(move |l| only == 0 && tags_line(l).is_none()).flat_map(move |l| {
         wrap(&BODY, l, width).map(|text| Row {
             item: None,
+            part: false,
             first: false,
             text,
         })
     });
-    let items = r.ingredients().enumerate().flat_map(move |(i, l)| {
-        wrap(&BODY, l, width - 36 - AMOUNT_ROOM).enumerate().map(move |(k, text)| Row {
-            item: Some(i),
+    let numbered = r.entries(Section::Ingredients).scan((0, 0), move |(next, of), (part, l)| {
+        let i = *next;
+        *next += usize::from(!part);
+        *of += usize::from(part);
+        Some((only == 0 || !part && *of == only).then_some((i, part, l)))
+    });
+    let numbered = numbered.flatten();
+    let items = numbered.flat_map(move |(i, part, l)| {
+        let width = if part { width } else { width - 36 - AMOUNT_ROOM };
+        wrap(&BODY, l, width).enumerate().map(move |(k, text)| Row {
+            item: (!part).then_some(i),
+            part,
             first: k == 0,
             text,
         })
@@ -1237,10 +1437,10 @@ fn rows<'a>(r: Recipe<'a>) -> impl Iterator<Item = Row<'a>> + Clone + 'a {
     notes.chain(items)
 }
 
-fn row(i: usize) -> Rect {
+fn row(i: usize, lower: i32) -> Rect {
     Rect::new(
         INGREDIENTS.x,
-        ROWS_Y + i as i32 * ROW_H,
+        ROWS_Y + lower + i as i32 * ROW_H,
         INGREDIENTS.w,
         ROW_H,
     )
@@ -1263,16 +1463,22 @@ fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
     let pictures = cook && b.cooking_pictures() > 0;
     let r = b.recipe();
     let steps = if cook { r.steps().count() } else { 0 };
-    let row_count = if cook { rows(r).count() } else { 0 };
+    let row_count = if cook { rows(r, b.part).count() } else { 0 };
+    let (tabs, lower, fit) = if cook { (b.tabs(), b.lower(), b.fit()) } else { (0, 0, 0) };
+    let last_line = if cook { b.step_page().1 } else { 0 };
+    let step_scroll = move |i: i32| {
+        let r = STEP_SCROLL;
+        Rect::new(r.x, STEP.y + lower + r.y + i * (r.h + 8), r.w, r.h)
+    };
     let first = first_dot(b.step, steps);
     let running = b.timer_for(b.step).is_some();
     let free = b.timers.iter().any(|t| t.step == 0);
     let step_timer = steps > 0 && (running || (free && b.step_secs(b.step) > 0));
-    let ingredient_rows = rows(r)
+    let ingredient_rows = rows(r, b.part)
         .skip(b.more)
-        .take(if cook { ROWS } else { 0 })
+        .take(fit)
         .enumerate()
-        .filter_map(|(i, line)| Some((Target::Ingredient(line.item?), row(i))));
+        .filter_map(move |(i, line)| Some((Target::Ingredient(line.item?), row(i, lower))));
     let has_ingredients = cook && r.ingredients().next().is_some();
     [(Target::Back, widgets::BACK)]
         .into_iter()
@@ -1289,6 +1495,7 @@ fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
         .chain(pictures.then_some((Target::Pictures, PICTURES)))
         .chain(cook.then_some((Target::StartOver, START_OVER)))
         .chain(cook.then_some((Target::Edit, EDIT)))
+        .chain((0..tabs).map(move |i| (Target::Part(i), tab(i, tabs))))
         .chain(ingredient_rows)
         .chain((has_ingredients && b.scale > -1).then_some((Target::Smaller, SMALLER)))
         .chain(
@@ -1296,8 +1503,10 @@ fn targets(b: &Book) -> impl Iterator<Item = (Target, Rect)> + '_ {
                 .then_some((Target::Bigger, BIGGER)),
         )
         .chain((cook && b.more > 0).then_some((Target::MoreUp, MORE_UP)))
-        .chain((cook && b.more + ROWS < row_count).then_some((Target::MoreDown, MORE_DOWN)))
-        .chain((first..steps.min(first + MAX_DOTS)).map(move |s| (Target::Dot(s), dot(s - first))))
+        .chain((cook && b.more + fit < row_count).then_some((Target::MoreDown, MORE_DOWN)))
+        .chain((first..steps.min(first + MAX_DOTS)).map(move |s| (Target::Dot(s), dot(s - first, lower))))
+        .chain((last_line > 0 && b.line > 0).then_some((Target::StepUp, step_scroll(0))))
+        .chain((b.line < last_line).then_some((Target::StepDown, step_scroll(1))))
         .chain((steps > 0 && (running || free)).then_some((Target::Less, LESS)))
         .chain(step_timer.then_some((Target::StepTimer, STEP_TIMER)))
         .chain((steps > 0 && (running || free)).then_some((Target::More, MORE)))
@@ -1510,20 +1719,21 @@ fn draw_look(c: &mut Canvas<'_>, b: &Book, i: usize, picture: Option<&[u16]>, pr
     let x = LOOK_LIST.x + PAD;
     c.text(&LABEL, x, LOOK_LIST.y + 40, theme::ACCENT, "Ingredients");
     // Each ingredient's first line has a dot.
-    let lines = r.ingredients().flat_map(|l| {
-        wrap(&BODY, l, LOOK_LIST.w - 2 * PAD - 20).enumerate().map(|(k, text)| (k == 0, text))
+    let lines = r.entries(Section::Ingredients).flat_map(|(part, l)| {
+        wrap(&BODY, l, LOOK_LIST.w - 2 * PAD - 20).enumerate().map(move |(k, text)| (k == 0 && !part, part, text))
     });
     let count = lines.clone().count();
     let fit = if count > LOOK_ROWS { LOOK_ROWS - 1 } else { LOOK_ROWS };
     let base = |k: usize| LOOK_LIST.y + 82 + k as i32 * 35;
-    for (k, (first, text)) in lines.clone().take(fit).enumerate() {
+    for (k, (first, part, text)) in lines.clone().take(fit).enumerate() {
         if first {
             c.circle(x + 5, base(k) - 8, 4, theme::ACCENT, 255);
         }
-        c.text_fit(&BODY, x + 20, base(k), LOOK_LIST.w - 2 * PAD - 20, theme::TEXT, text);
+        let (x, color) = if part { (x, theme::ACCENT) } else { (x + 20, theme::TEXT) };
+        c.text_fit(&BODY, x, base(k), LOOK_LIST.w - 2 * PAD - 20, color, text);
     }
     if count > fit {
-        let more = lines.skip(fit).filter(|(first, _)| *first).count();
+        let more = lines.skip(fit).filter(|(first, ..)| *first).count();
         let mut buf = [0; 24];
         let more = if more == 0 { "..." } else { format(&mut buf, format_args!("{more} more")) };
         c.text(&BODY, x + 20, base(fit), theme::MUTED, more);
@@ -1641,27 +1851,30 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
     c.text_fit(&TITLE, 116, 62, title_end - 132, theme::TEXT, r.title);
 
     // Ingredients.
-    c.round_rect(INGREDIENTS, 20, theme::CARD, 255);
-    let total = r.ingredients().count();
-    let got = (0..total).filter(|&i| bit(b.got, i)).count();
-    let x = INGREDIENTS.x + PAD;
-    let end = x + c.text(&LABEL, x, INGREDIENTS.y + 40, theme::ACCENT, "Ingredients");
+    let (list, card) = b.cards();
+    let lower = b.lower();
+    c.round_rect(list, 20, theme::CARD, 255);
+    let items = rows(r, b.part).filter(|l| l.first).filter_map(|l| l.item);
+    let total = items.clone().count();
+    let got = items.filter(|&i| bit(b.got, i)).count();
+    let x = list.x + PAD;
+    let end = x + c.text(&LABEL, x, list.y + 40, theme::ACCENT, "Ingredients");
     if total > 0 {
         let mut buf = [0; 16];
         c.text(
             &SMALL,
             end + 12,
-            INGREDIENTS.y + 40,
+            list.y + 40,
             theme::MUTED,
             format(&mut buf, format_args!("{got} of {total}")),
         );
     }
     let scaling = b.scale != 0;
-    for (i, line) in rows(r).skip(b.more).take(ROWS).enumerate() {
-        let area = row(i);
+    for (i, line) in rows(r, b.part).skip(b.more).take(b.fit()).enumerate() {
+        let area = row(i, lower);
         let base = area.y + 26;
         let Some(item) = line.item else {
-            c.text(&BODY, x, base, theme::TEXT, line.text);
+            c.text(&BODY, x, base, if line.part { theme::ACCENT } else { theme::TEXT }, line.text);
             continue;
         };
         if pressed == Some(Target::Ingredient(item)) {
@@ -1692,8 +1905,8 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
             c.fill_rect(Rect::new(tx, base - 9, w, 2), theme::MUTED);
         }
     }
-    if rows(r).next().is_none() {
-        c.text(&BODY, x, ROWS_Y + 26, theme::MUTED, "None listed");
+    if rows(r, b.part).next().is_none() {
+        c.text(&BODY, x, ROWS_Y + lower + 26, theme::MUTED, "None listed");
     }
     if total > 0 {
         let label = SCALE_NAMES[(b.scale + 1) as usize];
@@ -1712,32 +1925,20 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
     }
 
     // The step.
-    c.round_rect(STEP, 20, theme::CARD, 255);
-    let width = STEP.w - 2 * PAD - 40;
-    let bottom = LESS.y - 8;
-    let text = r
-        .steps()
-        .nth(b.step)
-        .unwrap_or("Nothing to do: this recipe has no steps. Tap Change to add some.");
-    let big = wrap(&LABEL, text, width).count() as i32 * 40 <= bottom - STEP.y - PAD;
-    let (font, line_h) = if big { (&LABEL, 40) } else { (&BODY, 34) };
-    let finished = bit(b.done, b.step);
-    let mut y = STEP.y + PAD + font.ascent;
-    for line in wrap(font, text, width) {
-        if y > bottom {
-            break;
-        }
-        c.text(
-            font,
-            STEP.x + PAD,
-            y,
-            if finished { theme::MUTED } else { theme::TEXT },
-            line,
-        );
-        y += line_h;
+    c.round_rect(card, 20, theme::CARD, 255);
+    if let Some(part) = b.step_label() {
+        c.text_fit(&BODY, card.x + PAD, card.y + PAD + BODY.ascent, card.w - 2 * PAD - 60, theme::ACCENT, part);
     }
-    if finished {
-        tick_box(c, STEP.right() - 34, STEP.y + 34, 16, true);
+    let (page, last) = b.step_page();
+    let finished = bit(b.done, b.step);
+    let color = if finished { theme::MUTED } else { theme::TEXT };
+    let lines = wrap(page.font, b.step_text(), page.width).skip(b.line.min(last)).take(page.lines);
+    for (i, line) in lines.enumerate() {
+        c.text(page.font, card.x + PAD, page.top + page.font.ascent + i as i32 * page.line_h, color, line);
+    }
+    // The step's number is ticked too: a long step has no room here.
+    if finished && last == 0 {
+        tick_box(c, card.right() - 34, card.y + 34, 16, true);
     }
     let secs = b.step_secs(b.step);
     let has_timer = targets(b).any(|(t, _)| t == Target::StepTimer);
@@ -1767,10 +1968,19 @@ fn draw_recipe(c: &mut Canvas<'_>, b: &Book, now_ms: u32, pressed: Option<Target
                 let label = format(&mut buf, format_args!("Photos {pictures}"));
                 widgets::button(c, area, label, Kind::Normal, down);
             }
+            Target::Part(i) => {
+                let name = i.checked_sub(1).map_or("All", |i| r.parts().nth(i).unwrap_or(""));
+                let on = i == b.part;
+                let back = if on { theme::ACCENT } else if down { theme::CARD_HI } else { theme::CARD };
+                c.round_rect(area, area.h / 2, back, 255);
+                let w = BODY.width(name).min(area.w - 24);
+                let color = if on { theme::ON_ACCENT } else { theme::TEXT };
+                c.text_fit(&BODY, area.x + (area.w - w) / 2, area.y + 32, area.w - 24, color, name);
+            }
             Target::Smaller | Target::Less => sign(c, area, false, down),
             Target::Bigger | Target::More => sign(c, area, true, down),
-            Target::MoreUp => widgets::scroll_button(c, area, true, down),
-            Target::MoreDown => widgets::scroll_button(c, area, false, down),
+            Target::MoreUp | Target::StepUp => widgets::scroll_button(c, area, true, down),
+            Target::MoreDown | Target::StepDown => widgets::scroll_button(c, area, false, down),
             Target::Prev => widgets::button(c, area, "Back", Kind::Normal, down),
             Target::Next => widgets::button(c, area, "Next", Kind::Normal, down),
             Target::Dot(s) => {
