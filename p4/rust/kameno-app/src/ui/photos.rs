@@ -68,7 +68,7 @@ pub struct Screen {
     buffers: [Option<(usize, Drawn)>; 3],
     /// The clock and weather last drawn.
     clock_drawn: (Option<Corner>, Option<Weather>),
-    clock_face: Box<Face>,
+    pub clock_face: Box<Face>,
     /// Photo generation last drawn (`u32::MAX`: none yet).
     drawn_generation: u32,
     drawn_position: (i32, bool),

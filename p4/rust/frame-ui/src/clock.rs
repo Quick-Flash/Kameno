@@ -5,6 +5,7 @@
 //! Local time from Unix time, and the clock drawn over a photo.
 
 use core::fmt::Write;
+use core::ops::Range;
 
 use crate::fonts::{CLOCK as CLOCK_FONT, DATE};
 use crate::weather::Weather;
@@ -195,13 +196,10 @@ struct Dot {
 struct Stamp {
     dots: [Dot; AREA_PX],
     len: usize,
-    scratch: [Color; AREA_PX],
-    /// How dark the shadow is, 0 to 255, and room to blur it.
-    shadow: [[u8; AREA_PX]; 2],
 }
 
 impl Stamp {
-    const EMPTY: Self = Self { dots: [Dot { at: 0, color: 0, keep: 0, run: 0 }; AREA_PX], len: 0, scratch: [0; AREA_PX], shadow: [[0; AREA_PX]; 2] };
+    const EMPTY: Self = Self { dots: [Dot { at: 0, color: 0, keep: 0, run: 0 }; AREA_PX], len: 0 };
 
     /// One of `STEPS` parts of the stamp.
     fn stamp(&self, c: &mut Canvas<'_>, area: Rect, step: usize) {
@@ -237,33 +235,14 @@ impl Stamp {
         }
     }
 
-    /// Take what `draw` draws in `area`, with a soft shadow under it. Over black it shows the light it
-    /// adds; over white, that and what it lets through.
-    fn prepare(&mut self, area: Rect, draw: impl Fn(&mut Canvas<'_>)) {
-        self.scratch.fill(0);
-        draw(&mut Canvas::with_clip_stride(&mut self.scratch, 1024, 600, area.w as usize, area));
-        for (dot, &p) in self.dots.iter_mut().zip(&self.scratch) {
-            dot.color = p;
-        }
-        self.scratch.fill(Color::MAX);
-        draw(&mut Canvas::with_clip_stride(&mut self.scratch, 1024, 600, area.w as usize, area));
-        for ((shadow, &p), dot) in self.shadow[0].iter_mut().zip(&self.scratch).zip(&self.dots) {
-            *shadow = 255 - 4 * green(p).saturating_sub(green(dot.color)).min(63);
-        }
+    /// Add rows `rows` of what `work` holds.
+    fn take(&mut self, work: &Work, area: Rect, rows: Range<usize>) {
         let width = area.w as usize;
-        let [a, b] = &mut self.shadow;
-        // Twice each way: close to a round blur.
-        for _ in 0..2 {
-            blur(a, b, 1);
-            blur(b, a, width);
-        }
-        self.len = 0;
-        for (at, &p) in self.scratch.iter().enumerate() {
-            // Never behind `len`: the colours still to be read stay.
-            let color = self.dots.get(at).map_or(0, |d| d.color);
-            let clear = u32::from(green(p).saturating_sub(green(color)));
+        for at in rows.start * width..rows.end * width {
+            let color = work.over_black.get(at).copied().unwrap_or(0);
+            let clear = u32::from(green(work.over_white.get(at).copied().unwrap_or(0)).saturating_sub(green(color)));
             // The shadow falls a little lower.
-            let shadow = at.checked_sub(2 * width).and_then(|i| self.shadow[0].get(i)).map_or(0, |&s| (u32::from(s) * 2).min(255));
+            let shadow = at.checked_sub(2 * width).and_then(|i| work.shadow[0].get(i)).map_or(0, |&s| (u32::from(s) * 2).min(255));
             let mut keep = (clear * (255 - shadow * 5 / 8) * 32 / (63 * 255)) as u8;
             // Over white, rounding must not carry into the next channel.
             while keep > 0 && overflows(color, keep) {
@@ -275,7 +254,7 @@ impl Stamp {
             if let Some(last) = self.len.checked_sub(1).and_then(|i| self.dots.get_mut(i))
                 && (keep, last.keep, last.color) == (0, 0, color)
                 && usize::from(last.at) + usize::from(last.run) == at
-                && !at.is_multiple_of(area.w as usize)
+                && !at.is_multiple_of(width)
                 && last.run < u8::MAX
             {
                 last.run += 1;
@@ -287,11 +266,59 @@ impl Stamp {
     }
 }
 
-/// Average over 7 pixels, `step` apart.
-fn blur(from: &[u8; AREA_PX], to: &mut [u8; AREA_PX], step: usize) {
-    for (i, to) in to.iter_mut().enumerate() {
-        let sum: u32 = (0..7).map(|k| (i + k * step).checked_sub(3 * step).and_then(|j| from.get(j)).map_or(0, |&v| u32::from(v))).sum();
+/// What a stamp is made from: a picture drawn over black shows the light it
+/// adds; over white, that and what it lets through.
+struct Work {
+    over_black: [Color; AREA_PX],
+    over_white: [Color; AREA_PX],
+    /// How dark the shadow is, 0 to 255, and room to blur it.
+    shadow: [[u8; AREA_PX]; 2],
+}
+
+impl Work {
+    const EMPTY: Self = Self { over_black: [0; AREA_PX], over_white: [0; AREA_PX], shadow: [[0; AREA_PX]; 2] };
+}
+
+/// What is done to all rows before the next: drawn twice, blurred four
+/// times, taken.
+const PASSES: usize = 7;
+/// Rows done at a time: well under a millisecond or two.
+const ROWS: usize = 16;
+
+/// Average rows `rows` over 7 pixels along the row.
+fn blur_across(from: &[u8; AREA_PX], to: &mut [u8; AREA_PX], width: usize, rows: Range<usize>) {
+    let at = |i: usize| from.get(i).map_or(0, |&v| u32::from(v));
+    let start = rows.start * width;
+    // The window before the first pixel's: it is moved on first.
+    let mut sum: u32 = (0..6).map(|k| (start + k).checked_sub(3).map_or(0, at)).sum();
+    for (i, to) in to.iter_mut().enumerate().take(rows.end * width).skip(start) {
+        sum += at(i + 3);
         *to = (sum / 7) as u8;
+        sum -= i.checked_sub(3).map_or(0, at);
+    }
+}
+
+/// And over 7 pixels down.
+fn blur_down(from: &[u8; AREA_PX], to: &mut [u8; AREA_PX], width: usize, rows: Range<usize>) {
+    let row = |y: usize| from.get(y * width..(y + 1) * width).unwrap_or(&[]);
+    let mut sums = [0u16; WEATHER.w as usize];
+    for y in rows.start.saturating_sub(3)..rows.start + 3 {
+        for (sum, &v) in sums.iter_mut().zip(row(y)) {
+            *sum += u16::from(v);
+        }
+    }
+    for y in rows {
+        for (sum, &v) in sums.iter_mut().zip(row(y + 3)) {
+            *sum += u16::from(v);
+        }
+        for (to, &sum) in to.iter_mut().skip(y * width).zip(sums.iter().take(width)) {
+            *to = (sum / 7) as u8;
+        }
+        if let Some(last) = y.checked_sub(3) {
+            for (sum, &v) in sums.iter_mut().zip(row(last)) {
+                *sum -= u16::from(v);
+            }
+        }
     }
 }
 
@@ -304,43 +331,132 @@ fn green(p: Color) -> u8 {
     ((p >> 5) & 63) as u8
 }
 
+/// One of the two, to be made into a stamp.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Job {
+    Clock(Corner),
+    Weather(Weather),
+}
+
+impl Job {
+    fn area(self) -> Rect {
+        match self {
+            Job::Clock(_) => CLOCK,
+            Job::Weather(_) => WEATHER,
+        }
+    }
+
+    fn draw(self, c: &mut Canvas<'_>) {
+        match self {
+            Job::Clock(Corner::Time(t)) => draw_time(c, t),
+            Job::Clock(Corner::NoTime(why)) => draw_no_time(c, why),
+            Job::Weather(w) => draw_weather(c, w),
+        }
+    }
+}
+
 /// The clock and the weather over a photo. Large: keep it off the stack.
 pub struct Face {
+    /// What the stamps show.
     corner: Option<Corner>,
     weather: Option<Weather>,
-    clock: Stamp,
-    sky: Stamp,
+    /// The clock's, the weather's, and one to make the next in.
+    stamps: [Stamp; 3],
+    clock: usize,
+    sky: usize,
+    /// What is being made, and how much of it is done.
+    job: Option<Job>,
+    done: usize,
+    work: Work,
 }
 
 impl Face {
     /// Zeroed memory does as well: `set` comes before the first `draw`.
-    pub const EMPTY: Self = Self { corner: None, weather: None, clock: Stamp::EMPTY, sky: Stamp::EMPTY };
+    pub const EMPTY: Self = Self {
+        corner: None,
+        weather: None,
+        stamps: [Stamp::EMPTY; 3],
+        clock: 0,
+        sky: 0,
+        job: None,
+        done: 0,
+        work: Work::EMPTY,
+    };
 
-    /// What to show from now on.
+    /// What to show from now on. Takes tens of milliseconds when it changes.
     pub fn set(&mut self, corner: Option<Corner>, weather: Option<Weather>) {
-        if self.corner != corner {
-            self.corner = corner;
-            match corner {
-                Some(Corner::Time(t)) => self.clock.prepare(CLOCK, |c| draw_time(c, t)),
-                Some(Corner::NoTime(why)) => self.clock.prepare(CLOCK, |c| draw_no_time(c, why)),
-                None => {}
+        while self.advance(corner, weather) {}
+    }
+
+    /// Do a small part of [`Self::set`]; what was shown stays until the new
+    /// is ready. False once there is nothing left to do.
+    pub fn advance(&mut self, corner: Option<Corner>, weather: Option<Weather>) -> bool {
+        if corner.is_none() {
+            self.corner = None;
+        }
+        if weather.is_none() {
+            self.weather = None;
+        }
+        let clock = corner.filter(|_| corner != self.corner).map(Job::Clock);
+        let sky = weather.filter(|_| weather != self.weather).map(Job::Weather);
+        if self.job.is_none() || (self.job != clock && self.job != sky) {
+            (self.job, self.done) = (clock.or(sky), 0);
+        }
+        let Some(job) = self.job else { return false };
+        // The one that neither shows.
+        let spare = (0..3).find(|&i| i != self.clock && i != self.sky).unwrap_or(0);
+        let area = job.area();
+        let (width, height) = (area.w as usize, area.h as usize);
+        let bands = height.div_ceil(ROWS);
+        let (pass, band) = (self.done / bands, self.done % bands);
+        let rows = band * ROWS..((band + 1) * ROWS).min(height);
+        let pixels = rows.start * width..rows.end * width;
+        let work = &mut self.work;
+        let [a, b] = &mut work.shadow;
+        match pass {
+            0 | 1 => {
+                let (px, back) = if pass == 0 { (&mut work.over_black, 0) } else { (&mut work.over_white, Color::MAX) };
+                if let Some(px) = px.get_mut(pixels.clone()) {
+                    px.fill(back);
+                    let clip = Rect::new(area.x, area.y + rows.start as i32, area.w, rows.len() as i32);
+                    job.draw(&mut Canvas::with_clip_stride(px, 1024, 600, width, clip));
+                }
+                if pass == 1 {
+                    for ((shadow, &white), &black) in a.iter_mut().zip(&work.over_white).zip(&work.over_black).take(pixels.end).skip(pixels.start) {
+                        *shadow = 255 - 4 * green(white).saturating_sub(green(black)).min(63);
+                    }
+                }
+            }
+            // Twice each way: close to a round blur.
+            2 | 4 => blur_across(a, b, width, rows),
+            3 | 5 => blur_down(b, a, width, rows),
+            _ => {
+                if let Some(stamp) = self.stamps.get_mut(spare) {
+                    if band == 0 {
+                        stamp.len = 0;
+                    }
+                    stamp.take(work, area, rows);
+                }
             }
         }
-        if self.weather != weather {
-            self.weather = weather;
-            if let Some(w) = weather {
-                self.sky.prepare(WEATHER, |c| draw_weather(c, w));
+        self.done += 1;
+        if self.done == PASSES * bands {
+            match job {
+                Job::Clock(_) => (self.clock, self.corner) = (spare, corner),
+                Job::Weather(_) => (self.sky, self.weather) = (spare, weather),
             }
+            self.job = None;
         }
+        true
     }
 
     /// Draw part `step` of [`STEPS`]: all of them make the picture.
     pub fn draw(&self, c: &mut Canvas<'_>, step: usize) {
         if self.corner.is_some() {
-            self.clock.stamp(c, CLOCK, step);
+            self.stamps.get(self.clock).into_iter().for_each(|s| s.stamp(c, CLOCK, step));
         }
         if self.weather.is_some() {
-            self.sky.stamp(c, WEATHER, step);
+            self.stamps.get(self.sky).into_iter().for_each(|s| s.stamp(c, WEATHER, step));
         }
     }
 }

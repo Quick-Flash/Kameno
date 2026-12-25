@@ -3,11 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! A video of the album, in the photos' place while it plays: their
-//! controls, and their swipes.
+//! controls, their swipes, and their clock and weather.
 
 use core::sync::atomic::Ordering::Relaxed;
 
 use embassy_time::Timer;
+use frame_ui::clock::{Face, STEPS};
 use frame_ui::screens::overlay::{self, Action};
 use frame_ui::touch::Event;
 use log::warn;
@@ -20,6 +21,9 @@ use crate::video::{Player, Poll};
 const CONTROLS_MS: u32 = 8_000;
 /// A finger that moves this far takes the video along.
 const DRAG: i32 = 16;
+
+/// More than a part of the clock takes to prepare.
+const SPARE_US: u64 = 5_000;
 
 /// Why the photos come back.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,7 +115,8 @@ impl Screen {
 
     /// Show the next picture when it is due, or wait a moment. Returns the
     /// screen to go to, if any.
-    pub async fn frame(&mut self, display: &mut Display, now_ms: u32) -> Option<Mode> {
+    /// `face`: the photos' clock and weather, too large to have twice.
+    pub async fn frame(&mut self, display: &mut Display, now_ms: u32, face: &mut Face) -> Option<Mode> {
         if self.controls_until.is_some_and(|until| until.wrapping_sub(now_ms) as i32 <= 0) {
             self.controls_until = None;
         }
@@ -138,9 +143,21 @@ impl Screen {
             return None;
         }
         player.draw(display.back_buffer_in_blocks());
+        let mut fb = display.back_buffer();
+        let canvas = &mut super::canvas(&mut fb);
         if self.controls_until.is_some() {
-            let mut fb = display.back_buffer();
-            self.controls(|model| overlay::draw(&mut super::canvas(&mut fb), model));
+            self.controls(|model| overlay::draw(canvas, model));
+        } else {
+            for step in 0..STEPS {
+                face.draw(canvas, step);
+                embassy_futures::yield_now().await;
+            }
+            // The next minute's clock, in the time left until the picture
+            // is due: all at once, it would hold up a few pictures.
+            let (corner, weather) = (crate::clock::on_photos(), crate::weather::on_photos());
+            while face.advance(corner, weather) && platform::now_us() + SPARE_US < due {
+                embassy_futures::yield_now().await;
+            }
         }
         Timer::at(embassy_time::Instant::from_micros(due)).await;
         super::present(display).await;

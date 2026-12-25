@@ -112,8 +112,8 @@ publish such a build.
 
 ## Clock
 
-Settings, "Clock on photos" shows the time and date over the slideshow, in
-the time zone chosen there (US zones and UTC). The frame asks
+Settings, "Clock on photos" shows the time and date over the slideshow and
+its videos, in the time zone chosen there (US zones and UTC). The frame asks
 `pool.ntp.org` over the home Wi-Fi at start and every 12 hours; on its own
 network it has no time and shows no clock.
 
@@ -123,7 +123,7 @@ Settings, "Weather on photos": Off or On, and Place to type a town or ZIP
 code (or set
 `weather_place` with `protocol_ping.py TARGET settings weather_place=...`).
 A picture of the sky, the temperature (Fahrenheit) and today's high and low
-then show in the lower right corner. When rain, snow or a storm is due in the
+then show in the lower right corner, on videos too. When rain, snow or a storm is due in the
 next 12 hours, its picture and the hour it starts show too. All is
 renewed every 15 minutes from [Open-Meteo](https://open-meteo.com), over plain
 HTTP: the place goes to them unencrypted, and nothing is sent while no place is

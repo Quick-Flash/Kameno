@@ -374,7 +374,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Game => game.frame(&mut display).await,
             Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
             Mode::Groups(_) => groups.frame(&mut display, &mut dirty, &mut recipes).await,
-            Mode::Video => mode = video.frame(&mut display, now_ms).await.unwrap_or(mode),
+            Mode::Video => mode = video.frame(&mut display, now_ms, &mut photos.clock_face).await.unwrap_or(mode),
             // Never in front: `sleep::run` returns to Home.
             Mode::Sleep => mode = Mode::Home,
             Mode::Photo => {

@@ -1313,3 +1313,7 @@ and 59.7.
   out of memory after about 100 s: each collected table kept its storage for
   the next one in its slot. A slot now keeps at most 16 values. Peak in the
   same race: 22 MB before, 4.9 MB now.
+- The clock and the weather over videos too: 4.7 ms for each picture. Making
+  a new minute's clock took up to 127 ms at once, which held up three
+  pictures; it now takes 46 ms, in parts of 2 ms while a video waits for its
+  next picture. No picture late in 40 s with a new clock every 5 s.
