@@ -79,6 +79,40 @@ jobs:
       - name: Host tests
         run: cargo test --locked --no-default-features
 
+  windows:
+    needs: companion
+    if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: p4/companion
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      # The app compares this with build.json on Pages, to offer its update.
+      - name: Build number
+        run: echo "KAMENO_BUILD=$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
+      - name: zgui
+        run: git clone --depth 1 --branch supren/android-wifi-ble https://github.com/Quick-Flash/zgui "$GITHUB_WORKSPACE/../zgui"
+      - name: Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: p4/companion
+      - name: Build Windows app
+        run: cargo build --release --locked --bin kameno-companion
+      - name: Publish Windows app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv target/release/kameno-companion.exe kameno-windows-x86_64.exe
+          gh release upload app kameno-windows-x86_64.exe --clobber
+
   # The app for Android and Linux, on the release "app": the files the page
   # p4/updater/app links to.
   app:
@@ -138,7 +172,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release view app > /dev/null 2>&1 || gh release create app --title "Kameno app" --prerelease \
-            --notes "The newest app for Android and Linux. How to install: https://quick-flash.github.io/Kameno/app/"
+            --notes "The newest app for Android, Linux and Windows. How to install: https://quick-flash.github.io/Kameno/app/"
           gh release upload app dist/* --clobber
           echo "sha256=$(sha256sum dist/kameno.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -206,7 +240,7 @@ jobs:
   # After the app: build.json tells phones that its update is there too. The
   # frame's goes out even if the app failed.
   pages:
-    needs: [release, app]
+    needs: [release, app, windows]
     if: ${{ !cancelled() && needs.release.outputs.released == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

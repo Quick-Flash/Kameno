@@ -24,18 +24,24 @@
 <p>Send photos, videos, games, music and recipes to your frame, and change its settings. <a href="https://youtu.be/0_JGtj_T5jg">Watch the tour</a> (2 minutes).</p>
 <a class="get" id="android" href="https://github.com/Quick-Flash/Kameno/releases/download/app/kameno.apk">Download for Android</a>
 <a class="get" id="linux" href="https://github.com/Quick-Flash/Kameno/releases/download/app/kameno-linux-x86_64.tar.gz">Download for Linux</a>
+<a class="get" id="windows" href="https://github.com/Quick-Flash/Kameno/releases/download/app/kameno-windows-x86_64.exe">Download for Windows</a>
 <h2>Android</h2>
 <ol>
   <li>Open the downloaded file.</li>
   <li>If Android asks, allow your browser to install apps, then go back and tap <b>Install</b>.</li>
   <li>Open Kameno on the same Wi-Fi as the frame.</li>
 </ol>
-<p class="dim">Android 10 or newer. There is no iPhone or Windows version.</p>
+<p class="dim">Android 10 or newer. There is no iPhone version.</p>
 <h2>Linux</h2>
 <p>Unpack the file and run <code>kameno-companion</code>. Needs a 64-bit PC; <code>ffmpeg</code> for videos.</p>
+<h2>Windows</h2>
+<p>Run <code>kameno-windows-x86_64.exe</code> on a 64-bit PC. Video conversion needs <code>ffmpeg</code> and <code>ffprobe</code> on your PATH.</p>
 <script>
 "use strict";
-document.getElementById(/Android/.test(navigator.userAgent) ? "linux" : "android").classList.add("other");
+const platform = /Android/.test(navigator.userAgent) ? "android" : /Windows/.test(navigator.userAgent) ? "windows" : "linux";
+for (const link of document.querySelectorAll(".get")) {
+  if (link.id !== platform) link.classList.add("other");
+}
 </script>
 </body>
 </html>
