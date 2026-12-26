@@ -544,6 +544,13 @@ impl Bus {
         self.left = left;
     }
 
+    /// A cycle that uses a register. The multiplier counts it too.
+    #[inline(always)]
+    fn took_cycle(&mut self, clocks: u32) {
+        self.left -= clocks as i32;
+        self.cycles = self.cycles.wrapping_add(1);
+    }
+
     fn is_chip_ready(&self) -> bool {
         !self.exact && self.chip.as_ref().is_some_and(|chip| chip.ready(self.master_clock()).is_some())
     }
@@ -583,14 +590,14 @@ impl Bus {
         self.take(left);
         let before = (self.inputs(), self.chip_left);
         self.open_bus = (address >> 8) as u8;
-        self.left -= clocks as i32;
+        self.took_cycle(clocks);
         self.open_bus = self.load_other(entry, address);
         let mut value = u32::from(self.open_bus);
         if wide {
             if self.left <= 0 {
                 self.due(clocks);
             }
-            self.left -= clocks as i32;
+            self.took_cycle(clocks);
             self.open_bus = self.load_other(entry, address + 1);
             value |= u32::from(self.open_bus) << 8;
         }
@@ -631,14 +638,14 @@ impl Bus {
         let before = (self.inputs(), self.chip_left);
         let [low, high, ..] = value.to_le_bytes();
         self.open_bus = low;
-        self.left -= clocks as i32;
+        self.took_cycle(clocks);
         self.store_other(entry, address, low);
         if wide {
             if self.left <= 0 {
                 self.due(clocks);
             }
             self.open_bus = high;
-            self.left -= clocks as i32;
+            self.took_cycle(clocks);
             self.store_other(entry, address + 1, high);
         }
         (0, self.go_on_after(before, is_chip))
@@ -1215,5 +1222,24 @@ mod tests {
         assert!(fast.0[19][0] >= 19 && fast.0[19][1] >= 19, "{:?}", fast.0);
         // A picture has about 45,000 cycles.
         assert!(fast.1 > 600_000 && slow.1 == 0, "{} and {} cycles were passed", fast.1, slow.1);
+    }
+
+    /// Donkey Kong Country reads the product as soon as it is there.
+    #[test]
+    fn products_are_there_after_8_cycles_with_fast_rom() {
+        // CLC, XCE, SEP #$20, LDA #1, STA $420D, JML $80800D, REP #$20.
+        let start = [0x18, 0xFB, 0xE2, 0x20, 0xA9, 1, 0x8D, 0x0D, 0x42, 0x5C, 0x0D, 0x80, 0x80, 0xC2, 0x20];
+        // LDA #$28FF, STA $4202, LDA $4216 twice, STA $10, BRA to the first.
+        let around = [0xA9, 0xFF, 0x28, 0x8D, 0x02, 0x42, 0xAD, 0x16, 0x42, 0xAD, 0x16, 0x42, 0x85, 0x10, 0x80, 0xF0];
+        let program = [&start[..], &around].concat();
+        let mut rom = rom(1 << 20, Map::LoRom, 0, 0);
+        rom[..program.len()].copy_from_slice(&program);
+        rom[0x7FFC..0x7FFE].copy_from_slice(&0x8000u16.to_le_bytes());
+        for off in [true, false] {
+            let mut console = Console::load(&rom).unwrap();
+            console.waits.off = off;
+            console.run_frame([0; 2], &mut Log::new());
+            assert_eq!(console.main_memory()[0x10..0x12], (0xFF * 0x28u16).to_le_bytes(), "single steps: {off}");
+        }
     }
 }
