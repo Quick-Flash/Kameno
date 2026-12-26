@@ -225,6 +225,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
+dependencies = [
+ "derive_arbitrary",
+]
+
+[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1014,6 +1023,17 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "derive_arbitrary"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "derive_more"
@@ -2049,8 +2069,9 @@ dependencies = [
  "kameno-settings-model",
  "ndk-sys",
  "pollster",
+ "rayon",
  "rfd",
- "rten",
+ "rten-gemm",
  "rten-tensor",
  "serde_json",
  "sha2",
@@ -2061,6 +2082,7 @@ dependencies = [
  "zgui-tokio",
  "zgui-ui",
  "zgui-ui-tokens",
+ "zip",
 ]
 
 [[package]]
@@ -3377,28 +3399,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rten"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68a8eceaf794b6a9cc37c59ea921031a51f527edce05293f72e795641556ca2c"
-dependencies = [
- "num_cpus",
- "rayon",
- "rten-base",
- "rten-gemm",
- "rten-onnx",
- "rten-parallel",
- "rten-shape-inference",
- "rten-simd",
- "rten-tensor",
- "rten-vecmath",
- "rustc-hash 2.1.3",
- "smallvec",
- "typeid",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "rten-base"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3418,12 +3418,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rten-onnx"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2603fd142215bc58c099f02950cb836d463282a3b51ef9b83ce3d8ba86e0b801"
-
-[[package]]
 name = "rten-parallel"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3431,16 +3425,6 @@ checksum = "fa535561ed1dc9e878aed0ff50280d588a4f91996873978c9f64532450386e08"
 dependencies = [
  "rayon",
  "rten-base",
-]
-
-[[package]]
-name = "rten-shape-inference"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47c5835450abda8a2d5a5c056ea323d8a49ee8cb069a500247ebf6ac467db84a"
-dependencies = [
- "rten-tensor",
- "smallvec",
 ]
 
 [[package]]
@@ -3460,16 +3444,6 @@ dependencies = [
  "rten-parallel",
  "smallvec",
  "typeid",
-]
-
-[[package]]
-name = "rten-vecmath"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37594106d3db45458fabb6f62c2b23b8591b2d3dc733cf7b3aded16c1626d802"
-dependencies = [
- "rten-base",
- "rten-simd",
 ]
 
 [[package]]
@@ -6504,6 +6478,19 @@ name = "zgui-wgsl"
 version = "0.1.0"
 dependencies = [
  "zgui-scene",
+]
+
+[[package]]
+name = "zip"
+version = "4.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
+dependencies = [
+ "arbitrary",
+ "crc32fast",
+ "flate2",
+ "indexmap",
+ "memchr",
 ]
 
 [[package]]

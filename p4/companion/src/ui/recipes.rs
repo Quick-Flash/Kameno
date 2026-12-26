@@ -4,8 +4,7 @@
 
 //! Recipes: what the frame has, with their pictures and tags; one opens to
 //! read it and add photos of the meal. New ones come from a link, pasted
-//! text or photos of a card or a page (checked line by line first), or are
-//! typed.
+//! text or photos of all sides of a card or a page, or are typed.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,13 +17,15 @@ use zgui::vocab::{Key, NamedKey};
 use zgui_ui::prelude::*;
 
 use super::library::title;
+use super::outbox::{self, OutboxProps};
 use super::parts::*;
 use super::platform::{self, Picked};
 use super::{State, icons, in_background};
 use crate::core::draft::{self, Draft};
 use crate::core::link::Link;
 use crate::core::recipe::{self, Recipe};
-use crate::core::{FileKind, Frame, http, photo, scan, sort, web};
+use crate::core::sort::{self, Choice, Unsure};
+use crate::core::{FileKind, Frame, http, photo, scan, web};
 
 const FOLDER: &str = "RECIPES";
 /// Longest side of a scan's preview, px: enough to read it by.
@@ -37,20 +38,12 @@ pub struct Waiting {
     jpeg: Arc<Vec<u8>>,
 }
 
-/// A photo a recipe was read from: a file, and its width over its height.
-#[derive(Clone, PartialEq)]
-struct Scan {
+/// A photo of one side of a recipe: itself, and a smaller one to show.
+#[derive(Clone)]
+struct Side {
+    photo: Arc<Picked>,
     file: String,
     ratio: f32,
-}
-
-/// A line read off a photo, to be checked.
-#[derive(Clone, PartialEq)]
-struct Line {
-    /// Which photo.
-    scan: usize,
-    row: scan::Row,
-    checked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -78,9 +71,14 @@ pub struct Recipes {
     fields: RwSignal<Recipe>,
     /// Pictures to send once the recipe is saved.
     waiting: RwSignal<Vec<Waiting>>,
-    /// The photos it is read from, and their lines while they are checked.
-    scans: RwSignal<Vec<Scan>>,
-    lines: RwSignal<Vec<Line>>,
+    /// The photos it is read from; whether they are still being taken, and
+    /// what is read off them at the moment.
+    sides: RwSignal<Vec<Side>>,
+    taking: RwSignal<bool>,
+    reading: RwSignal<Option<String>>,
+    scan_progress: RwSignal<(String, Option<f64>)>,
+    /// Lines of it that may be misread.
+    doubts: RwSignal<Vec<Unsure>>,
 }
 
 impl Recipes {
@@ -100,8 +98,11 @@ impl Recipes {
             editing: RwSignal::new(None),
             fields: RwSignal::new(Recipe::default()),
             waiting: RwSignal::new(Vec::new()),
-            scans: RwSignal::new(Vec::new()),
-            lines: RwSignal::new(Vec::new()),
+            sides: RwSignal::new(Vec::new()),
+            taking: RwSignal::new(false),
+            reading: RwSignal::new(None),
+            scan_progress: RwSignal::new((String::new(), None)),
+            doubts: RwSignal::new(Vec::new()),
         }
     }
 
@@ -118,13 +119,13 @@ impl Recipes {
     }
 
     pub fn deep(self) -> bool {
-        self.open.get().is_some() || self.editing.get().is_some() || self.lines.with(|l| !l.is_empty())
+        self.open.get().is_some() || self.editing.get().is_some() || self.taking.get()
     }
 
     /// One page back, if there is one.
     pub fn back(self) -> bool {
-        if self.lines.with_untracked(|l| !l.is_empty()) {
-            self.drop_scans();
+        if self.taking.get_untracked() {
+            self.stop_reading();
         } else if self.editing.get_untracked().is_some() {
             self.editing.set(None);
         } else if self.open.get_untracked().is_some() {
@@ -137,17 +138,29 @@ impl Recipes {
 
     /// Open the editor on `r`, the frame's file `name` ("" for a new one).
     fn edit(self, name: String, r: Recipe, waiting: Vec<Waiting>) {
+        self.drop_sides();
         self.waiting.set(waiting);
         self.fields.set(r);
         self.editing.set(Some(name));
     }
 
-    fn drop_scans(self) {
-        self.lines.set(Vec::new());
-        for scan in self.scans.get_untracked() {
-            let _ = std::fs::remove_file(scan.file);
+    fn drop_sides(self) {
+        self.taking.set(false);
+        self.doubts.set(Vec::new());
+        for side in self.sides.get_untracked() {
+            let _ = std::fs::remove_file(side.file);
         }
-        self.scans.set(Vec::new());
+        self.sides.set(Vec::new());
+    }
+
+    /// Leave the photos of a recipe, or only stop reading them.
+    fn stop_reading(self) {
+        if self.reading.get_untracked().is_some() {
+            READ.fetch_add(1, Ordering::Relaxed);
+            self.scan_progress.set(("Stopping...".into(), None));
+        } else {
+            self.drop_sides();
+        }
     }
 
     /// The pictures of `file`, in order.
@@ -245,54 +258,118 @@ pub fn import(s: State, text: String) {
     );
 }
 
-/// Read `photos` of a card or a page on this device, for checking.
-fn read_photos(s: State, photos: Vec<Picked>) {
+/// Bumped to stop reading photos.
+static READ: AtomicU64 = AtomicU64::new(0);
+
+/// `picked` are more sides of the recipe being photographed.
+fn add_sides(s: State, picked: Vec<Picked>) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let m = s.recipes;
     s.sending.set(true);
-    s.status.set("Reading the photo...".into());
-    let progress = ui();
+    s.status.set("Opening the photo...".into());
+    in_background(
+        move || {
+            let side = |photo: Picked| {
+                let small = photo::open(&photo.name, &photo.bytes)?.thumbnail(SCAN_SIDE, SCAN_SIDE).to_rgb8();
+                let file = platform::cache_dir().join(format!("kameno-scan-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+                small.save(&file).map_err(|e| e.to_string())?;
+                Ok(Side { photo: Arc::new(photo), file: file.to_string_lossy().into_owned(), ratio: small.width() as f32 / small.height() as f32 })
+            };
+            picked.into_iter().map(side).collect()
+        },
+        move |result: Result<Vec<Side>, String>| {
+            s.sending.set(false);
+            match result {
+                Ok(new) => {
+                    s.status.set(String::new());
+                    m.sides.update(|all| all.extend(new));
+                    m.taking.set(true);
+                }
+                Err(e) => s.status.set(e),
+            }
+        },
+    );
+}
+
+/// Read the photos taken, on this device, and open the editor on the recipe.
+fn read_sides(s: State) {
+    let m = s.recipes;
+    let photos: Vec<Arc<Picked>> = m.sides.get_untracked().into_iter().map(|side| side.photo).collect();
+    let run = READ.fetch_add(1, Ordering::Relaxed) + 1;
+    let several = photos.len() > 1;
+    s.sending.set(true);
+    s.status.set(String::new());
+    m.scan_progress.set(("Preparing reader...".into(), None));
+    m.reading.set(Some(String::new()));
+    let ui = ui();
     in_background(
         move || {
             let dir = platform::data_dir();
-            if !scan::ready(&dir) {
-                progress.post(move || s.status.set("Downloading the reader, this once...".into()));
-                let shown = std::cell::Cell::new(0);
-                scan::download(&dir, |part| {
-                    let percent = (part * 100.0) as u32;
-                    if shown.replace(percent) != percent {
-                        progress.post(move || s.progress.set(Some(part)));
+            let going = || READ.load(Ordering::Relaxed) == run;
+            // What it is at, how far (in whole percents), and the line it reads.
+            let last = std::cell::RefCell::new((String::new(), 0));
+            let show = |what: String, part: f64, line: Option<String>| {
+                let now = (what, (part * 100.0) as u32);
+                if line.is_none() && *last.borrow() == now {
+                    return going();
+                }
+                last.replace(now.clone());
+                ui.post(move || {
+                    if READ.load(Ordering::Relaxed) == run {
+                        m.scan_progress.set((now.0, Some(part * 100.0)));
+                        if let Some(line) = line {
+                            m.reading.set(Some(line));
+                        }
                     }
-                })?;
-                progress.post(move || {
-                    s.progress.set(None);
-                    s.status.set("Reading the photo...".into());
                 });
+                going()
+            };
+            if !scan::ready(&dir) {
+                scan::download(&dir, |part| show("Downloading the reader, this once...".into(), part, None))?;
             }
-            let (mut lines, mut scans) = (Vec::new(), Vec::new());
-            for (n, picked) in photos.iter().enumerate() {
-                let (rows, upright) = scan::read(&dir, &photo::open(&picked.name, &picked.bytes)?)?;
-                let rows = rows.into_iter().filter(|r| !r.text.trim().is_empty());
-                lines.extend(rows.map(|row| Line { scan: n, checked: row.unsure.is_empty(), row }));
-                let small = upright.thumbnail(SCAN_SIDE, SCAN_SIDE).to_rgb8();
-                let file = platform::cache_dir().join(format!("kameno-scan-{}-{}.png", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-                small.save(&file).map_err(|e| e.to_string())?;
-                scans.push(Scan { file: file.to_string_lossy().into_owned(), ratio: small.width() as f32 / small.height() as f32 });
+            if !show("Opening photos...".into(), 0.0, None) {
+                return Err("stopped".into());
             }
-            if lines.is_empty() {
-                return Err("No text found on the photo. Take it closer, in good light.".into());
-            }
-            Ok((lines, scans))
+            let photos = photos.iter().map(|p| photo::open(&p.name, &p.bytes)).collect::<Result<Vec<_>, _>>()?;
+            let which = |n: usize| if several { format!("Reading photo {} of {}...", n + 1, photos.len()) } else { "Reading the photo...".into() };
+            // Estimate the first 80% across photos. Retrying a rotation must
+            // not move the bar backwards. Sorting reports its own fraction.
+            let done = std::cell::Cell::new(0.0_f64);
+            let photo_progress = |n: usize, part: f64| {
+                done.set(done.get().max(0.8 * (n as f64 + part) / photos.len() as f64));
+                done.get()
+            };
+            // How many lines a photo has shows only at its end.
+            let lines = std::cell::Cell::new(0);
+            scan::read(&dir, &photos, |at| match at {
+                scan::Progress::Looking(n, part) => {
+                    // Not the last line of the photo before.
+                    let clear = (lines.replace(0) > 0).then(String::new);
+                    show(which(n), photo_progress(n, part * 0.4), clear)
+                }
+                scan::Progress::Reading(n, line) => {
+                    lines.set(lines.get() + 1);
+                    show(which(n), photo_progress(n, 1.0 - 0.6 * 0.93f64.powi(lines.get())), Some(line))
+                }
+                scan::Progress::Sorting(part) => show("Sorting recipe...".into(), 0.8 + 0.2 * part, Some(String::new())),
+            })
         },
-        move |result: Result<_, String>| {
+        move |result: Result<(Recipe, Vec<Unsure>), String>| {
             s.sending.set(false);
-            s.progress.set(None);
+            m.reading.set(None);
+            s.status.set(String::new());
+            // Stopped meanwhile: back to the photos.
+            if READ.load(Ordering::Relaxed) != run {
+                return;
+            }
             match result {
-                Ok((lines, scans)) => {
-                    s.status.set(String::new());
-                    m.drop_scans();
-                    m.scans.set(scans);
-                    m.lines.set(lines);
+                Ok((recipe, doubts)) => {
+                    // The photos stay, to compare with.
+                    let sides = m.sides.get_untracked();
+                    m.sides.set(Vec::new());
+                    m.edit(String::new(), recipe, Vec::new());
+                    m.sides.set(sides);
+                    m.doubts.set(doubts);
                 }
                 Err(e) => s.status.set(e),
             }
@@ -320,14 +397,16 @@ fn photos(s: State, camera: bool, then: Then) {
 fn add_pictures(s: State, picked: Vec<Picked>) {
     let m = s.recipes;
     let writing = m.editing.get_untracked().is_some();
-    let (Some(frame), Some(file)) = (s.frame.get_untracked(), m.open.get_untracked().or(writing.then(String::new))) else { return };
+    let target = if writing { None } else { s.frame.get_untracked().zip(m.open.get_untracked()) };
+    if !writing && target.is_none() { return; }
+    let refresh_frame = target.as_ref().map(|(frame, _)| *frame);
     let mut taken = m.pictures.get_untracked();
     s.sending.set(true);
     s.status.set(if writing { "Opening the photo..." } else { "Sending the photo..." }.into());
     in_background(
         move || {
             let made = picked.iter().map(made).collect::<Result<Vec<_>, _>>()?;
-            if !writing {
+            if let Some((frame, file)) = target {
                 for picture in &made {
                     taken.push(send_picture(frame, &file, &taken, picture)?);
                 }
@@ -345,7 +424,7 @@ fn add_pictures(s: State, picked: Vec<Picked>) {
                 }
                 Err(e) => s.status.set(e),
             }
-            if !writing {
+            if let Some(frame) = refresh_frame {
                 refresh(s, frame);
             }
         },
@@ -368,12 +447,33 @@ fn send_picture(frame: Frame, file: &str, taken: &[String], picture: &Waiting) -
 fn save_recipe(s: State, r: Recipe) {
     let m = s.recipes;
     let Some(old) = m.editing.get_untracked() else { return };
-    let Some(frame) = s.frame.get_untracked() else {
-        return s.status.set("Not connected to a frame yet. Your recipe waits here.".into());
-    };
     if r.title.is_empty() {
         return s.status.set("Give it a title first.".into());
     }
+    let Some(frame) = s.frame.get_untracked().filter(|_| s.online.get_untracked()) else {
+        let waiting = m.waiting.get_untracked();
+        s.sending.set(true);
+        in_background(
+            move || crate::core::pending::save(&outbox::root(), &r.file_name(), r.text().as_bytes(), waiting.iter().map(|p| p.jpeg.as_slice())),
+            move |result| {
+                s.sending.set(false);
+                match result {
+                    Ok(_) => {
+                        m.editing.set(None);
+                        m.drop_sides();
+                        for picture in m.waiting.get_untracked() {
+                            let _ = std::fs::remove_file(picture.file);
+                        }
+                        m.waiting.set(Vec::new());
+                        s.status.set(format!("Saved on this {}.", platform::DEVICE));
+                        outbox::reload(s);
+                    }
+                    Err(e) => s.status.set(e),
+                }
+            },
+        );
+        return;
+    };
     // Not over another recipe.
     let taken: Vec<String> = m.files.get_untracked().unwrap_or_default().into_iter().map(|t| t.to_ascii_lowercase()).collect();
     let base = r.file_name();
@@ -595,11 +695,11 @@ pub fn AddRecipeSheet() -> impl IntoView {
     });
     on_cleanup_local(move || drop(looking));
     let site = move || copied.get().and_then(|l| l.split('/').nth(2).map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default();
-    let read_it = RwSignal::new_local(if scan::ready(&platform::data_dir()) {
-        format!("Read on this {}, then you check it", platform::DEVICE)
-    } else {
-        format!("Read on this {}, then you check it. Downloads the reader once ({} MB)", platform::DEVICE, scan::DOWNLOAD_MB)
-    });
+    let begin = move |camera: bool| {
+        m.adding.set(false);
+        m.drop_sides();
+        photos(s, camera, add_sides);
+    };
     let paste = move |_: &mut EventCx<'_, events::Click>| {
         let given = m.pasted.get_untracked();
         if !given.trim().is_empty() {
@@ -630,10 +730,10 @@ pub fn AddRecipeSheet() -> impl IntoView {
                     }
                 }
                 if move || platform::CAMERA {
-                    OptionRow(icon = icons::CAM, colour = "green", title = "Photograph a card or book", text = read_it.get_untracked(), on:click = move |_| { m.adding.set(false); photos(s, true, read_photos) })
-                    OptionRow(icon = icons::PHOTO, colour = "mint", title = "Use photos of a card", text = "That you took before", on:click = move |_| { m.adding.set(false); photos(s, false, read_photos) })
+                    OptionRow(icon = icons::CAM, colour = "green", title = "Photograph a card or book", text = "Front, back and as many pages as it has", on:click = move |_| begin(true))
+                    OptionRow(icon = icons::PHOTO, colour = "mint", title = "Use photos of a card", text = "That you took before", on:click = move |_| begin(false))
                 } else {
-                    OptionRow(icon = icons::PHOTO, colour = "green", title = "Photos of a card or book", text = read_it.get_untracked(), on:click = move |_| { m.adding.set(false); photos(s, false, read_photos) })
+                    OptionRow(icon = icons::PHOTO, colour = "green", title = "Photos of a card or book", text = "Front, back and as many pages as it has", on:click = move |_| begin(false))
                 }
                 OptionRow(icon = icons::LINK, colour = "blue", title = "Paste a link or a recipe", text = "From almost any recipe site", on:click = move |_| { m.adding.set(false); m.pasted.set(String::new()); m.pasting.set(true) })
                 OptionRow(icon = icons::PEN, colour = "amber", title = "Write it yourself", text = "Title, photos, ingredients, steps", on:click = move |_| { m.adding.set(false); m.edit(String::new(), Recipe::default(), Vec::new()) })
@@ -826,6 +926,84 @@ impl Editor {
     }
 }
 
+/// A line being written that may have been misread off a photo.
+#[derive(Clone, Copy)]
+enum Line {
+    Title(RwSignal<String, LocalStorage>),
+    Row(Editor, bool, u32),
+}
+
+impl Line {
+    fn text(self) -> String {
+        match self {
+            Line::Title(title) => title.get(),
+            Line::Row(e, steps, id) => e.list(steps).with(|d| d.get(id).map(|r| format!("{} {}", r.amount, r.text).trim().to_string())).unwrap_or_default(),
+        }
+    }
+
+    fn set(self, text: &str) {
+        match self {
+            Line::Title(title) => title.set(text.into()),
+            Line::Row(e, steps, id) => {
+                let (amount, text) = if steps { ("", text) } else { draft::split_amount(text) };
+                e.list(steps).update(|d| if let Some(r) = d.get_mut(id) { (r.amount, r.text) = (amount.into(), text.into()) });
+            }
+        }
+    }
+
+    /// Its words in doubt: none once it is changed or settled.
+    fn doubts(self) -> Option<Vec<Choice>> {
+        let text = self.text();
+        State::current().recipes.doubts.with(|d| d.iter().find(|d| d.line == text).map(|d| d.words.clone()))
+    }
+
+    /// Take `other` for doubtful word `n`, or all as it is. It is settled with
+    /// its last word.
+    fn settle(self, other: Option<(usize, &str)>) {
+        let (doubts, text) = (State::current().recipes.doubts, self.text());
+        let Some(at) = doubts.with_untracked(|d| d.iter().position(|d| d.line == text)) else { return };
+        let mut line = doubts.with_untracked(|d| d[at].clone());
+        if let Some((n, other)) = other {
+            line.choose(n, other);
+            self.set(&line.line);
+        }
+        doubts.update(|d| if other.is_none() || line.words.is_empty() { d.remove(at); } else { d[at] = line });
+    }
+}
+
+/// Under a line that may be misread: what its doubtful words may be instead,
+/// to tap, and that it is right.
+#[component]
+fn Choices(line: Line) -> impl IntoView {
+    view! {
+        if move || line.doubts().is_some() {
+            column(class = "choices") {
+                for word in move || line.doubts().unwrap_or_default().into_iter().enumerate(), key = |w: &(usize, Choice)| w.clone() {
+                    WordChoices(line = line, n = word.0, word = word.1)
+                }
+                Tap(class = "chip right", on:click = move |_| line.settle(None)) { Icon(d = icons::CHECK, size = 18) text {"It's right"} }
+            }
+        }
+    }
+}
+
+#[component]
+fn WordChoices(line: Line, n: usize, word: Choice) -> impl IntoView {
+    let others = RwSignal::new_local(word.others);
+    view! {
+        row(class = "chips wrap") {
+            text(class = "doubted") {{format!("{}?", word.word)}}
+            for other in move || others.get(), key = |o: &String| o.clone() { OtherWord(line = line, n = n, word = other) }
+        }
+    }
+}
+
+#[component]
+fn OtherWord(line: Line, n: usize, word: String) -> impl IntoView {
+    let key = RwSignal::new_local(word.clone());
+    view! { Tap(class = "chip", on:click = move |_| line.settle(Some((n, &key.get_untracked())))) { text {{word}} } }
+}
+
 /// Put the cursor in `field` when row `id` was just made.
 fn type_here(e: Editor, steps: bool, id: u32, field: NodeRef) {
     let typing = RenderEffect::new(move |_| {
@@ -845,18 +1023,22 @@ fn IngredientRow(e: Editor, id: u32) -> impl IntoView {
     type_here(e, false, id, field);
     let amount = move || list.with(|d| d.get(id).map(|r| r.amount.clone())).unwrap_or_default();
     let text = Signal::derive_local(move || list.with(|d| d.get(id).map(|r| r.text.clone())).unwrap_or_default());
+    let line = Line::Row(e, false, id);
     let measure = move |_: &mut EventCx<'_, events::Click>| {
         list.update(|d| d.part_amount(id));
         e.measuring.set(Some(id));
         e.measure_open.set(true);
     };
     view! {
-        row(class = "ingredient") {
-            Tap(class = "amount", class:none = move || amount().is_empty(), label = "How much", on:click = measure) {
-                text {{move || Some(amount()).filter(|a| !a.is_empty()).unwrap_or_else(|| "How much?".into())}}
+        column(class = "ingredient-of", class:odd = move || line.doubts().is_some()) {
+            row(class = "ingredient") {
+                Tap(class = "amount", class:none = move || amount().is_empty(), label = "How much", on:click = measure) {
+                    text {{move || Some(amount()).filter(|a| !a.is_empty()).unwrap_or_else(|| "How much?".into())}}
+                }
+                Textarea(value = Binding::controlled(text, move |t: String| e.typed(false, id, &t)), label = "Ingredient", placeholder = "flour", node_ref = field, class = "input grow", on:key_down = move |ev| e.enter(false, id, ev))
+                Round(icon = icons::X, size = 18, class = "bare-round", label = "Remove this ingredient", on:click = move |_| list.update(|d| d.remove(id)))
             }
-            Textarea(value = Binding::controlled(text, move |t: String| e.typed(false, id, &t)), label = "Ingredient", placeholder = "flour", node_ref = field, class = "input grow", on:key_down = move |ev| e.enter(false, id, ev))
-            Round(icon = icons::X, size = 18, class = "bare-round", label = "Remove this ingredient", on:click = move |_| list.update(|d| d.remove(id)))
+            Choices(line = line)
         }
     }
 }
@@ -869,9 +1051,10 @@ fn StepCard(e: Editor, id: u32) -> impl IntoView {
     type_here(e, true, id, field);
     let text = Signal::derive_local(move || list.with(|d| d.get(id).map(|r| r.text.clone())).unwrap_or_default());
     let timer = move || draft::timer(&text.get());
+    let line = Line::Row(e, true, id);
     let stuck = move |up| Signal::derive_local(move || !list.with(|d| d.can_move(id, up)));
     view! {
-        column(class = "card stepcard") {
+        column(class = "card stepcard", class:odd = move || line.doubts().is_some()) {
             row(class = "row") {
                 box(class = "badge") { text {{move || list.with(|d| d.number(id)).to_string()}} }
                 if move || timer().is_some() {
@@ -883,6 +1066,7 @@ fn StepCard(e: Editor, id: u32) -> impl IntoView {
                 Round(icon = icons::TRASH, size = 20, class = "bare-round", label = "Remove this step", on:click = move |_| list.update(|d| d.remove(id)))
             }
             Textarea(value = Binding::controlled(text, move |t: String| e.typed(true, id, &t)), label = "What to do", placeholder = "Whisk the flour and eggs", node_ref = field, class = "input", on:key_down = move |ev| e.enter(true, id, ev))
+            Choices(line = line)
         }
     }
 }
@@ -1074,6 +1258,7 @@ fn EditPage() -> impl IntoView {
                     }
                     text(class = "field") {"What is it called?"}
                     Input(value = title, label = "Title", placeholder = "Fluffy pancakes", class = "input")
+                    Choices(line = Line::Title(title))
                     text(class = "field") {"Tags"}
                     row(class = "chips wrap") {
                         for tag in move || known(), key = |t: &String| t.clone() { TagChip(tag = tag, tags = tags) }
@@ -1086,12 +1271,14 @@ fn EditPage() -> impl IntoView {
             }
             if move || page.get() == Page::Ingredients {
                 column(class = "body") {
+                    Sources(e = e, steps = false)
                     Rows(e = e, steps = false)
                     box(class = "gap low")
                 }
             }
             if move || page.get() == Page::Steps {
                 column(class = "body") {
+                    Sources(e = e, steps = true)
                     Rows(e = e, steps = true)
                     row(class = "row dim") {
                         Icon(d = icons::TIMER, size = 20)
@@ -1102,7 +1289,7 @@ fn EditPage() -> impl IntoView {
             }
             box(class = "foot") {
                 Tap(class = "main", disabled = busy, on:click = next) {
-                    text {{move || match page.get() { Page::Dish => "Next: ingredients", Page::Ingredients => "Next: steps", Page::Steps => "Save recipe" }}}
+                    text {{move || match page.get() { Page::Dish => "Next: ingredients", Page::Ingredients => "Next: steps", Page::Steps if !s.online.get() => "Save for later", Page::Steps => "Save recipe" }}}
                 }
             }
             MeasureSheet(e = e)
@@ -1110,97 +1297,125 @@ fn EditPage() -> impl IntoView {
     }
 }
 
-/// A line of the card, in words: those that may be misread are marked.
+/// One side of the recipe among the photos taken: which it is, and ways to
+/// move it forward and to leave it out.
 #[component]
-fn CheckLine(at: usize, chosen: RwSignal<usize, LocalStorage>) -> impl IntoView {
+fn SideCard(file: String) -> impl IntoView {
     let m = State::current().recipes;
-    let line = move || m.lines.with(|all| all.get(at).cloned());
-    let words = move || {
-        line().map(|l| {
-            l.row.text.split_whitespace().map(|w| (w.to_string(), !l.checked && l.row.unsure.iter().any(|u| u.trim_matches(|c: char| !c.is_alphanumeric()) == w.trim_matches(|c: char| !c.is_alphanumeric())))).enumerate().collect::<Vec<_>>()
-        }).unwrap_or_default()
+    let key = RwSignal::new_local(file.clone());
+    let at = move || m.sides.with(|all| key.with(|k| all.iter().position(|side| side.file == *k))).unwrap_or(0);
+    let forward = move |_: &mut EventCx<'_, events::Click>| {
+        let n = at();
+        if n > 0 {
+            m.sides.update(|all| all.swap(n, n - 1));
+        }
+    };
+    let remove = move |_: &mut EventCx<'_, events::Click>| {
+        let file = key.get_untracked();
+        let _ = std::fs::remove_file(&file);
+        m.sides.update(|all| all.retain(|side| side.file != file));
+        if m.sides.with_untracked(Vec::is_empty) {
+            m.drop_sides();
+        }
     };
     view! {
-        Tap(class = "line", class:on = move || chosen.get() == at, on:click = move |_| chosen.set(at)) {
-            for word in move || words(), key = |w: &(usize, (String, bool))| w.clone() {
-                text(class = "word", class:odd = word.1.1) {{word.1.0.clone()}}
+        box(class = "side") {
+            image(class = "fill", src = file)
+            box(class = "badge") { text {{move || (at() + 1).to_string()}} }
+            if move || m.reading.get().is_none() {
+                Tap(class = "unpin", label = "Leave this photo out", on:click = remove) { Icon(d = icons::X, size = 18) }
+                if move || at() > 0 {
+                    Tap(class = "unpin low", label = "Move this photo forward", on:click = forward) { Icon(d = icons::BACK, size = 18) }
+                }
             }
         }
     }
 }
 
-/// What was read off a photo, line by line next to it.
+/// The photos of a recipe while they are taken, and while they are read.
 #[component]
-fn CheckPage() -> impl IntoView {
+fn SidesPage() -> impl IntoView {
     let s = State::current();
     let m = s.recipes;
-    let count = move || m.lines.with(Vec::len);
-    let chosen = RwSignal::new_local(m.lines.with_untracked(|all| all.iter().position(|l| !l.checked).unwrap_or(0)));
-    let line = move || m.lines.with(|all| all.get(chosen.get()).cloned());
-    let text = Signal::derive_local(move || line().map(|l| l.row.text).unwrap_or_default());
-    let typed = move |text: String| m.lines.update(|all| if let Some(l) = all.get_mut(chosen.get_untracked()) {
-        l.row.text = text;
-        l.checked = true;
-    });
-    // Right as it is: on to the next one in doubt.
-    let fine = move |_: &mut EventCx<'_, events::Click>| {
-        m.lines.update(|all| if let Some(l) = all.get_mut(chosen.get_untracked()) { l.checked = true });
-        let from = chosen.get_untracked();
-        let next = m.lines.with_untracked(|all| (from + 1..all.len()).chain(0..from).find(|&i| !all[i].checked));
-        chosen.set(next.unwrap_or((from + 1).min(count().saturating_sub(1))));
-    };
-    let remove = move |_: &mut EventCx<'_, events::Click>| {
-        if count() < 2 { return }
-        m.lines.update(|all| { all.remove(chosen.get_untracked()); });
-        chosen.update(|c| *c = (*c).min(count() - 1));
-    };
-    let scan = move || line().and_then(|l| m.scans.with(|all| all.get(l.scan).cloned()));
-    // The photo across the strip, moved so the line is in its middle. The
-    // strip is 0.28 of its width high (style.css).
-    let place = move || {
-        let l = line()?;
-        let middle = (l.row.top + l.row.bottom) / 2.0;
-        Some(format!("{:.2}%", 50.0 - middle / scan()?.ratio / 0.28 * 100.0))
-    };
-    let mark = move |part: fn(&scan::Row) -> f32| line().map(|l| part(&l.row));
-    let left = move || match m.lines.with(|all| all.iter().filter(|l| !l.checked).count()) {
-        0 => "All checked".to_string(),
-        n => format!("{n} to check"),
-    };
-    let next = move |_: &mut EventCx<'_, events::Click>| {
-        let text = m.lines.with_untracked(|all| all.iter().map(|l| format!("{}\n", l.row.text)).collect::<String>());
-        m.drop_scans();
-        m.edit(String::new(), sort::sort(&text, true), Vec::new());
-    };
+    let busy = Signal::derive_local(move || s.sending.get());
+    let reading = move || m.reading.get().is_some();
+    let ready = RwSignal::new_local(scan::ready(&platform::data_dir()));
+    let line = move || m.reading.get().unwrap_or_default();
     view! {
         column(class = "page over") {
             row(class = "top") {
-                Round(icon = icons::BACK, label = "Do not use it", on:click = move |_| m.drop_scans())
-                text(class = "title grow") {"Check it"}
-                Tap(class = "main short", on:click = next) { text {"Next"} }
-            }
-            column(class = "looking") {
-                box(class = "scan") {
-                    box(class = "scanned", style:top = place, style:aspect-ratio = move || scan().map(|sc| sc.ratio.to_string())) {
-                        image(class = "fill", src = move || scan().map(|sc| sc.file))
-                        box(class = "mark", style:top = move || mark(|r| r.top).map(|v| format!("{:.2}%", v * 100.0)), style:height = move || mark(|r| r.bottom - r.top).map(|v| format!("{:.2}%", v * 100.0)))
-                    }
-                }
-                Input(value = Binding::controlled(text, typed), label = "This line", class = "input")
-                row(class = "row two") {
-                    Tap(class = "quiet", on:click = remove) { text {"Leave it out"} }
-                    Tap(class = "main", on:click = fine) { text {"It is right"} }
-                }
+                Round(icon = icons::BACK, label = "Do not use these photos", on:click = move |_| m.stop_reading())
+                text(class = "title grow") {{move || if reading() { "Reading it" } else { "All of it?" }}}
             }
             column(class = "body") {
-                row(class = "row") {
-                    text(class = "h2 grow") {"What it says"}
-                    text(class = "warn") {{left}}
+                row(class = "sides") {
+                    for file in move || m.sides.with(|all| all.iter().map(|side| side.file.clone()).collect::<Vec<_>>()), key = |f: &String| f.clone() { SideCard(file = file) }
                 }
-                column(class = "card list") {
-                    for at in move || (0..count()).collect::<Vec<_>>(), key = |n: &usize| *n { CheckLine(at = at, chosen = chosen) }
+                if move || reading() {
+                    text(class = "readline") {{line}}
+                } else {
+                    text(class = "dim") {"Add the back and every other page, in the order to read them. It becomes one recipe."}
+                    if move || !ready.get() {
+                        column(class = "card") {
+                            text(class = "strong") {"Needs a download, this once"}
+                            text(class = "dim") {{format!("The reader is {:.1} GB: best on Wi-Fi. After that it needs no internet, and your photos never leave this {}.", scan::DOWNLOAD_GB, platform::DEVICE)}}
+                        }
+                    }
                 }
                 box(class = "gap low")
+            }
+            column(class = "foot") {
+                if move || reading() {
+                    text(class = "strong") {{move || {
+                        let (stage, percent) = m.scan_progress.get();
+                        match percent {
+                            Some(value) => format!("{stage}  {}%", value as u32),
+                            None => stage,
+                        }
+                    }}}
+                    Progress(value = Signal::derive_local(move || m.scan_progress.with(|p| p.1)), label = "Recipe progress")
+                    Tap(class = "quiet", on:click = move |_| m.stop_reading()) { text {"Stop"} }
+                } else {
+                    row(class = "row two") {
+                        if move || platform::CAMERA {
+                            Tap(class = "quiet", disabled = busy, on:click = move |_| photos(s, true, add_sides)) { Icon(d = icons::CAM) text {"Another side"} }
+                        }
+                        Tap(class = "quiet", disabled = busy, on:click = move |_| photos(s, false, add_sides)) { Icon(d = icons::PHOTO) text {{if platform::CAMERA { "From gallery" } else { "Another side" }}} }
+                    }
+                    Tap(class = "main", disabled = busy, on:click = move |_| read_sides(s)) { text {{move || if ready.get() { "Make the recipe" } else { "Download and make the recipe" }}} }
+                }
+            }
+        }
+    }
+}
+
+/// In the editor, the photos the recipe was read from, to compare with.
+#[component]
+fn Sources(e: Editor, steps: bool) -> impl IntoView {
+    let m = State::current().recipes;
+    let shown = RwSignal::new_local(false);
+    let left = move || m.doubts.with(|d| d.iter().filter(|d| e.list(steps).with(|l| l.lines().contains(&d.line))).count());
+    let says = move || match left() {
+        0 => "Read from your photo".to_string(),
+        1 => "1 line to compare with your photo".into(),
+        n => format!("{n} lines to compare with your photo"),
+    };
+    let sides = move || m.sides.with(|all| all.iter().map(|side| (side.file.clone(), side.ratio.to_string())).collect::<Vec<_>>());
+    view! {
+        if move || m.sides.with(|all| !all.is_empty()) {
+            column(class = "card sources") {
+                Tap(class = "row", on:click = move |_| shown.update(|v| *v = !*v)) {
+                    Icon(d = icons::PHOTO, size = 22)
+                    text(class = "strong grow", class:warn = move || left() > 0) {{says}}
+                    text(class = "link") {{move || if shown.get() { "Hide" } else { "Show" }}}
+                }
+                if move || shown.get() {
+                    column(class = "source") {
+                        for side in move || sides(), key = |side: &(String, String)| side.0.clone() {
+                            box(class = "paper", style:aspect-ratio = side.1.clone()) { image(class = "fill", src = side.0.clone()) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1243,6 +1458,7 @@ pub fn RecipesPage() -> impl IntoView {
                 }
             }
             column(class = "body") {
+                Outbox(kind = FileKind::Recipe)
                 if move || m.search.get().is_some() {
                     SearchField(search = m.search)
                 }
@@ -1278,13 +1494,13 @@ fn FilterChip(tag: String) -> impl IntoView {
 }
 
 /// The pages of one recipe, over whatever tab is open: the one opened, the
-/// editor, and the lines to check.
+/// editor, and the photos to read one from.
 #[component]
 pub fn RecipePages() -> impl IntoView {
     let m = State::current().recipes;
     view! {
         if move || m.open.get().is_some() { RecipePage() }
         if move || m.editing.get().is_some() { EditPage() }
-        if move || m.lines.with(|l| !l.is_empty()) { CheckPage() }
+        if move || m.taking.get() { SidesPage() }
     }
 }

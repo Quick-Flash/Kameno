@@ -17,7 +17,7 @@ use super::parts::*;
 use super::platform::{self, Picked};
 use super::{State, icons, in_background};
 use crate::core::link::{FileInfo, Link};
-use crate::core::{FileKind, Frame, http, list};
+use crate::core::{FileKind, Frame, http, list, rom};
 
 /// What a library holds, and its words.
 pub struct Spec {
@@ -47,8 +47,8 @@ pub const GAMES: Spec = Spec {
     kind: FileKind::Rom,
     mime: "*/*",
     ext: list::GROUP,
-    limit: |name| if extension(name) == "gba" { 32 } else { 8 },
-    wrong_kind: "not a Game Boy, NES or GBA ROM, or a PICO-8 cart",
+    limit: rom::limit,
+    wrong_kind: "choose a ROM, PICO-8 cart or ZIP of games",
     heading: "Games",
     one: "game",
     many: "games",
@@ -56,7 +56,7 @@ pub const GAMES: Spec = Spec {
     groups: "Groups",
     new: "New group",
     example: "Co-op, Mario, racing",
-    empty: "No games yet. Add Game Boy, NES and GBA ROMs, or PICO-8 carts.",
+    empty: "No games yet. Add Game Boy, NES, GBA and SNES ROMs or PICO-8 carts, individually or in ZIP files.",
 };
 
 pub const MUSIC: Spec = Spec {
@@ -177,6 +177,7 @@ fn console(name: &str) -> &'static str {
         "gb" | "gbc" => "Game Boy",
         "gba" => "GBA",
         "nes" => "NES",
+        "sfc" | "smc" => "SNES",
         "p8" | "png" => "PICO-8",
         _ => "",
     }
@@ -302,33 +303,38 @@ fn send(s: State, m: Library, frame: Frame, files: Vec<Picked>) {
         let mut failures = Vec::new();
         let mut names = Vec::new();
         for (n, file) in files.into_iter().enumerate() {
-            let name = file.name;
-            ui.post({
-                let title = title(&name);
-                move || s.status.set(format!("Sending {title}..."))
-            });
-            let progress_ui = ui.clone();
-            let size = file.bytes.len().max(1) as f64;
-            let mut last = 0;
-            let result = check(spec, &name, &file.bytes).and_then(|()| {
-                let reply = http::upload(frame.http(), &folder, &name, &file.bytes, move |done| {
-                    let part = (n as f64 + done as f64 / size) / total as f64;
+            let mut send_one = |name: &str, bytes: &[u8], index: usize, count: usize| {
+                check(spec, name, bytes)?;
+                let title = title(name);
+                ui.post(move || s.status.set(format!("Sending {title}...")));
+                let progress_ui = ui.clone();
+                let size = bytes.len().max(1) as f64;
+                let mut last = 0;
+                let reply = http::upload(frame.http(), &folder, name, bytes, move |done| {
+                    let item = (index as f64 + done as f64 / size) / count as f64;
+                    let part = (n as f64 + item) / total as f64;
                     let percent = (part * 100.0) as u32;
                     if percent != last {
                         last = percent;
                         progress_ui.post(move || s.progress.set(Some(part)));
                     }
                 })?;
-                if reply.ok() { Ok(()) } else { Err(reply.body) }
-            });
-            match result {
-                Ok(()) => {
-                    if is_cart(&name) {
-                        let _ = keep_cover(&name, &file.bytes);
-                    }
-                    names.push(name);
+                if !reply.ok() {
+                    return Err(reply.body);
                 }
-                Err(e) => failures.push(format!("{name}: {e}")),
+                if is_cart(name) {
+                    let _ = keep_cover(name, bytes);
+                }
+                names.push(name.to_owned());
+                Ok(())
+            };
+            let result = if spec.kind == FileKind::Rom && rom::is_zip(&file.name) {
+                rom::unpack(&file.bytes, send_one)
+            } else {
+                send_one(&file.name, &file.bytes, 0, 1)
+            };
+            if let Err(e) = result {
+                failures.push(format!("{}: {e}", file.name));
             }
         }
         let put = groups::sent(frame, spec.folder, spec.ext, into.as_ref(), &names);

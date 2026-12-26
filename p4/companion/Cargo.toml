@@ -32,13 +32,16 @@ frame-video = { path = "../rust/frame-video" }
 app-image = { path = "../rust/app-image" }
 frame-beacon = { path = "../rust/frame-beacon" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2"] }
 tracing = { version = "0.1.44", optional = true }
 tracing-subscriber = { version = "0.3", optional = true }
 serde_json = "1.0"
 sha2 = "0.10"
-# Reading a photographed recipe on the device.
-rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+# Reading a photographed recipe on the device (core/ai): products of whole
+# numbers are its own, these are for the others.
+rten-gemm = "0.28"
 rten-tensor = "0.28"
+rayon = "1.10"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 
 [features]

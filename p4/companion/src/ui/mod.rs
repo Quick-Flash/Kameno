@@ -14,6 +14,7 @@ pub mod installer;
 mod library;
 mod look;
 mod parts;
+mod outbox;
 mod photos;
 pub mod platform;
 mod recipes;
@@ -95,6 +96,7 @@ pub struct State {
     status: RwSignal<String>,
     /// 0..=1 while something takes long.
     progress: RwSignal<Option<f64>>,
+    pending: RwSignal<Vec<String>>,
     /// What the frame does; `None` when its firmware cannot tell.
     now: RwSignal<Option<http::Now>>,
     settings: RwSignal<Option<Settings>>,
@@ -138,6 +140,7 @@ impl State {
             sending: RwSignal::new(false),
             status: RwSignal::new(String::new()),
             progress: RwSignal::new(None),
+            pending: RwSignal::new(crate::core::pending::list(&outbox::root()).unwrap_or_default()),
             now: RwSignal::new(None),
             settings: RwSignal::new(None),
             photos: photos::Photos::new(),

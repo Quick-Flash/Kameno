@@ -7,14 +7,17 @@
 //! preparation, the same update checks the frame runs, and fetching the
 //! newest published build.
 
+pub mod ai;
 pub mod draft;
 pub mod find;
 pub mod firmware;
 pub mod http;
 pub mod link;
 pub mod list;
+pub mod pending;
 pub mod photo;
 pub mod recipe;
+pub mod rom;
 pub mod scan;
 pub mod sort;
 pub mod update;
@@ -58,7 +61,7 @@ impl Frame {
 pub enum FileKind {
     /// Any image the app can decode; sent as a JPEG.
     Photo,
-    /// Game Boy, NES or GBA ROM, or PICO-8 cart, sent as is.
+    /// Game Boy, NES, GBA or SNES ROM, or PICO-8 cart, sent as is.
     Rom,
     /// A signed Kameno update (`kameno-update.bin`).
     Firmware,
@@ -79,7 +82,7 @@ impl FileKind {
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
         match ext.as_str() {
             "jpg" | "jpeg" | "png" | "webp" | "gif" => Some(FileKind::Photo),
-            "gb" | "gbc" | "nes" | "gba" | "p8" => Some(FileKind::Rom),
+            "gb" | "gbc" | "nes" | "gba" | "sfc" | "smc" | "p8" => Some(FileKind::Rom),
             "bin" => Some(FileKind::Firmware),
             "mp3" => Some(FileKind::Music),
             "txt" => Some(FileKind::Recipe),

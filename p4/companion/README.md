@@ -20,11 +20,17 @@ frame:
   second (`core/video`). A phone uses its own decoders; a computer needs
   `ffmpeg` and `ffprobe` on the `PATH`.
 - **Music** and **Games:** play one on the frame, and sort them into playlists
-  and groups; one can be in several.
-- **Recipes:** from a link, pasted text, or photos of a card or a book page
-  (handwritten too), checked line by line before saving. Photos are read on the
-  device; the reader (86 MB) is downloaded the first time. Photos of the meal
-  go with it. On a phone, share a page from the browser to the app. The parts of
+  and groups; one can be in several. Games accepts Game Boy, NES, GBA,
+  SNES (`.sfc`, `.smc`) and PICO-8 files, individually or in ZIPs. The app,
+  CLI and frame upload page unpack stored or Deflate ZIPs locally and send
+  each game separately. Folder names and unrelated files are skipped.
+  Use distinct filenames within each archive.
+- **Recipes:** from a link, pasted text, or photos of a card or book pages
+  (handwritten too): front, back and every page become one recipe, without
+  page numbers, ads and stories. Lines that may be misread are marked in the
+  editor, with other readings of the word to tap and the photos to compare. Photos are read on the device; the reader
+  (1.9 GB, up to 1.4 GB of memory) is downloaded the first time. Photos of the
+  meal go with it. On a phone, share a page from the browser to the app. The parts of
   a dish (dough, filling, frosting) stay apart.
 - **Settings:** the frame's settings over the Supren protocol (TCP 5155), using
   the same schema model as `supren-gui` (`kameno-settings-model`), its Wi-Fi,
@@ -53,6 +59,18 @@ with Vulkan. This builds it and adds "Kameno" to the app menu:
 p4/companion/install-desktop.sh
 ```
 
+## Save for later
+
+While disconnected, use **Add** in Photos, fit the picture, then choose
+**Save for later**. In Recipes, **Save** keeps the recipe and attached meal
+photos on this device. Saved items survive app restarts. Photos are stored
+as fitted JPEGs. Keep originals separately for future cropping.
+
+After connecting, open Photos or Recipes and tap **Send to frame** to send
+all saved items in that tab. Each local copy is removed after the frame
+confirms its files. If sending stops, reconnect and tap again. Saved photos
+go into the main collection and can be added to albums afterwards.
+
 ## Build for Android
 
 Needs Android SDK Platform 35, Build-Tools 35.0.0, NDK 28.2 (in
@@ -78,3 +96,12 @@ cargo run --no-default-features --example frame-cli -- prepare ~/Pictures/trip o
 
 Firmware updates only install when signed with the key the app and the
 frame were built with (`app-image/src/update_key.rs`).
+
+## Recipe photo benchmark
+
+From `p4/companion`, run `python3 examples/bench-recipes.py` with ImageMagick
+7 and DejaVu fonts installed. Five synthetic photos cover two printed recipes.
+Each run checks complete recipe text and reports elapsed time per photo,
+including model loading. First run downloads about 1.93 GB to the system
+temporary directory before timing starts. Repeat with cached models and
+sorter prompt for comparable timings. These cases do not measure handwriting.

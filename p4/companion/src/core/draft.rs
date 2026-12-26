@@ -222,8 +222,9 @@ pub const UNITS: [(&str, &str); 14] = [
     ("ml", "ml"), ("l", "l"), ("pinch", "pinches"), ("clove", "cloves"), ("can", "cans"), ("stick", "sticks"), ("slice", "slices"),
 ];
 
-/// More words for units, as recipes have them.
-const WORDS: &str = "teaspoon teaspoons tablespoon tablespoons ounce ounces pound pounds lbs gram grams kilogram kilograms milliliter milliliters liter liters litre litres pint pints quart quarts package packages pkg jar jars bottle bottles dash dashes handful handfuls bunch bunches head heads piece pieces sprig sprigs";
+/// More words for units, as recipes and cards ("1 c flour, 2 T oil") have
+/// them.
+const WORDS: &str = "c t teaspoon teaspoons tablespoon tablespoons ounce ounces pound pounds lbs gram grams kilogram kilograms milliliter milliliters liter liters litre litres pint pints quart quarts package packages pkg jar jars bottle bottles dash dashes handful handfuls bunch bunches head heads piece pieces sprig sprigs";
 
 fn is_unit(word: &str) -> bool {
     let word = word.trim_end_matches('.');

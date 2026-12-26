@@ -25,6 +25,7 @@ use zgui_ui::prelude::*;
 
 use super::groups::{self, Groups, MemberChipsProps};
 use super::home::{FrameViewProps, do_now};
+use super::outbox::{self, OutboxProps};
 use super::parts::*;
 use super::platform::{self, Picked, PickedVideo};
 use super::{State, icons, in_background};
@@ -366,7 +367,7 @@ fn placement(shown: &Shown, crop: &photo::Crop) -> (f32, f32, f32, f32) {
 }
 
 /// Render and send every photo in the strip as placed; the sent ones leave it.
-fn send_all(s: State, p: Photos, frame: Frame) {
+fn send_all(s: State, p: Photos, frame: Option<Frame>) {
     keep_edits(p);
     let items = p.items.get_untracked();
     if items.is_empty() {
@@ -377,7 +378,8 @@ fn send_all(s: State, p: Photos, frame: Frame) {
     let total = items.len();
     s.sending.set(true);
     s.progress.set(Some(0.0));
-    s.status.set(format!("Sending 1 of {total}..."));
+    let action = if frame.is_some() { "Sending" } else { "Saving" };
+    s.status.set(format!("{action} 1 of {total}..."));
     p.items.update(|items| items.iter_mut().for_each(|i| i.error = None));
     let ui = ui();
     std::thread::spawn(move || {
@@ -400,14 +402,19 @@ fn send_all(s: State, p: Photos, frame: Frame) {
                     }),
                 }
                 if n + 1 < total {
-                    s.status.set(format!("Sending {} of {total}...", n + 2));
+                    s.status.set(format!("{action} {} of {total}...", n + 2));
                 }
             });
         }
-        let put = groups::sent(frame, FOLDER, list::ALBUM, into.as_ref(), &names);
+        let put = frame.map(|f| groups::sent(f, FOLDER, list::ALBUM, into.as_ref(), &names)).unwrap_or_default();
         ui.post(move || {
             s.sending.set(false);
             s.progress.set(None);
+            let Some(frame) = frame else {
+                s.status.set(format!("Saved {} of {total} on this {}.", names.len(), platform::DEVICE));
+                outbox::reload(s);
+                return;
+            };
             s.status.set(match (names.len(), total - names.len()) {
                 (1, 0) => format!("Sent the photo.{put}"),
                 (n, 0) => format!("Sent {n} photos.{put}"),
@@ -420,7 +427,7 @@ fn send_all(s: State, p: Photos, frame: Frame) {
 
 /// Render, encode and upload one photo into `folder`; keep a thumbnail of what the frame
 /// got. Returns its name there.
-fn send_one(frame: Frame, folder: &str, item: &Item, progress: impl Fn(f64) + 'static) -> Result<String, String> {
+fn send_one(frame: Option<Frame>, folder: &str, item: &Item, progress: impl Fn(f64) + 'static) -> Result<String, String> {
     let picked = &item.picked;
     let full = match CURRENT.lock().ok().and_then(|c| c.as_ref().filter(|c| c.id == item.id).map(|c| Arc::clone(&c.full))) {
         Some(full) => full,
@@ -429,6 +436,11 @@ fn send_one(frame: Frame, folder: &str, item: &Item, progress: impl Fn(f64) + 's
     let crop = item.crop.unwrap_or_else(|| photo::Crop::auto(full.width(), full.height()));
     let picture = photo::render(&full, &crop);
     let (send_name, jpeg) = photo::encode(&picked.name, &picture)?;
+    let Some(frame) = frame else {
+        let saved = crate::core::pending::save(&outbox::root(), &send_name, &jpeg, [])?;
+        progress(1.0);
+        return Ok(saved);
+    };
     let size = jpeg.len().max(1) as f64;
     let reply = http::upload(frame.http(), folder, &send_name, &jpeg, |done| progress(done as f64 / size))?;
     if !reply.ok() {
@@ -780,9 +792,8 @@ fn FitPage() -> impl IntoView {
             Err(e) => s.status.set(e),
         });
     };
-    let send = move |_: &mut EventCx<'_, events::Click>| match s.frame.get_untracked() {
-        Some(frame) => send_all(s, p, frame),
-        None => s.status.set("Not connected to a frame yet. Your photos wait here.".into()),
+    let send = move |_: &mut EventCx<'_, events::Click>| {
+        send_all(s, p, s.frame.get_untracked().filter(|_| s.online.get_untracked()));
     };
     let selected_error = move || {
         let id = p.selected.get()?;
@@ -833,22 +844,25 @@ fn FitPage() -> impl IntoView {
                     Round(icon = icons::ROT, label = "Turn", on:click = turn)
                     Round(icon = icons::TRASH, label = "Leave this one out", disabled = busy, on:click = move |_| if let Some(id) = p.selected.get_untracked() { remove(p, id) })
                 }
-                text(class = "h2") {"Album"}
-                row(class = "chips") {
-                    Chip(name = "None", on = Signal::derive_local(move || p.into.get().is_none()), on:click = move |_| p.into.set(None))
-                    for file in move || albums(), key = |f: &String| f.clone() {
-                        IntoChip(photos = p, file = file)
+                if move || s.online.get() {
+                    text(class = "h2") {"Album"}
+                    row(class = "chips") {
+                        Chip(name = "None", on = Signal::derive_local(move || p.into.get().is_none()), on:click = move |_| p.into.set(None))
+                        for file in move || albums(), key = |f: &String| f.clone() {
+                            IntoChip(photos = p, file = file)
+                        }
+                        Tap(class = "chip", on:click = new_album) { text {"+ New"} }
                     }
-                    Tap(class = "chip", on:click = new_album) { text {"+ New"} }
                 }
                 spacer()
             }
             column(class = "foot") {
                 Tap(class = "main", disabled = busy, on:click = send) {
                     Icon(d = icons::UP)
-                    text {{move || match p.items.with(Vec::len) {
-                        1 => "Send 1 photo".to_string(),
-                        n => format!("Send {n} photos"),
+                    text {{move || {
+                        let n = p.items.with(Vec::len);
+                        let action = if s.online.get() { "Send" } else { "Save for later" };
+                        format!("{action} ({n})")
                     }}}
                 }
             }
@@ -1048,6 +1062,9 @@ pub fn PhotosPage() -> impl IntoView {
                 }
             }
             column(class = "body") {
+                if move || p.album.get().is_none() && !p.selecting.get() {
+                    Outbox(kind = FileKind::Photo)
+                }
                 if move || p.search.get().is_some() {
                     SearchField(search = p.search)
                 }
@@ -1090,9 +1107,9 @@ pub fn PhotosPage() -> impl IntoView {
                     Tap(class = "danger", disabled = Signal::derive_local(move || busy.get() || marked.with(Vec::is_empty)), on:click = move |_| ask_delete(s, marked.get_untracked())) { Icon(d = icons::TRASH) text {"Delete"} }
                 }
             } else {
-                if move || s.frame.get().is_some() {
-                    Tap(class = "add", disabled = busy, on:click = move |_| p.adding.set(true)) { Icon(d = icons::PLUS) text {"Add"} }
-                }
+                Tap(class = "add", disabled = busy, on:click = move |_| {
+                    if s.online.get_untracked() { p.adding.set(true) } else { pick_photos(s) }
+                }) { Icon(d = icons::PLUS) text {"Add"} }
             }
             if move || p.open.get().is_some() {
                 OpenPage()

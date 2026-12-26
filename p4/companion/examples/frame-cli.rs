@@ -14,14 +14,14 @@
 //!     cargo run --no-default-features --example frame-cli -- <ip> mv <folder/file> <folder/file>
 //!     cargo run --no-default-features --example frame-cli -- prepare <photo dir> <out dir>
 //!     cargo run --no-default-features --example frame-cli -- convert <video> <out.avi>
-//!     cargo run --no-default-features --example frame-cli -- recipe <link, text file or photo>
+//!     cargo run --no-default-features --example frame-cli -- recipe <link, text file or photos>
 //!
 //! `recipe` prints the recipe found there (for a photo, the reader is
 //! downloaded to the temporary folder first). `convert` makes a video the frame plays (for its /PHOTOS), as `send`
 //! does with one. `prepare` makes screen-ready JPEGs (1024x600, upright, filled or fitted
 //! as the app would) for copying to the card's /PHOTOS by hand.
 
-use kameno_companion::core::{FileKind, Frame, firmware, http, link::Link, photo, scan, sort, video, web};
+use kameno_companion::core::{FileKind, Frame, firmware, http, link::Link, photo, rom, scan, sort, video, web};
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,7 +32,7 @@ fn main() -> Result<(), String> {
         return convert(args.get(1).ok_or("video")?, std::path::Path::new(args.get(2).ok_or("out file")?));
     }
     if args.first().map(String::as_str) == Some("recipe") {
-        return recipe(args.get(1).ok_or("link, text file or photo")?);
+        return recipe(&args[1..]);
     }
     let frame = Frame::at(args.first().ok_or("usage: frame-cli <ip> <command>")?.parse().map_err(|e| format!("{e}"))?);
     match args.get(1).map(String::as_str) {
@@ -77,6 +77,17 @@ fn main() -> Result<(), String> {
                 return Ok(());
             }
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            if rom::is_zip(name) {
+                let folder = args.get(3).map_or("", String::as_str);
+                return rom::unpack(&bytes, |name, data, _, _| {
+                    let reply = http::upload(frame.http(), folder, name, data, |_| {})?;
+                    if !reply.ok() {
+                        return Err(reply.body);
+                    }
+                    println!("{name}: {}", reply.body);
+                    Ok(())
+                });
+            }
             let (name, data) = match FileKind::of(name).ok_or("unsupported file type")? {
                 FileKind::Photo => photo::prepare(name, &bytes)?,
                 FileKind::Firmware => {
@@ -133,24 +144,23 @@ fn prepare_dir(input: &str, output: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn recipe(from: &str) -> Result<(), String> {
-    let recipe = if from.starts_with("http") {
-        let (recipe, picture) = web::recipe(from)?;
+fn recipe(from: &[String]) -> Result<(), String> {
+    let first = from.first().ok_or("which recipe?")?;
+    let recipe = if first.starts_with("http") {
+        let (recipe, picture) = web::recipe(first)?;
         println!("(picture: {} bytes)", picture.map_or(0, |p| p.len()));
         recipe
+    } else if FileKind::of(first) == Some(FileKind::Photo) {
+        let dir = std::env::temp_dir();
+        scan::download(&dir, |_| true)?;
+        let start = std::time::Instant::now();
+        let open = |from: &String| photo::open(from, &std::fs::read(from).map_err(|e| e.to_string())?);
+        let photos = from.iter().map(open).collect::<Result<Vec<_>, _>>()?;
+        let (recipe, doubts) = scan::read(&dir, &photos, |at| { eprintln!("{:.1?} {at:?}", start.elapsed()); true })?;
+        println!("({:?}; in doubt: {doubts:?})\n", start.elapsed());
+        recipe
     } else {
-        let bytes = std::fs::read(from).map_err(|e| e.to_string())?;
-        if FileKind::of(from) == Some(FileKind::Photo) {
-            let dir = std::env::temp_dir();
-            scan::download(&dir, |_| {})?;
-            let start = std::time::Instant::now();
-            let (rows, _) = scan::read(&dir, &photo::open(from, &bytes)?)?;
-            let text = rows.iter().map(|r| format!("{}\n", r.text)).collect::<String>();
-            println!("{text}\n({:?})\n", start.elapsed());
-            sort::sort(&text, true)
-        } else {
-            sort::sort(&String::from_utf8_lossy(&bytes), false)
-        }
+        sort::sort(&String::from_utf8_lossy(&std::fs::read(first).map_err(|e| e.to_string())?), false)
     };
     println!("{}", recipe.text());
     Ok(())

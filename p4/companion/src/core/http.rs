@@ -58,7 +58,18 @@ pub fn upload_file(addr: SocketAddr, folder: &str, name: &str, path: &std::path:
 
 /// `POST /upload?<query>` with the `len` bytes of `data`.
 fn post(addr: SocketAddr, query: &str, mut data: impl Read, len: u64, mut progress: impl FnMut(usize)) -> Result<Reply, String> {
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).map_err(|e| format!("cannot reach the frame: {e}"))?;
+    // The frame can still be serving a thumbnail or finishing the previous
+    // upload. Retry only connection refusal, before writing any request.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut stream = loop {
+        match TcpStream::connect_timeout(&addr, deadline.saturating_duration_since(std::time::Instant::now())) {
+            Ok(stream) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && std::time::Instant::now() + Duration::from_millis(150) < deadline => {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            Err(e) => return Err(format!("cannot reach the frame: {e}")),
+        }
+    };
     stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
     // The frame verifies firmware and writes the SD card before it answers.
     stream.set_read_timeout(Some(Duration::from_secs(60))).map_err(|e| e.to_string())?;
@@ -295,6 +306,27 @@ mod tests {
         let now = Now::parse("screen\tphotos\nshowing\tSea.jpg\nmusic\tplaying\nsong\tErik Satie - Gymnopedie.mp3\ngame\t\n");
         assert_eq!((now.showing.as_str(), now.game.as_str(), now.playing), ("Sea.jpg", "", true));
         assert_eq!(now.song, "Erik Satie - Gymnopedie.mp3");
+    }
+
+    #[test]
+    fn upload_waits_for_busy_frame() {
+        let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let frame = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            let listener = TcpListener::bind(addr).unwrap();
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut body = Vec::new();
+            let mut buf = [0; 512];
+            while !body.ends_with(b"test ROM") {
+                let n = stream.read(&mut buf).unwrap();
+                assert_ne!(n, 0);
+                body.extend_from_slice(&buf[..n]);
+            }
+            assert!(body.starts_with(b"POST /upload?name=test.sfc&folder="));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nstored").unwrap();
+        });
+        assert!(upload(addr, "", "test.sfc", b"test ROM", |_| {}).unwrap().ok());
+        frame.join().unwrap();
     }
 
     #[test]
