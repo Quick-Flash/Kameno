@@ -408,250 +408,299 @@ impl Core {
                 set!(self.to, value);
             }};
         }
-        match opcode {
-            0x00 => stops = true,
-            0x01 => {}
-            0x02 => {
-                let base = self.r[15] & !(LINE - 1);
-                if base != self.cache_base {
-                    self.forget_cache(base);
+        // By its upper half first: a table of jumps, where ranges would be compared one after the other.
+        match opcode >> 4 {
+            0x0 => match opcode {
+                0x00 => stops = true,
+                0x01 => {}
+                0x02 => {
+                    let base = self.r[15] & !(LINE - 1);
+                    if base != self.cache_base {
+                        self.forget_cache(base);
+                    }
                 }
-            }
-            0x03 => {
-                self.carry = source & 1 != 0;
-                result!(source >> 1);
-            }
-            0x04 => {
-                let value = source << 1 | u16::from(self.carry);
-                self.carry = source & 0x8000 != 0;
-                result!(value);
-            }
-            0x05..=0x0F => {
-                let by = self.operand(memory) as i8;
-                let sign = self.sign & 0x8000 != 0;
-                let is_wanted = match opcode {
-                    0x05 => true,
-                    0x06 => sign == self.overflow,
-                    0x07 => sign != self.overflow,
-                    0x08 => self.zero != 0,
-                    0x09 => self.zero == 0,
-                    0x0A => !sign,
-                    0x0B => sign,
-                    0x0C => !self.carry,
-                    0x0D => self.carry,
-                    0x0E => !self.overflow,
-                    _ => self.overflow,
-                };
-                self.r[15] = match is_wanted {
-                    true => self.r[15].wrapping_add_signed(by.into()),
-                    false => self.r[15].wrapping_add(1),
-                };
-                // The prefixes stay.
-                return false;
-            }
-            0x10..=0x1F if with => set!(n, source),
-            0x10..=0x1F => {
-                self.to = n as u8;
-                self.r[15] = self.r[15].wrapping_add(1);
-                return false;
-            }
-            0x20..=0x2F => {
-                (self.from, self.to) = (n as u8, n as u8);
-                self.status |= status::WITH;
-                self.r[15] = self.r[15].wrapping_add(1);
-                return false;
-            }
-            0x30..=0x3B => {
-                let at = self.ram_at(self.r[n]);
-                self.store(memory, at, source, !alt_1);
-            }
-            0x3C => {
-                let left = self.r[12].wrapping_sub(1);
-                self.r[12] = left;
-                (self.zero, self.sign) = (left, left);
-                if left != 0 {
-                    set!(15u8, self.r[13]);
+                0x03 => {
+                    self.carry = source & 1 != 0;
+                    result!(source >> 1);
                 }
-            }
-            0x3D..=0x3F => {
-                self.status |= u16::from(opcode - 0x3C) << 8;
-                self.r[15] = self.r[15].wrapping_add(1);
-                return false;
-            }
-            0x40..=0x4B => {
-                let at = self.ram_at(self.r[n]);
-                let value = self.load(memory, at, !alt_1);
-                set!(self.to, value);
-            }
-            0x4C if alt_1 => {
-                let value = self.read_pixel(memory);
-                self.zero = value;
-                self.sign = 0;
-                set!(self.to, value);
-            }
-            0x4C => {
-                self.plot(memory);
-                self.r[1] = self.r[1].wrapping_add(1);
-            }
-            0x4D => result!(source.swap_bytes()),
-            0x4E if alt_1 => self.options = source as u8 & 0x1F,
-            0x4E => self.set_color(source as u8),
-            0x4F => result!(!source),
-            0x50..=0x5F => {
-                let value = if alt_2 { n as u16 } else { self.r[n] };
-                let sum = u32::from(source) + u32::from(value) + u32::from(alt_1 && self.carry);
-                let short = sum as u16;
-                self.carry = sum > 0xFFFF;
-                self.overflow = !(source ^ value) & (source ^ short) & 0x8000 != 0;
-                result!(short);
-            }
-            0x60..=0x6F => {
-                let is_compare = alt_1 && alt_2;
-                let value = if alt_2 && !alt_1 { n as u16 } else { self.r[n] };
-                let borrow = alt_1 && !alt_2 && !self.carry;
-                let difference = i32::from(source) - i32::from(value) - i32::from(borrow);
-                let short = difference as u16;
-                self.carry = difference >= 0;
-                self.overflow = (source ^ value) & (source ^ short) & 0x8000 != 0;
-                if is_compare {
-                    (self.zero, self.sign) = (short, short);
-                } else {
+                0x04 => {
+                    let value = source << 1 | u16::from(self.carry);
+                    self.carry = source & 0x8000 != 0;
+                    result!(value);
+                }
+                0x05..=0x0F => {
+                    let by = self.operand(memory) as i8;
+                    let sign = self.sign & 0x8000 != 0;
+                    let is_wanted = match opcode {
+                        0x05 => true,
+                        0x06 => sign == self.overflow,
+                        0x07 => sign != self.overflow,
+                        0x08 => self.zero != 0,
+                        0x09 => self.zero == 0,
+                        0x0A => !sign,
+                        0x0B => sign,
+                        0x0C => !self.carry,
+                        0x0D => self.carry,
+                        0x0E => !self.overflow,
+                        _ => self.overflow,
+                    };
+                    self.r[15] = match is_wanted {
+                        true => self.r[15].wrapping_add_signed(by.into()),
+                        false => self.r[15].wrapping_add(1),
+                    };
+                    // The prefixes stay.
+                    return false;
+                }
+                _ => {}
+            },
+            0x1 => match opcode {
+                0x10..=0x1F if with => set!(n, source),
+                0x10..=0x1F => {
+                    self.to = n as u8;
+                    self.r[15] = self.r[15].wrapping_add(1);
+                    return false;
+                }
+                _ => {}
+            },
+            0x2 => match opcode {
+                0x20..=0x2F => {
+                    (self.from, self.to) = (n as u8, n as u8);
+                    self.status |= status::WITH;
+                    self.r[15] = self.r[15].wrapping_add(1);
+                    return false;
+                }
+                _ => {}
+            },
+            0x3 => match opcode {
+                0x30..=0x3B => {
+                    let at = self.ram_at(self.r[n]);
+                    self.store(memory, at, source, !alt_1);
+                }
+                0x3C => {
+                    let left = self.r[12].wrapping_sub(1);
+                    self.r[12] = left;
+                    (self.zero, self.sign) = (left, left);
+                    if left != 0 {
+                        set!(15u8, self.r[13]);
+                    }
+                }
+                0x3D..=0x3F => {
+                    self.status |= u16::from(opcode - 0x3C) << 8;
+                    self.r[15] = self.r[15].wrapping_add(1);
+                    return false;
+                }
+                _ => {}
+            },
+            0x4 => match opcode {
+                0x40..=0x4B => {
+                    let at = self.ram_at(self.r[n]);
+                    let value = self.load(memory, at, !alt_1);
+                    set!(self.to, value);
+                }
+                0x4C if alt_1 => {
+                    let value = self.read_pixel(memory);
+                    self.zero = value;
+                    self.sign = 0;
+                    set!(self.to, value);
+                }
+                0x4C => {
+                    self.plot(memory);
+                    self.r[1] = self.r[1].wrapping_add(1);
+                }
+                0x4D => result!(source.swap_bytes()),
+                0x4E if alt_1 => self.options = source as u8 & 0x1F,
+                0x4E => self.set_color(source as u8),
+                0x4F => result!(!source),
+                _ => {}
+            },
+            0x5 => match opcode {
+                0x50..=0x5F => {
+                    let value = if alt_2 { n as u16 } else { self.r[n] };
+                    let sum = u32::from(source) + u32::from(value) + u32::from(alt_1 && self.carry);
+                    let short = sum as u16;
+                    self.carry = sum > 0xFFFF;
+                    self.overflow = !(source ^ value) & (source ^ short) & 0x8000 != 0;
                     result!(short);
                 }
-            }
-            0x70 => {
-                let value = self.r[7] & 0xFF00 | self.r[8] >> 8;
-                self.sign = if value & 0x8080 != 0 { 0x8000 } else { 0 };
-                self.overflow = value & 0xC0C0 != 0;
-                self.carry = value & 0xE0E0 != 0;
-                self.zero = u16::from(value & 0xF0F0 == 0);
-                set!(self.to, value);
-            }
-            0x71..=0x7F => {
-                let value = if alt_2 { n as u16 } else { self.r[n] };
-                result!(source & if alt_1 { !value } else { value });
-            }
-            0x80..=0x8F => {
-                let value = if alt_2 { n as u16 } else { self.r[n] };
-                self.clock += if fast_multiply || self.fast { 0 } else { self.cycle() };
-                result!(if alt_1 {
-                    (source & 0xFF) * (value & 0xFF)
-                } else {
-                    (i16::from(source as i8) * i16::from(value as i8)) as u16
-                });
-            }
-            0x90 => self.store(memory, self.last_ram, source, true),
-            0x91..=0x94 => self.r[11] = self.r[15].wrapping_add(n as u16),
-            0x95 => result!(source as i8 as u16),
-            0x96 => {
-                self.carry = source & 1 != 0;
-                let value = (source as i16 >> 1) as u16;
-                result!(if alt_1 && source == 0xFFFF { 0 } else { value });
-            }
-            0x97 => {
-                let value = source >> 1 | u16::from(self.carry) << 15;
-                self.carry = source & 1 != 0;
-                result!(value);
-            }
-            0x98..=0x9D => {
-                if alt_1 {
-                    self.bank = self.r[n] as u8 & 0x7F;
-                    self.forget_cache(source);
-                    set!(15u8, source);
-                } else {
-                    set!(15u8, self.r[n]);
+                _ => {}
+            },
+            0x6 => match opcode {
+                0x60..=0x6F => {
+                    let is_compare = alt_1 && alt_2;
+                    let value = if alt_2 && !alt_1 { n as u16 } else { self.r[n] };
+                    let borrow = alt_1 && !alt_2 && !self.carry;
+                    let difference = i32::from(source) - i32::from(value) - i32::from(borrow);
+                    let short = difference as u16;
+                    self.carry = difference >= 0;
+                    self.overflow = (source ^ value) & (source ^ short) & 0x8000 != 0;
+                    if is_compare {
+                        (self.zero, self.sign) = (short, short);
+                    } else {
+                        result!(short);
+                    }
                 }
-            }
-            0x9E => {
-                let value = source & 0xFF;
-                (self.zero, self.sign) = (value, value << 8);
-                set!(self.to, value);
-            }
-            0x9F => {
-                let product = i32::from(source as i16) * i32::from(self.r[6] as i16);
-                self.clock += self.cycle() * if fast_multiply || self.fast { 3 } else { 7 };
-                if alt_1 {
-                    self.r[4] = product as u16;
+                _ => {}
+            },
+            0x7 => match opcode {
+                0x70 => {
+                    let value = self.r[7] & 0xFF00 | self.r[8] >> 8;
+                    self.sign = if value & 0x8080 != 0 { 0x8000 } else { 0 };
+                    self.overflow = value & 0xC0C0 != 0;
+                    self.carry = value & 0xE0E0 != 0;
+                    self.zero = u16::from(value & 0xF0F0 == 0);
+                    set!(self.to, value);
                 }
-                self.carry = product & 0x8000 != 0;
-                result!((product >> 16) as u16);
-            }
-            0xA0..=0xAF if alt_1 => {
-                let at = u16::from(self.operand(memory)) << 1;
-                let at = self.ram_at(at);
-                let value = self.load(memory, at, true);
-                set!(n as u8, value);
-            }
-            0xA0..=0xAF if alt_2 => {
-                let at = u16::from(self.operand(memory)) << 1;
-                let at = self.ram_at(at);
-                self.store(memory, at, self.r[n], true);
-            }
-            0xA0..=0xAF => {
-                let value = self.operand(memory) as i8 as u16;
-                set!(n as u8, value);
-            }
-            0xB0..=0xBF if with => {
-                let value = self.r[n];
-                self.overflow = value & 0x80 != 0;
-                result!(value);
-            }
-            0xB0..=0xBF => {
-                self.from = n as u8;
-                self.r[15] = self.r[15].wrapping_add(1);
-                return false;
-            }
-            0xC0 => {
-                let value = source >> 8;
-                (self.zero, self.sign) = (value, value << 8);
-                set!(self.to, value);
-            }
-            0xC1..=0xCF => {
-                let value = if alt_2 { n as u16 } else { self.r[n] };
-                result!(if alt_1 { source ^ value } else { source | value });
-            }
-            0xD0..=0xDE => {
-                let value = self.r[n].wrapping_add(1);
-                (self.zero, self.sign) = (value, value);
-                set!(n, value);
-            }
-            0xDF if alt_2 && alt_1 => self.rom_bank = source as u8 & 0x7F,
-            0xDF if alt_2 => {
-                self.clock = self.clock.max(self.ram_free);
-                self.ram_bank = source as u8 & 1;
-            }
-            0xDF => {
-                let value = self.read_rom();
-                self.set_color(value);
-            }
-            0xE0..=0xEE => {
-                let value = self.r[n].wrapping_sub(1);
-                (self.zero, self.sign) = (value, value);
-                set!(n, value);
-            }
-            0xEF => {
-                let byte = u16::from(self.read_rom());
-                let value = match (alt_1, alt_2) {
-                    (false, false) => byte,
-                    (true, false) => source & 0x00FF | byte << 8,
-                    (false, true) => source & 0xFF00 | byte,
-                    (true, true) => byte as i8 as u16,
-                };
-                set!(self.to, value);
-            }
-            0xF0..=0xFF => {
-                let value = u16::from_le_bytes([self.operand(memory), self.operand(memory)]);
-                if alt_1 {
-                    let at = self.ram_at(value);
+                0x71..=0x7F => {
+                    let value = if alt_2 { n as u16 } else { self.r[n] };
+                    result!(source & if alt_1 { !value } else { value });
+                }
+                _ => {}
+            },
+            0x8 => match opcode {
+                0x80..=0x8F => {
+                    let value = if alt_2 { n as u16 } else { self.r[n] };
+                    self.clock += if fast_multiply || self.fast { 0 } else { self.cycle() };
+                    result!(if alt_1 {
+                        (source & 0xFF) * (value & 0xFF)
+                    } else {
+                        (i16::from(source as i8) * i16::from(value as i8)) as u16
+                    });
+                }
+                _ => {}
+            },
+            0x9 => match opcode {
+                0x90 => self.store(memory, self.last_ram, source, true),
+                0x91..=0x94 => self.r[11] = self.r[15].wrapping_add(n as u16),
+                0x95 => result!(source as i8 as u16),
+                0x96 => {
+                    self.carry = source & 1 != 0;
+                    let value = (source as i16 >> 1) as u16;
+                    result!(if alt_1 && source == 0xFFFF { 0 } else { value });
+                }
+                0x97 => {
+                    let value = source >> 1 | u16::from(self.carry) << 15;
+                    self.carry = source & 1 != 0;
+                    result!(value);
+                }
+                0x98..=0x9D => {
+                    if alt_1 {
+                        self.bank = self.r[n] as u8 & 0x7F;
+                        self.forget_cache(source);
+                        set!(15u8, source);
+                    } else {
+                        set!(15u8, self.r[n]);
+                    }
+                }
+                0x9E => {
+                    let value = source & 0xFF;
+                    (self.zero, self.sign) = (value, value << 8);
+                    set!(self.to, value);
+                }
+                0x9F => {
+                    let product = i32::from(source as i16) * i32::from(self.r[6] as i16);
+                    self.clock += self.cycle() * if fast_multiply || self.fast { 3 } else { 7 };
+                    if alt_1 {
+                        self.r[4] = product as u16;
+                    }
+                    self.carry = product & 0x8000 != 0;
+                    result!((product >> 16) as u16);
+                }
+                _ => {}
+            },
+            0xA => match opcode {
+                0xA0..=0xAF if alt_1 => {
+                    let at = u16::from(self.operand(memory)) << 1;
+                    let at = self.ram_at(at);
                     let value = self.load(memory, at, true);
                     set!(n as u8, value);
-                } else if alt_2 {
-                    let at = self.ram_at(value);
+                }
+                0xA0..=0xAF if alt_2 => {
+                    let at = u16::from(self.operand(memory)) << 1;
+                    let at = self.ram_at(at);
                     self.store(memory, at, self.r[n], true);
-                } else {
+                }
+                0xA0..=0xAF => {
+                    let value = self.operand(memory) as i8 as u16;
                     set!(n as u8, value);
                 }
-            }
+                _ => {}
+            },
+            0xB => match opcode {
+                0xB0..=0xBF if with => {
+                    let value = self.r[n];
+                    self.overflow = value & 0x80 != 0;
+                    result!(value);
+                }
+                0xB0..=0xBF => {
+                    self.from = n as u8;
+                    self.r[15] = self.r[15].wrapping_add(1);
+                    return false;
+                }
+                _ => {}
+            },
+            0xC => match opcode {
+                0xC0 => {
+                    let value = source >> 8;
+                    (self.zero, self.sign) = (value, value << 8);
+                    set!(self.to, value);
+                }
+                0xC1..=0xCF => {
+                    let value = if alt_2 { n as u16 } else { self.r[n] };
+                    result!(if alt_1 { source ^ value } else { source | value });
+                }
+                _ => {}
+            },
+            0xD => match opcode {
+                0xD0..=0xDE => {
+                    let value = self.r[n].wrapping_add(1);
+                    (self.zero, self.sign) = (value, value);
+                    set!(n, value);
+                }
+                0xDF if alt_2 && alt_1 => self.rom_bank = source as u8 & 0x7F,
+                0xDF if alt_2 => {
+                    self.clock = self.clock.max(self.ram_free);
+                    self.ram_bank = source as u8 & 1;
+                }
+                0xDF => {
+                    let value = self.read_rom();
+                    self.set_color(value);
+                }
+                _ => {}
+            },
+            0xE => match opcode {
+                0xE0..=0xEE => {
+                    let value = self.r[n].wrapping_sub(1);
+                    (self.zero, self.sign) = (value, value);
+                    set!(n, value);
+                }
+                0xEF => {
+                    let byte = u16::from(self.read_rom());
+                    let value = match (alt_1, alt_2) {
+                        (false, false) => byte,
+                        (true, false) => source & 0x00FF | byte << 8,
+                        (false, true) => source & 0xFF00 | byte,
+                        (true, true) => byte as i8 as u16,
+                    };
+                    set!(self.to, value);
+                }
+                _ => {}
+            },
+            _ => match opcode {
+                0xF0..=0xFF => {
+                    let value = u16::from_le_bytes([self.operand(memory), self.operand(memory)]);
+                    if alt_1 {
+                        let at = self.ram_at(value);
+                        let value = self.load(memory, at, true);
+                        set!(n as u8, value);
+                    } else if alt_2 {
+                        let at = self.ram_at(value);
+                        self.store(memory, at, self.r[n], true);
+                    } else {
+                        set!(n as u8, value);
+                    }
+                }
+                _ => {}
+            },
         }
         if !jumped {
             self.r[15] = self.r[15].wrapping_add(1);

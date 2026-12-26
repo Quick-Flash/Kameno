@@ -15,7 +15,7 @@ use core::num::NonZeroU64;
 use core::ops::Range;
 
 use crate::cartridge::Video;
-use crate::ppu::{Beam, Picture, Ppu, Region, VBLANK_LINES, VramWords};
+use crate::ppu::{Beam, Picture, Ppu, Region, VBLANK_LINES, VramWords, VramWrite};
 
 /// How many lines are drawn before [`Painter::follow`] does something else.
 const LINES: u16 = 4;
@@ -47,6 +47,8 @@ pub struct Log {
     /// For each [`Kind::Block`], its unit, how many bytes of that were before, how many bytes there are, in
     /// two bytes, and these.
     blocks: Vec<u8>,
+    /// How many bytes the last event has, if [`Log::vram`] made it, or 0.
+    vram_bytes: usize,
     /// Whether the picture has ended, and where the events and blocks of the next one begin.
     has_ended: bool,
     next: Option<(usize, usize)>,
@@ -56,13 +58,13 @@ impl Log {
     /// An empty log with room for a busy frame.
     #[must_use]
     pub fn new() -> Self {
-        Self { events: Vec::with_capacity(4 * 1024), blocks: Vec::with_capacity(16 * 1024), has_ended: false, next: None }
+        Self { events: Vec::with_capacity(4 * 1024), blocks: Vec::with_capacity(16 * 1024), vram_bytes: 0, has_ended: false, next: None }
     }
 
     pub(crate) fn clear(&mut self) {
         self.events.clear();
         self.blocks.clear();
-        (self.has_ended, self.next) = (false, None);
+        (self.vram_bytes, self.has_ended, self.next) = (0, false, None);
     }
 
     pub(crate) fn end_picture(&mut self) {
@@ -73,6 +75,7 @@ impl Log {
     /// console does not stop in.
     pub(crate) fn split_next(&mut self, rest: &mut Self) {
         let Some((events, blocks)) = self.next.take() else { return };
+        self.vram_bytes = 0;
         rest.events.extend(self.events.drain(events..));
         rest.blocks.extend(self.blocks.drain(blocks..));
         // All of this one's lines are over.
@@ -81,6 +84,7 @@ impl Log {
 
     /// Adds another log, which is empty then.
     pub(crate) fn take(&mut self, rest: &mut Self) {
+        self.vram_bytes = 0;
         self.events.append(&mut rest.events);
         self.blocks.append(&mut rest.blocks);
     }
@@ -104,11 +108,51 @@ impl Log {
     /// Room for a block of `count` bytes that a DMA writes from now on.
     pub(crate) fn block(&mut self, port: u8, unit: u8, before: usize, count: usize, at: Beam) -> &mut [u8] {
         self.push(Kind::Block, port, at);
+        self.vram_bytes = 0;
         let [low, high] = (count as u16).to_le_bytes();
         self.blocks.extend([unit, (before % 4) as u8, low, high]);
         let start = self.blocks.len();
         self.blocks.resize(start + count, 0);
         &mut self.blocks[start..]
+    }
+
+    /// What the processor writes to VRAM's ports. Low and high bytes of a line that take turns make one block. What the
+    /// picture chip lets through is the same for all of them, as nothing else was used in between.
+    #[inline(always)]
+    pub(crate) fn vram(&mut self, write: VramWrite, at: Beam) {
+        let is_high = matches!(write, VramWrite::High(_));
+        match write {
+            VramWrite::Address(address) => {
+                let [low, high] = address.to_le_bytes();
+                self.write(0x16, low, at);
+                return self.write(0x17, high, at);
+            }
+            _ if self.vram_bytes != 0
+                && self.vram_bytes % 2 == usize::from(is_high)
+                && self.events.last().is_some_and(|last| last.line == at.line && matches!(last.kind, Kind::Block)) => {}
+            VramWrite::High(value) => return self.write(0x19, value, at),
+            _ => {
+                self.push(Kind::Block, 0x18, at);
+                // Which ports take turns, from the first one on. The number of bytes comes below.
+                self.blocks.extend([1, 0, 0, 0]);
+                self.vram_bytes = 0;
+            }
+        }
+        let start = self.blocks.len().saturating_sub(self.vram_bytes + 2);
+        match write {
+            VramWrite::Word(value) => {
+                self.blocks.extend(value.to_le_bytes());
+                self.vram_bytes += 2;
+            }
+            VramWrite::Low(value) | VramWrite::High(value) => {
+                self.blocks.push(value);
+                self.vram_bytes += 1;
+            }
+            VramWrite::Address(_) => {}
+        }
+        if let Some(count) = self.blocks.get_mut(start..start + 2) {
+            count.copy_from_slice(&(self.vram_bytes as u16).to_le_bytes());
+        }
     }
 
     /// Only these reads change what a later write does.
@@ -237,6 +281,11 @@ impl Painter {
     #[must_use]
     pub fn picture(&self) -> Picture<'_> {
         self.ppu.picture()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn vram(&self) -> &VramWords {
+        self.ppu.vram()
     }
 
     /// For tests: draws dot by dot. The result is the same, and it takes much longer.

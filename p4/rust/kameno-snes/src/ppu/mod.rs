@@ -127,7 +127,7 @@ mod unchanged;
 mod window;
 
 pub use beam::{Beam, Region};
-pub use memory::VramWords;
+pub use memory::{VramWords, VramWrite};
 pub use picture::Picture;
 pub(crate) use ppu::VBLANK_LINES;
 pub use ppu::{Hardware, Ppu};

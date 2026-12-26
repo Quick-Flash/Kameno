@@ -80,8 +80,8 @@ pub fn add_scaled_wrapping(sum: &mut [Eight], samples: &[Eight], by: i8) {
     }
 }
 
-/// Says that this is written soon.
-pub fn expect(_: &[Pixels]) {}
+/// Says that this is used soon.
+pub fn expect<T>(_: &[T]) {}
 
 /// Every pixel `value`.
 pub fn fill(out: &mut [Pixels], value: u16) {

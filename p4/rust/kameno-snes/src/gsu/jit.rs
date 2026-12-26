@@ -427,6 +427,7 @@ impl Jit {
             return self.last;
         }
         if let Some(number) = self.settings.iter().position(|known| known.0 == setting) {
+            self.last = number;
             return number;
         }
         let same = |known: &(Setting, u32)| known.0 == Setting { cache_base: known.0.cache_base, ..setting };

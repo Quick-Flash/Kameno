@@ -21,7 +21,7 @@ use crate::sound_side::SoundSide;
 #[derive(Clone, Debug)]
 pub struct Console {
     cpu: Cpu,
-    bus: Bus,
+    pub(crate) bus: Bus,
     pub(crate) waits: Waits,
     video: Video,
     /// What the last frame already did to the next picture.

@@ -753,7 +753,7 @@ fn add_scaled_with<const ADD: u32, const SHIFT: u32>(sum: &mut [Eight], samples:
 
 /// As [`plain::expect`](crate::plain::expect). The first store into a part of PSRAM waits until the cache
 /// has read it, so the L2 cache gets it before that, while the core goes on. Only one core may do this.
-pub fn expect(line: &[Pixels]) {
+pub fn expect<T>(line: &[T]) {
     /// CACHE_L2_CACHE_PRELOAD_CTRL_REG. The registers of the address and the size follow it.
     const PRELOAD: *mut u32 = 0x3ff1_02a8 as *mut u32;
     const DONE: u32 = 1 << 1;

@@ -14,6 +14,15 @@ pub const VRAM_WORDS: usize = 0x8000;
 /// VRAM as the parts that draw see it.
 pub type VramWords = [u16; VRAM_WORDS];
 
+/// A write of the processor: to $2116 and $2117, to $2118 and $2119, or to one of these two.
+#[derive(Clone, Copy, Debug)]
+pub enum VramWrite {
+    Address(u16),
+    Word(u16),
+    Low(u8),
+    High(u8),
+}
+
 /// VRAM and its port ($2115-$2119, $2139 and $213A).
 ///
 /// Rules: fullsnes, "SNES Memory VRAM Access", and SNESdev Wiki, "PPU registers".
@@ -79,6 +88,29 @@ impl Vram {
     /// Whether the address moves to the next word after a high byte.
     pub fn is_simple(&self) -> bool {
         self.mode & 0x8F == 0x80
+    }
+
+    /// Does a write while [`Vram::is_simple`], and gives the address of a word that is another one then.
+    #[inline(always)]
+    pub fn write_simple(&mut self, write: VramWrite) -> Option<usize> {
+        let at = usize::from(self.address) % VRAM_WORDS;
+        let word = &mut self.words[at];
+        let before = *word;
+        match write {
+            VramWrite::Address(address) => {
+                self.address = address;
+                self.prefetch = self.words[usize::from(address) % VRAM_WORDS];
+                return None;
+            }
+            VramWrite::Word(value) => *word = value,
+            VramWrite::Low(value) => *word = before & 0xFF00 | u16::from(value),
+            VramWrite::High(value) => *word = before & 0x00FF | u16::from(value) << 8,
+        }
+        let changed = *word != before;
+        if !matches!(write, VramWrite::Low(_)) {
+            self.address = self.address.wrapping_add(1);
+        }
+        changed.then_some(at)
     }
 
     /// Writes a low and a high byte in turn while [`Vram::is_simple`]. `change` gets the addresses of the

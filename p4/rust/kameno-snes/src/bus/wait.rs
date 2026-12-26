@@ -31,6 +31,7 @@ use alloc::{borrow::ToOwned, boxed::Box, format, string::{String, ToString}, vec
 
 use crate::cpu::{Bus as _, Cpu, flag, Interrupts, Memory, NOWHERE, Next, Page};
 use crate::sa1::{after, Watched, value};
+use crate::ppu::{Beam, VramWrite};
 use crate::sound::PortsRead;
 
 use super::{
@@ -609,6 +610,26 @@ impl Bus {
     fn write_elsewhere(&mut self, entry: u32, address: u32, value: u32, wide: bool, left: i32) -> (u32, i32) {
         let kind = entry & KIND_MASK;
         let clocks = clocks_from(entry, address);
+        if kind == KIND_REGISTERS && left > clocks as i32 * 2 {
+            let [low, high, ..] = value.to_le_bytes();
+            let write = match (address & 0xFFFF, wide) {
+                (0x2116, true) => Some(VramWrite::Address(value as u16)),
+                (0x2118, true) => Some(VramWrite::Word(value as u16)),
+                (0x2118, false) => Some(VramWrite::Low(low)),
+                (0x2119, _) => Some(VramWrite::High(low)),
+                _ => None,
+            };
+            if let Some(write) = write {
+                self.take(left);
+                if self.write_vram(write, clocks, 1 + u32::from(wide), if wide { high } else { low }) {
+                    if wide && address & 1 != 0 {
+                        // Star Fox does this, and always writes the same to the next register.
+                        self.write_b(0x1A, high);
+                    }
+                    return (0, self.left);
+                }
+            }
+        }
         let last = (address & 0xFFFF) + u32::from(wide);
         let is_chip = kind == KIND_CHIP || kind == KIND_REGISTERS && matches!(address & 0xF800, 0x3000);
         // Neither the registers that switch interrupts nor the ones that say where the ROM is.
@@ -649,6 +670,20 @@ impl Bus {
             self.store_other(entry, address + 1, high);
         }
         (0, self.go_on_after(before, is_chip))
+    }
+
+    /// Writes to VRAM's ports while nothing is due, as programs do with the picture off. False if nothing was done.
+    #[inline(never)]
+    fn write_vram(&mut self, write: VramWrite, clocks: u32, cycles: u32, last: u8) -> bool {
+        let at = Beam::new(self.line.number, (self.clock() - self.line.start) as u16 + clocks as u16);
+        if !self.ppu.write_vram(write, at) {
+            return false;
+        }
+        self.log.vram(write, at);
+        self.left -= (clocks * cycles) as i32;
+        self.cycles = self.cycles.wrapping_add(cycles);
+        self.open_bus = last;
+        true
     }
 
     /// The clocks that are left after something else than plain memory was used. There are none if the stretch has
@@ -1241,5 +1276,50 @@ mod tests {
             console.run_frame([0; 2], &mut Log::new());
             assert_eq!(console.main_memory()[0x10..0x12], (0xFF * 0x28u16).to_le_bytes(), "single steps: {off}");
         }
+    }
+
+    /// Star Fox writes its graphics word by word while the picture is off.
+    #[test]
+    fn words_come_to_the_picture_chip_on_both_sides() {
+        // CLC, XCE, SEP #$20, LDA #$80, STA $2100, STA $2115, REP #$30, LDA #$1234, STA $2116, LDX #$1000.
+        let start = [0x18, 0xFB, 0xE2, 0x20, 0xA9, 0x80, 0x8D, 0, 0x21, 0x8D, 0x15, 0x21, 0xC2, 0x30, 0xA9, 0x34, 0x12, 0x8D, 0x16, 0x21, 0xA2, 0, 0x10];
+        // TXA, STA $2118, XBA, STA $2118, DEX, BNE to the first. Then only the low byte: SEP #$20, STA $2118.
+        let around = [0x8A, 0x8D, 0x18, 0x21, 0xEB, 0x8D, 0x18, 0x21, 0xCA, 0xD0, 0xF5, 0xE2, 0x20, 0x8D, 0x18, 0x21];
+        // With addresses, from $5000 down: REP #$20, LDX #$5000, STX $2116, STX $2118, DEX, CPX #$4000, BNE to STX.
+        let placed = [0xC2, 0x20, 0xA2, 0, 0x50, 0x8E, 0x16, 0x21, 0x8E, 0x18, 0x21, 0xCA, 0xE0, 0, 0x40, 0xD0, 0xF4];
+        // Bytes at $6000: LDX #$6000, STX $2116, LDX #$1000, SEP #$20, TXA, STA $2118, XBA, STA $2119, DEX, BNE to TXA.
+        let single = [0xA2, 0, 0x60, 0x8E, 0x16, 0x21, 0xA2, 0, 0x10, 0xE2, 0x20, 0x8A, 0x8D, 0x18, 0x21, 0xEB, 0x8D, 0x19, 0x21, 0xEB, 0xCA, 0xD0, 0xF4];
+        // Words to both ports in turn: REP #$20, LDX #$800, TXA, STA $2118, STA $2119, DEX, BNE to TXA. It stays.
+        let odd = [0xC2, 0x20, 0xA2, 0, 0x08, 0x8A, 0x8D, 0x18, 0x21, 0x8D, 0x19, 0x21, 0xCA, 0xD0, 0xF6, 0x80, 0xFE];
+        let program = [&start[..], &around, &placed, &single, &odd].concat();
+        let mut rom = rom(1 << 20, Map::LoRom, 0, 0);
+        rom[..program.len()].copy_from_slice(&program);
+        rom[0x7FFC..0x7FFE].copy_from_slice(&0x8000u16.to_le_bytes());
+        let mut words = alloc::vec![0u16; 0x8000];
+        for (n, x) in (1..=0x1000u16).rev().enumerate() {
+            words[0x1234 + 2 * n] = x;
+            words[0x1235 + 2 * n] = x.swap_bytes();
+        }
+        words[0x3234] = 0;
+        for x in 0x4001..=0x5000u16 {
+            words[usize::from(x)] = x;
+        }
+        let mut both = alloc::vec![];
+        for off in [true, false] {
+            let mut console = Console::load(&rom).unwrap();
+            let mut painter = crate::Painter::new(console.video());
+            console.waits.off = off;
+            let mut log = Log::new();
+            for _ in 0..8 {
+                console.run_frame([0; 2], &mut log);
+                painter.follow(&log, true, |_| ());
+            }
+            assert!(console.bus.ppu.vram()[..0x6000] == words[..0x6000], "words, single steps: {off}");
+            assert!(console.bus.ppu.vram() == painter.vram(), "both sides, single steps: {off}");
+            words.copy_from_slice(console.bus.ppu.vram());
+            assert!([0x6000..0x7000, 0x7000..0x8000].iter().all(|part| words[part.clone()].iter().any(|&word| word > 0xFF)));
+            both.push(words.clone());
+        }
+        assert!(both[0] == both[1], "bytes");
     }
 }

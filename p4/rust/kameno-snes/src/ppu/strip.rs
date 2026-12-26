@@ -252,6 +252,12 @@ impl Strips {
             _ => strip.add::<4>(scene, shared, layer, y, range, screen, rows, pages, ready),
         }
         self.last[layer] = *pages;
+        if self.strips[at].any {
+            // The next line is mostly the one below, and is drawn much later. These are in slow memory.
+            let (y, left) = (y + 1, usize::from(scene.regs.hofs[layer]) / 8 % COLUMNS);
+            let rows = &self.rows[layer * STRIPS + usize::from(y >> 3) % STRIPS];
+            kameno_pie::expect(&rows[usize::from(y & 7)][left..left + MOST_TILES]);
+        }
     }
 
     /// The same where columns have their own offsets.

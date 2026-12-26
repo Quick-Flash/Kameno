@@ -17,7 +17,7 @@ use crate::dma::UNITS;
 use crate::ppu::beam::{Beam, Region, WIDTH, pixels_begun};
 use crate::ppu::draw::{self, Kept, Previous};
 use crate::ppu::exact;
-use crate::ppu::memory::{Cgram, Oam, VRAM_WORDS, Vram, VramWords};
+use crate::ppu::memory::{Cgram, Oam, VRAM_WORDS, Vram, VramWords, VramWrite};
 use crate::ppu::mode7;
 use crate::ppu::objects::{Lines, ObjectLine, Search};
 use crate::ppu::picture::{Buffer, Picture, Recent};
@@ -797,6 +797,19 @@ impl Ppu {
         for ((n, &value), clock) in (before..).zip(bytes).zip((at.clock + 8..).step_by(8)) {
             self.write(ports[n % size], value, Beam::new(at.line, clock));
         }
+    }
+
+    /// Writes to VRAM's ports while the picture is off or finished, if that is simple now. False if nothing was done.
+    #[inline(always)]
+    pub fn write_vram(&mut self, write: VramWrite, at: Beam) -> bool {
+        if self.exact || self.vram_locked(at) || !self.hardware.vram.is_simple() {
+            return false;
+        }
+        if let Some(address) = self.hardware.vram.write_simple(write) {
+            self.kept.word_changed(address);
+            self.unchanged.vram_changed(address);
+        }
+        true
     }
 
     fn write_picture(&mut self, reg: u8, value: u8, at: Beam) {

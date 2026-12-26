@@ -234,7 +234,15 @@ impl Sa1 {
     /// other bytes too early, and the chip its writes too late,** by up to [`TURN_AHEAD`].
     pub fn turn(&mut self, clock: u64, rom: &[u8], ram: &mut [u8]) {
         if self.chip.held_until(&Watched::NONE) <= clock {
-            self.run_to(clock, rom, ram);
+            let chip = &mut self.chip;
+            if clock > chip.now && clock - chip.now <= MOST_BEHIND && !chip.dma.writes_by_itself() && chip.dma.conversion.is_none() {
+                // Its program already did that, and mostly waits for an answer now.
+                chip.settle(clock, rom, ram);
+                chip.now = clock;
+                self.waiting.forget();
+            } else {
+                self.run_to(clock, rom, ram);
+            }
         }
         if self.run_ahead(&Watched::NONE, clock + TURN_AHEAD, rom, ram) < clock {
             self.run_to(clock, rom, ram);
