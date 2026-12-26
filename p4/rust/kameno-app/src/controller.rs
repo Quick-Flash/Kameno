@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Timer};
-use hid_gamepad::map::{ButtonMap, MENU, MapTable, Pad, SELECT, START};
+use hid_gamepad::map::{self, ButtonMap, MENU, MapTable, Pad, SELECT, START};
 use log::{info, warn};
 use platform::gamepad::{self, PadEvent};
 
@@ -68,6 +68,10 @@ pub async fn run() {
         crate::gameboy::JOYPAD.store(!(first as u8), Ordering::Relaxed);
         crate::nes::BUTTONS.store(nes_buttons(first) | nes_buttons(second) >> 8, Ordering::Relaxed);
         crate::gba::BUTTONS.store(first, Ordering::Relaxed);
+        for ((buttons, pad), held) in crate::snes::BUTTONS.iter().zip(gamepad::pads()).zip([first, second]) {
+            let [x, y] = pad.map_or([false; 2], |(pad, state)| pad.x_and_y().map(|n| state.button(n)));
+            buttons.store(held | u16::from(x) << map::X | u16::from(y) << map::Y, Ordering::Relaxed);
+        }
         SECOND.store(second, Ordering::Relaxed);
         let any = held != [0; gamepad::PLAYERS];
         HELD.store(any, Ordering::Relaxed);

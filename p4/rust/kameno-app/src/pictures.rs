@@ -11,7 +11,7 @@ use core::cell::RefCell;
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex};
 use platform::gfx::Image;
 
-const MAX_PICTURES: usize = 4;
+pub const MAX_PICTURES: usize = 4;
 
 struct Slots {
     pictures: [Option<Image>; MAX_PICTURES],
@@ -33,6 +33,13 @@ pub struct Pictures(Mutex<CriticalSectionRawMutex, RefCell<Slots>>);
 pub struct Drawing {
     index: usize,
     pub image: Image,
+}
+
+impl Drawing {
+    /// Which of the pictures it is.
+    pub const fn index(&self) -> usize {
+        self.index
+    }
 }
 
 impl Slots {
@@ -185,6 +192,11 @@ impl Pictures {
     /// Make a drawn picture the newest frame.
     pub fn publish(&self, drawing: Drawing) {
         self.0.lock(|slots| slots.borrow_mut().publish(drawing));
+    }
+
+    /// Give a picture back that is not worth showing.
+    pub fn give_back(&self, drawing: Drawing) {
+        self.0.lock(|slots| slots.borrow_mut().pictures[drawing.index] = Some(drawing.image));
     }
 
     /// [`Self::publish`] frame `number`, unless a later one was published

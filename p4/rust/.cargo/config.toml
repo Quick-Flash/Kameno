@@ -29,7 +29,13 @@ rescue = "build -p kameno-rescue --release -Zbuild-std=core,alloc"
 [target.riscv32imafc-unknown-none-elf]
 # The cores also have the bit manipulation (Zba, Zbb, Zbs) and small code (Zcb)
 # instructions, tried one by one on chip v3.2. They run in order, as Rocket's.
-rustflags = ["-C", "target-feature=+zba,+zbb,+zbs,+zcb", "-Z", "tune-cpu=rocket"]
+rustflags = ["-C", "target-feature=+zba,+zbb,+zbs,+zcb", "-Z", "tune-cpu=rocket",
+    # A load that is not aligned takes 3 to 6 cycles more (measured), and works in all RAM. It is one
+    # argument, as riscv-rt's build script stops at a feature that it does not know.
+    "-Ctarget-feature=+unaligned-scalar-mem",
+    # Equal functions stay apart: one in overlay.x is only there while its emulator runs.
+    "-Z", "merge-functions=disabled"]
+linker = "kameno-p4/overlay-ld"
 # Flash over the "USB" port (USB-Serial-JTAG). Logs and panics are on UART0:
 # /dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00 (CH343,
 # 115200 8N1). The protocol link (protocol_ping.py) uses the JTAG port too.

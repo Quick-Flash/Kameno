@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::flags::{self, ALL, C, N, NZ, NZC, V, Z};
-use super::rv::*;
+use super::own_rv::*;
 use super::{CHECKED, EXIT_SEQ, EXIT_THUMB, Exit, LoadKind, bus_cycles, key, off, reload_cycles, translatable};
 
 /// Read access to guest code and timing for the translator.

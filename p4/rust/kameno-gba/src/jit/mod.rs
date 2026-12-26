@@ -22,6 +22,11 @@ pub mod code;
 pub mod emu;
 mod map;
 pub mod rv;
+/// The translator's own copy, which its firmware has in the RAM that is only there for this emulator. The
+/// translators of other emulators use [`rv`].
+#[path = "rv.rs"]
+#[allow(clippy::duplicate_mod, dead_code)]
+mod own_rv;
 pub mod runtime;
 pub mod translate;
 

@@ -9,7 +9,7 @@ use frame_ui::{Canvas, Rect};
 use log::info;
 use platform::board::FrameBuffer;
 
-use crate::game_controls::Show;
+use crate::game_controls::{Layout, Show};
 
 /// Where an upright rectangle of the screen is stored (see `FrameBuffer`).
 fn turned(r: Rect) -> Rect {
@@ -163,7 +163,7 @@ impl ControlsOverlay {
             .turned(),
             show,
             held,
-            true,
+            Layout::Gba,
         );
         crate::game_controls::draw(
             &mut Canvas::with_clip_stride(
@@ -176,7 +176,7 @@ impl ControlsOverlay {
             .turned(),
             show,
             held,
-            true,
+            Layout::Gba,
         );
         self.spans.clear();
         self.pixels.clear();
@@ -281,7 +281,7 @@ impl ControlsOverlay {
 
     /// Clear `rect` (upright) of a strip and draw the controls clipped to it.
     fn redraw_rect(surface: &mut [u16], x_origin: i32, rect: Rect, show: Show, held: u16) {
-        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, show, held, true));
+        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, show, held, Layout::Gba));
     }
 
     /// Row bands of a strip with control pixels in `columns`, merging gaps
@@ -469,8 +469,8 @@ fn composite_rgb565_span(out: &mut [u16], source: &[u16], over_black: bool) {
 /// rerasterize only the widget that changed; visibility changes rebuild both
 /// margins. Back buffers receive only the changed widget rectangles.
 pub(super) struct GameMargins {
-    /// (what is shown, buttons held, GBA shoulder buttons).
-    state: Option<(Show, u16, bool)>,
+    /// (what is shown, buttons held, which buttons there are).
+    state: Option<(Show, u16, Layout)>,
     left: alloc::vec::Vec<u16>,
     right: alloc::vec::Vec<u16>,
 }
@@ -490,48 +490,58 @@ impl GameMargins {
     const WIDTH: i32 = 1024;
     pub(super) const HEIGHT: i32 = 600;
 
-    pub(super) fn update(&mut self, show: Show, held: u16, shoulders: bool) {
+    fn widgets(layout: Layout) -> &'static [(u16, Rect)] {
+        use frame_ui::screens::gamepad::{A, B, DIAMOND_AREA, X, Y};
+        const SNES: [(u16, Rect); 6] = {
+            let [dpad, _, _, select, start, l, r] = ControlsOverlay::WIDGETS;
+            // Six, with the four buttons as one.
+            [dpad, ((A | B) as u16 | X | Y, DIAMOND_AREA), select, start, l, r]
+        };
+        if layout == Layout::Snes { &SNES } else { &ControlsOverlay::WIDGETS }
+    }
+
+    pub(super) fn update(&mut self, show: Show, held: u16, layout: Layout) {
         match self.state {
-            Some((was, old_held, had_shoulders)) if was == show && had_shoulders == shoulders => {
+            Some((was, old_held, had)) if was == show && had == layout => {
                 if show == Show::Controls {
-                    for (mask, rect) in ControlsOverlay::WIDGETS {
+                    for &(mask, rect) in Self::widgets(layout) {
                         if (old_held ^ held) & mask != 0 {
-                            self.redraw_rect(rect, show, held, shoulders);
+                            self.redraw_rect(rect, show, held, layout);
                         }
                     }
                 }
             }
             // The menu comes or goes during play: redrawing both margins
             // held up the game for three frames.
-            Some((was, _, had_shoulders)) if Self::only_menu(was, show) && had_shoulders == shoulders => {
+            Some((was, _, had)) if Self::only_menu(was, show) && had == layout => {
                 for rect in frame_ui::screens::gamepad::MENU {
-                    self.redraw_rect(rect, show, held, shoulders);
+                    self.redraw_rect(rect, show, held, layout);
                 }
             }
-            _ => self.redraw_all(show, held, shoulders),
+            _ => self.redraw_all(show, held, layout),
         }
-        self.state = Some((show, held, shoulders));
+        self.state = Some((show, held, layout));
     }
 
-    fn redraw_all(&mut self, show: Show, held: u16, shoulders: bool) {
+    fn redraw_all(&mut self, show: Show, held: u16, layout: Layout) {
         let side = frame_ui::screens::gamepad::SIDE;
         self.left.fill(0);
         self.right.fill(0);
-        Self::redraw_surface(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), show, held, shoulders);
-        Self::redraw_surface(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), show, held, shoulders);
+        Self::redraw_surface(&mut self.left, 0, Rect::new(0, 0, side, Self::HEIGHT), show, held, layout);
+        Self::redraw_surface(&mut self.right, Self::WIDTH - side, Rect::new(Self::WIDTH - side, 0, side, Self::HEIGHT), show, held, layout);
     }
 
-    fn redraw_rect(&mut self, rect: Rect, show: Show, held: u16, shoulders: bool) {
+    fn redraw_rect(&mut self, rect: Rect, show: Show, held: u16, layout: Layout) {
         let side = frame_ui::screens::gamepad::SIDE;
         if rect.x < side {
-            Self::redraw_surface(&mut self.left, 0, rect, show, held, shoulders);
+            Self::redraw_surface(&mut self.left, 0, rect, show, held, layout);
         } else {
-            Self::redraw_surface(&mut self.right, Self::WIDTH - side, rect, show, held, shoulders);
+            Self::redraw_surface(&mut self.right, Self::WIDTH - side, rect, show, held, layout);
         }
     }
 
-    fn redraw_surface(surface: &mut [u16], x_origin: i32, rect: Rect, show: Show, held: u16, shoulders: bool) {
-        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, show, held, shoulders));
+    fn redraw_surface(surface: &mut [u16], x_origin: i32, rect: Rect, show: Show, held: u16, layout: Layout) {
+        redraw_strip(surface, x_origin, rect, |c| crate::game_controls::draw(c, show, held, layout));
     }
 
     pub(super) fn copy_all(&self, fb: &mut FrameBuffer<'_>) {
@@ -552,7 +562,8 @@ impl GameMargins {
     }
 
     pub(super) fn copy_changed(&self, fb: &mut FrameBuffer<'_>, changed: u16) {
-        for (mask, rect) in ControlsOverlay::WIDGETS {
+        let layout = self.state.map_or(Layout::Two, |(_, _, layout)| layout);
+        for &(mask, rect) in Self::widgets(layout) {
             if changed & mask != 0 {
                 self.copy_rect(fb, rect);
             }

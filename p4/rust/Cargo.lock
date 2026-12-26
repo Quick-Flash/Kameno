@@ -1492,6 +1492,7 @@ dependencies = [
  "kameno-pico8",
  "kameno-protocol",
  "kameno-settings-macros",
+ "kameno-snes",
  "log",
  "nanomp3-core",
  "platform-p4",
@@ -1615,6 +1616,15 @@ name = "kameno-settings-model"
 version = "0.1.0"
 dependencies = [
  "kameno-protocol",
+]
+
+[[package]]
+name = "kameno-snes"
+version = "0.1.0"
+dependencies = [
+ "kameno-gba",
+ "kameno-pie",
+ "spin",
 ]
 
 [[package]]

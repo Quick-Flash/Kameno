@@ -195,7 +195,7 @@ impl VdmaChannel {
 
     /// Points the channel's LLP at `item` and enables the channel.
     ///
-    /// Only `BLOCK_TFR_DONE` causes an interrupt, once for each frame. The reset value of the
+    /// `BLOCK_TFR_DONE` causes an interrupt, once for each frame, and an LLI that is not valid (Kameno). The reset value of the
     /// interrupt enables also includes the transaction-done sources, which occur for each line.
     pub(super) fn start(&mut self, item: &VdmaLinkItem) {
         let addr = item as *const VdmaLinkItem as u32;
@@ -206,9 +206,15 @@ impl VdmaChannel {
         // The interrupt enables ignore writes while the channel is enabled.
         unsafe {
             ch.intstatus_enable0()
-                .write_with_zero(|w| w.ch1_enable_block_tfr_done_intstat().set_bit());
+                .write_with_zero(|w| {
+                    w.ch1_enable_block_tfr_done_intstat().set_bit();
+                    w.ch1_enable_shadowreg_or_lli_invalid_err_intstat().set_bit()
+                });
             ch.intsignal_enable0()
-                .write_with_zero(|w| w.ch1_enable_block_tfr_done_intsignal().set_bit());
+                .write_with_zero(|w| {
+                    w.ch1_enable_block_tfr_done_intsignal().set_bit();
+                    w.ch1_enable_shadowreg_or_lli_invalid_err_intsignal().set_bit()
+                });
         }
         ch.intclear0().write(|w| unsafe { w.bits(u32::MAX) });
 
@@ -252,6 +258,17 @@ impl VdmaChannel {
 
     fn is_enabled(&self) -> bool {
         VDMA::regs().chen0().read().bits() & (1 << self.channel_id) != 0
+    }
+
+    /// Goes on after an LLI that was not valid.
+    pub(super) fn resume(&mut self) {
+        Self::resume_at(self.channel_id.into());
+    }
+
+    #[inline(always)]
+    pub(super) fn resume_at(channel_id: usize) {
+        let ch = VDMA::regs().ch(channel_id);
+        unsafe { ch.blk_tfr_resumereq0().write_with_zero(|w| w.ch1_blk_tfr_resumereq().set_bit()) };
     }
 
     fn abort(&self) {

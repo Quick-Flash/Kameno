@@ -23,6 +23,20 @@ pub const DOWN: u8 = 128;
 /// GBA shoulder buttons, in the extended Direct Sound/GBA button word.
 pub const L: u16 = 1 << 9;
 pub const R: u16 = 1 << 8;
+/// The other two buttons of the SNES.
+pub const X: u16 = 1 << 10;
+pub const Y: u16 = 1 << 11;
+
+/// The buttons that a system has beside the D-pad, Select and Start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// A and B.
+    Two,
+    /// A, B, L and R.
+    Gba,
+    /// A, B, X, Y, L and R.
+    Snes,
+}
 
 /// Width of each margin reserved for controls.
 pub const SIDE: i32 = 190;
@@ -41,6 +55,18 @@ pub const MENU: [Rect; 2] = [Rect::new(16, 20, 160, 116), HIDE];
 const SHOULDER_L: (i32, i32) = (94, 180);
 const SHOULDER_R: (i32, i32) = (930, 180);
 const SHOULDER_RADIUS: i32 = 34;
+/// The SNES's four buttons, as on its own controller: A right, B below, X above and Y left.
+const DIAMOND: (i32, i32) = (928, 374);
+const DIAMOND_STEP: i32 = 58;
+const DIAMOND_R: i32 = 34;
+const DIAMOND_BUTTONS: [(u16, (i32, i32), &str); 4] = [
+    (A as u16, (DIAMOND.0 + DIAMOND_STEP, DIAMOND.1), "A"),
+    (B as u16, (DIAMOND.0, DIAMOND.1 + DIAMOND_STEP), "B"),
+    (X, (DIAMOND.0, DIAMOND.1 - DIAMOND_STEP), "X"),
+    (Y, (DIAMOND.0 - DIAMOND_STEP, DIAMOND.1), "Y"),
+];
+/// Around those four, with their shadows.
+pub const DIAMOND_AREA: Rect = Rect::new(DIAMOND.0 - 94, DIAMOND.1 - 94, 190, 194);
 
 /// What is laid over a game.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,14 +103,15 @@ pub fn pressed(touches: impl IntoIterator<Item = (i32, i32)>) -> u8 {
     touches.into_iter().fold(0, |bits, (x, y)| bits | at(x, y))
 }
 
-/// Like [`pressed`], with optional GBA L/R hit zones in the side margins.
-pub fn pressed_with_shoulders(
+/// Like [`pressed`], with the buttons of `layout`.
+pub fn pressed_with(
     touches: impl IntoIterator<Item = (i32, i32)>,
-    shoulders: bool,
+    layout: Layout,
 ) -> u16 {
     touches.into_iter().fold(0u16, |bits, (x, y)| {
-        let mut next = bits | u16::from(at(x, y));
-        if shoulders {
+        let on_diamond = if layout == Layout::Snes { diamond_at(x, y) } else { None };
+        let mut next = bits | on_diamond.unwrap_or_else(|| u16::from(at(x, y)));
+        if layout != Layout::Two {
             if shoulder_at(x, y, SHOULDER_L) {
                 next |= L;
             }
@@ -99,6 +126,24 @@ pub fn pressed_with_shoulders(
 fn shoulder_at(x: i32, y: i32, center: (i32, i32)) -> bool {
     let (dx, dy) = (x - center.0, y - center.1);
     dx * dx + dy * dy <= SHOULDER_RADIUS * SHOULDER_RADIUS
+}
+
+/// What is held at (x, y) if that is on the SNES's four buttons or around them: between two, both.
+fn diamond_at(x: i32, y: i32) -> Option<u16> {
+    const REACH: i32 = DIAMOND_STEP + DIAMOND_R + 16;
+    let (dx, dy) = (x - DIAMOND.0, y - DIAMOND.1);
+    if x < 1024 - SIDE || dx * dx + dy * dy > REACH * REACH {
+        return None;
+    }
+    // Sectors as those of the D-pad, but narrower where two are held.
+    let mut bits = 0;
+    if dx.abs() * 2 > dy.abs() {
+        bits |= if dx > 0 { u16::from(A) } else { Y };
+    }
+    if dy.abs() * 2 > dx.abs() {
+        bits |= if dy > 0 { u16::from(B) } else { X };
+    }
+    Some(if dx * dx + dy * dy < 16 * 16 { 0 } else { bits })
 }
 
 fn at(x: i32, y: i32) -> u8 {
@@ -151,11 +196,11 @@ fn at(x: i32, y: i32) -> u8 {
 
 /// Everything in the margins; `held`: the buttons held now.
 pub fn draw(c: &mut Canvas<'_>, show: Show, held: u8) {
-    draw_with_shoulders(c, show, u16::from(held), false);
+    draw_with(c, show, u16::from(held), Layout::Two);
 }
 
-/// Draw the normal controls and, for GBA games, the optional L/R shoulder zones.
-pub fn draw_with_shoulders(c: &mut Canvas<'_>, show: Show, held: u16, shoulders: bool) {
+/// Draw the controls with the buttons of `layout`.
+pub fn draw_with(c: &mut Canvas<'_>, show: Show, held: u16, layout: Layout) {
     if show == Show::Nothing {
         return;
     }
@@ -166,7 +211,7 @@ pub fn draw_with_shoulders(c: &mut Canvas<'_>, show: Show, held: u16, shoulders:
     if !visible {
         return;
     }
-    if shoulders {
+    if layout != Layout::Two {
         shoulder(c, SHOULDER_L, "L", held & L != 0);
         shoulder(c, SHOULDER_R, "R", held & R != 0);
     }
@@ -249,33 +294,29 @@ pub fn draw_with_shoulders(c: &mut Canvas<'_>, show: Show, held: u16, shoulders:
         held & u16::from(RIGHT) != 0,
     );
 
-    // A and B: big round buttons, set diagonally.
-    for ((bx, by), bit, label) in [(BTN_A, A, "A"), (BTN_B, B, "B")] {
-        let on = held & u16::from(bit) != 0;
-        c.circle(bx, by + 4, BTN_R, theme::BG_BOTTOM, 160); // shadow
-        c.circle(
-            bx,
-            by,
-            BTN_R,
-            if on { theme::ACCENT } else { theme::CARD_HI },
-            255,
-        );
-        c.ring(
-            bx,
-            by,
-            BTN_R,
-            3,
-            if on { theme::ACCENT } else { theme::LINE },
-        );
-        c.text_centered(
-            &LABEL,
-            Rect::new(bx - BTN_R, by - BTN_R, 2 * BTN_R, 2 * BTN_R),
-            if on { theme::ON_ACCENT } else { theme::TEXT },
-            label,
-        );
+    if layout == Layout::Snes {
+        for (bit, at, label) in DIAMOND_BUTTONS {
+            button(c, at, DIAMOND_R, label, held & bit != 0);
+        }
+    } else {
+        // A and B: big round buttons, set diagonally.
+        button(c, BTN_A, BTN_R, "A", held & u16::from(A) != 0);
+        button(c, BTN_B, BTN_R, "B", held & u16::from(B) != 0);
     }
     pill(c, SELECT_R, "Select", held & u16::from(SELECT) != 0);
     pill(c, START_R, "Start", held & u16::from(START) != 0);
+}
+
+fn button(c: &mut Canvas<'_>, (x, y): (i32, i32), radius: i32, label: &str, on: bool) {
+    c.circle(x, y + 4, radius, theme::BG_BOTTOM, 160); // shadow
+    c.circle(x, y, radius, if on { theme::ACCENT } else { theme::CARD_HI }, 255);
+    c.ring(x, y, radius, 3, if on { theme::ACCENT } else { theme::LINE });
+    c.text_centered(
+        &LABEL,
+        Rect::new(x - radius, y - radius, 2 * radius, 2 * radius),
+        if on { theme::ON_ACCENT } else { theme::TEXT },
+        label,
+    );
 }
 
 fn shoulder(c: &mut Canvas<'_>, (x, y): (i32, i32), label: &str, on: bool) {
@@ -331,10 +372,10 @@ mod tests {
     fn clipped_drawing_matches_the_full_screen() {
         let held = u16::from(UP | A) | L;
         let mut full = std::vec![0u16; 1024 * 600];
-        draw_with_shoulders(&mut Canvas::new(&mut full, 1024, 600), Show::Controls, held, true);
+        draw_with(&mut Canvas::new(&mut full, 1024, 600), Show::Controls, held, Layout::Gba);
         for clip in [Rect::new(0, 276, 190, 192), Rect::new(928, 290, 96, 100), Rect::new(60, 146, 68, 68), Rect::new(854, 528, 150, 50)] {
             let mut part = std::vec![0u16; (clip.w * clip.h) as usize];
-            draw_with_shoulders(&mut Canvas::with_clip_stride(&mut part, 1024, 600, clip.w as usize, clip), Show::Controls, held, true);
+            draw_with(&mut Canvas::with_clip_stride(&mut part, 1024, 600, clip.w as usize, clip), Show::Controls, held, Layout::Gba);
             for y in 0..clip.h {
                 for x in 0..clip.w {
                     let want = full[((clip.y + y) * 1024 + clip.x + x) as usize];
@@ -386,8 +427,8 @@ mod tests {
     fn gba_shoulders_live_in_side_margins_and_are_opt_in() {
         let left = SHOULDER_L;
         let right = SHOULDER_R;
-        assert_eq!(pressed_with_shoulders([left, right], false), 0);
-        assert_eq!(pressed_with_shoulders([left, right], true), L | R);
+        assert_eq!(pressed_with([left, right], Layout::Two), 0);
+        assert_eq!(pressed_with([left, right], Layout::Gba), L | R);
         assert!(left.0 + SHOULDER_RADIUS < 192);
         assert!(right.0 - SHOULDER_RADIUS > 832);
     }
@@ -400,11 +441,11 @@ mod tests {
         for show in [Show::Nothing, Show::Menu, Show::Controls] {
             for held in [0, u16::from(A | UP), u16::from(B | LEFT) | L, u16::from(START | DOWN) | R] {
                 let mut full = std::vec![0u16; WIDTH * HEIGHT];
-                draw_with_shoulders(&mut Canvas::new(&mut full, WIDTH as i32, HEIGHT as i32), show, held, true);
+                draw_with(&mut Canvas::new(&mut full, WIDTH as i32, HEIGHT as i32), show, held, Layout::Gba);
                 assert_eq!(show == Show::Nothing, full.iter().all(|&p| p == 0));
                 for x_origin in [0, WIDTH - SIDE_WIDTH] {
                     let mut cropped = std::vec![0u16; SIDE_WIDTH * HEIGHT];
-                    draw_with_shoulders(
+                    draw_with(
                         &mut Canvas::with_clip_stride(
                             &mut cropped,
                             WIDTH as i32,
@@ -414,7 +455,7 @@ mod tests {
                         ),
                         show,
                         held,
-                        true,
+                        Layout::Gba,
                     );
                     for y in 0..HEIGHT {
                         assert_eq!(
@@ -426,5 +467,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn snes_buttons_lie_as_on_its_controller() {
+        let at = |x, y| pressed_with([(x, y)], Layout::Snes);
+        for (bit, (x, y), _) in DIAMOND_BUTTONS {
+            assert_eq!(at(x, y), bit);
+            let area = DIAMOND_AREA;
+            assert!(area.contains(x - DIAMOND_R, y - DIAMOND_R) && area.contains(x + DIAMOND_R, y + DIAMOND_R + 4));
+        }
+        assert_eq!(at(DIAMOND.0 + 40, DIAMOND.1 + 40), u16::from(A | B));
+        assert_eq!(at(DIAMOND.0 - 40, DIAMOND.1 + 40), Y | u16::from(B));
+        assert_eq!(at(START_R.x + 20, START_R.y + 20), u16::from(START));
+        assert_eq!(at(SHOULDER_R.0, SHOULDER_R.1), R);
+        assert_eq!(pressed_with([(DIAMOND.0, DIAMOND.1 - DIAMOND_STEP)], Layout::Gba) & (X | Y), 0);
     }
 }

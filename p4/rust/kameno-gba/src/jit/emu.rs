@@ -208,6 +208,8 @@ impl Emu {
                 let sh = (insn >> 20) & 31;
                 Some(match f3 {
                     0 => rs1.wrapping_add(imm_i as u32),
+                    1 if f7 == 0x30 && sh == 4 => rs1 as i8 as u32,
+                    1 if f7 == 0x30 && sh == 5 => rs1 as i16 as u32,
                     1 => rs1 << sh,
                     2 => u32::from((rs1 as i32) < imm_i),
                     3 => u32::from(rs1 < imm_i as u32),
@@ -217,6 +219,7 @@ impl Emu {
                         0x20 => ((rs1 as i32) >> sh) as u32,
                         0x30 => rs1.rotate_right(sh),
                         0x24 => (rs1 >> sh) & 1,
+                        0x34 if sh == 24 => rs1.swap_bytes(),
                         _ => panic!("bad shift {insn:#x}"),
                     },
                     6 => rs1 | imm_i as u32,
@@ -242,6 +245,8 @@ impl Emu {
                     (7, 0x20) => rs1 & !rs2,
                     (4, 0x20) => !(rs1 ^ rs2),
                     (5, 0x24) => (rs1 >> sh) & 1,
+                    (4, 0x04) => rs1 & 0xffff,
+                    (6, 0x05) => (rs1 as i32).max(rs2 as i32) as u32,
                     (_, 0x10 | 0x20 | 0x24 | 0x30 | 0x14 | 0x34 | 0x04 | 0x05) if !(f3 == 0 || (f3 == 5 && f7 == 0x20)) => {
                         panic!("unsupported bit-manipulation op {insn:#x}")
                     }

@@ -151,10 +151,14 @@ impl Display {
         self.dpi.wait_for_commit(Duration::from_millis(timeout_ms)).is_ok()
     }
 
-    /// Async [`Self::wait_presented`], without a timeout: returns once the
-    /// scanout reads the last presented buffer (up to two frames).
+    /// Async [`Self::wait_presented`]: returns once the scanout reads the last
+    /// presented buffer (up to two frames). A scanout that stopped goes on.
     pub async fn wait_committed(&mut self) {
-        self.dpi.wait_for_commit_async().await;
+        const TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_millis(200);
+        if embassy_time::with_timeout(TIMEOUT, self.dpi.wait_for_commit_async()).await.is_err() {
+            log::warn!("display: scanout stopped after {} frames, resuming", esp_hal::mipi_dsi::dpi::frames_done());
+            self.dpi.resume();
+        }
     }
 
     /// Waits for the next vsync.

@@ -38,6 +38,7 @@ mod jit_code;
 mod protocol;
 mod ui;
 mod session;
+mod snes;
 mod task_stats;
 mod tasks;
 mod card;

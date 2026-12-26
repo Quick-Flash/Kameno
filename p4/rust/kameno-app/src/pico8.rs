@@ -250,7 +250,7 @@ pub async fn run(
         let start = platform::now_us();
         let mut held = buttons(
             crate::gba::BUTTONS.load(Ordering::Relaxed)
-                | crate::game_controls::pressed_with_shoulders(),
+                | crate::game_controls::held(),
         );
         if AUTOPLAY {
             held |= kameno_pico8::autoplay::buttons(frame);

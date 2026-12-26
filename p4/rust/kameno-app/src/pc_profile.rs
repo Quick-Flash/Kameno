@@ -41,6 +41,7 @@ fn frames() -> u32 {
         .max(crate::nes::FRAMES.load(Relaxed))
         .max(crate::gba::FRAMES.load(Relaxed))
         .max(crate::pico8::FRAMES.load(Relaxed))
+        .max(crate::snes::FRAMES.load(Relaxed))
 }
 
 /// Count `pc`'s 32-byte block in an open-addressed table of (block | 1, count).

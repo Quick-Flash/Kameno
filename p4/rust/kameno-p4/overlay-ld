@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+"""The linker, and then the sections of overlay.x get the address where flash has them.
+
+They are linked for the RAM that they share. espflash goes by the address of a section and not by its load
+address when that is in flash, so it would have the boot loader copy all of them there.
+"""
+
+import struct
+import subprocess
+import sys
+
+
+def main():
+    # rustc says which linker it wants only to one it knows.
+    flavor = [] if "-flavor" in sys.argv else ["-flavor", "gnu"]
+    done = subprocess.run(["rust-lld", *flavor, *sys.argv[1:]])
+    if done.returncode != 0:
+        return done.returncode
+    path = sys.argv[sys.argv.index("-o") + 1]
+    with open(path, "r+b") as file:
+        elf = bytearray(file.read())
+        # ELF32, little endian: where the headers are, their size and how many.
+        programs, sections = struct.unpack_from("<II", elf, 28)
+        program_size, program_count, section_size, section_count, names = struct.unpack_from("<5H", elf, 42)
+        names_at = struct.unpack_from("<I", elf, sections + names * section_size + 16)[0]
+        for at in range(sections, sections + section_count * section_size, section_size):
+            name, _, _, _, offset, size = struct.unpack_from("<6I", elf, at)
+            if not elf.startswith(b".overlay.", names_at + name) or size == 0:
+                continue
+            for program in range(programs, programs + program_count * program_size, program_size):
+                kind, start, _, physical, length = struct.unpack_from("<5I", elf, program)
+                if kind == 1 and start <= offset < start + length:
+                    file.seek(at + 12)
+                    file.write(struct.pack("<I", physical + offset - start))
+                    break
+            else:
+                sys.exit("overlay-ld: a section is in no segment")
+    return 0
+
+
+sys.exit(main())

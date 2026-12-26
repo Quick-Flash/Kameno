@@ -35,8 +35,8 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 </style></head><body>
 <h1>Send to the frame</h1>
 <input id="a" placeholder="Album or playlist (optional)" autocomplete="off">
-<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.p8,.p8.png,.mp3,.txt,.avi,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. The Kameno app converts videos and sends them. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
+<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.sfc,.smc,.p8,.p8.png,.mp3,.txt,.avi,.bin" multiple></label>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba), SNES (.sfc/.smc) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. The Kameno app converts videos and sends them. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <h1>Frame Wi-Fi</h1>
@@ -100,7 +100,7 @@ picker.onchange=async()=>{
  for(const file of files){
   const row=document.createElement('div');log.prepend(row);
   try{
-   const photo=!/\.(gbc?|nes|gba|bin|mp3|txt|avi|p8)$/i.test(file.name);
+   const photo=!/\.(gbc?|nes|gba|sfc|smc|bin|mp3|txt|avi|p8)$/i.test(file.name);
    const name=photo&&!/\.jpe?g$/i.test(file.name)
     ? (file.name.replace(/\.[^.]+$/, '')||'Photo')+'.jpg' : file.name;
    row.textContent=file.name+(photo?' · preparing JPEG':' · connecting');
@@ -254,7 +254,7 @@ async fn handle(stream: &mut TcpStream) {
             let limit = size_limit(kind);
             if content_length == 0 || content_length > limit {
                 warn!("upload: rejected invalid filename or content length ({})", content_length);
-                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, or NES ROM (up to 8 MiB), a GBA ROM (up to 32 MiB), an MP3, a video from the Kameno app (.avi), a .txt recipe (up to 16 KiB), or a Kameno firmware .bin").await;
+                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, NES or SNES (.sfc/.smc) ROM (up to 8 MiB), a GBA ROM (up to 32 MiB), an MP3, a video from the Kameno app (.avi), a .txt recipe (up to 16 KiB), or a Kameno firmware .bin").await;
                 return;
             }
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");

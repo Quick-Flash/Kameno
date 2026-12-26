@@ -53,6 +53,7 @@ pub enum GameSystem {
     GameBoy,
     Gba,
     Pico8,
+    Snes,
 }
 
 impl GameSystem {
@@ -61,7 +62,7 @@ impl GameSystem {
             Self::Gba => 32 * 1024 * 1024,
             // A .p8 text cart with comments can exceed the 32 KiB image.
             Self::Pico8 => 1024 * 1024,
-            Self::Nes | Self::GameBoy => 8 * 1024 * 1024,
+            Self::Nes | Self::GameBoy | Self::Snes => 8 * 1024 * 1024,
         }
     }
 }
@@ -73,6 +74,8 @@ pub enum Kind {
     GameBoy,
     Nes,
     Gba,
+    /// A Super Nintendo game, `.sfc` or `.smc`.
+    Snes,
     /// A PICO-8 cartridge, `.p8.png` or `.p8`.
     Pico8,
     /// A Kameno app image (`.bin`), staged as `/UPDATE/KAMENO.BIN`.
@@ -105,6 +108,8 @@ impl Kind {
             Some(Kind::Nes)
         } else if ends(b".gba") {
             Some(Kind::Gba)
+        } else if ends(b".sfc") || ends(b".smc") {
+            Some(Kind::Snes)
         } else if ends(b".bin") {
             Some(Kind::Firmware)
         } else if ends(b".mp3") {
@@ -127,7 +132,7 @@ impl Kind {
     pub fn dir(self) -> &'static str {
         match self {
             Kind::Photo | Kind::Video | Kind::Album => PHOTOS_DIR,
-            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 | Kind::Group => "ROMS",
+            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 | Kind::Snes | Kind::Group => "ROMS",
             Kind::Firmware => crate::update::DIR,
             Kind::Music | Kind::Playlist => MUSIC_DIR,
             Kind::Recipe => RECIPES_DIR,
@@ -140,6 +145,7 @@ impl Kind {
             Self::Nes => Some(GameSystem::Nes),
             Self::Gba => Some(GameSystem::Gba),
             Self::Pico8 => Some(GameSystem::Pico8),
+            Self::Snes => Some(GameSystem::Snes),
             _ => None,
         }
     }
@@ -245,15 +251,15 @@ impl SaveName {
         Self::with_suffix(rom, b".sav")
     }
 
-    /// From a ROM file name; GBA names include `.gba` to avoid collisions.
+    /// From a ROM file name; GBA and SNES names include `.gba` or `.sfc` to avoid collisions.
     pub fn for_game(rom: &[u8], system: GameSystem) -> Option<Self> {
         match system {
-            GameSystem::Gba => {
+            GameSystem::Gba | GameSystem::Snes => {
                 let stem = rom
                     .iter()
                     .rposition(|&c| c == b'.')
                     .map_or(rom, |dot| rom.get(..dot).unwrap_or(rom));
-                Self::from_stem(stem, b".gba.sav")
+                Self::from_stem(stem, if system == GameSystem::Gba { b".gba.sav" } else { b".sfc.sav" })
             }
             // Saved numbers (`cartdata`) of `name.p8.png` go to `name.p8.sav`.
             GameSystem::Pico8 => {
@@ -813,6 +819,8 @@ pub struct Upload {
     /// Buffer being filled and its fill level.
     buf: usize,
     len: usize,
+    /// It starts once it is stored.
+    is_game: bool,
 }
 
 /// Start writing `/PHOTOS/<name>` (the folder by the name's kind), inside
@@ -845,7 +853,8 @@ async fn start_upload(folder: Folder, recipe: bool, name: &str) -> Option<Upload
     }
     // Every buffer returns to FREE after each upload, so one is available.
     let buf = FREE.receive().await;
-    Some(Upload { _guard: guard, buf, len: 0 })
+    let is_game = !recipe && Kind::of(name.as_bytes()).and_then(Kind::game).is_some();
+    Some(Upload { _guard: guard, buf, len: 0, is_game })
 }
 
 impl Upload {
@@ -886,6 +895,10 @@ impl Upload {
 
     /// Finish the file; true if it was stored.
     pub async fn finish(self) -> bool {
+        if self.is_game {
+            // It may not fit beside the running game. The card's task saves that one, so not after the last piece.
+            crate::games::stop().await;
+        }
         CHUNKS.send(Chunk { buf: self.buf, len: self.len, last: true }).await;
         UPLOAD_RESULT.receive().await
     }

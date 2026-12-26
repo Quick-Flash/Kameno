@@ -52,7 +52,7 @@ where
 }
 
 /// Bytes of the deep stack.
-pub const DEEP_STACK: usize = 192 * 1024;
+pub const DEEP_STACK: usize = 256 * 1024;
 const DEEP_LAYOUT: Layout = match Layout::from_size_align(DEEP_STACK, 128) {
     Ok(layout) => layout,
     Err(_) => unreachable!(),

@@ -15,7 +15,7 @@ use platform::board::Display;
 use super::controls::{ControlsOverlay, GameMargins, hardware_blend_matches};
 use super::{Input, Mode};
 use crate::files::GameSystem;
-use crate::game_controls::{Menu, Show};
+use crate::game_controls::{Layout, Menu, Show};
 
 const WIDTH: i32 = 1024;
 const HEIGHT: i32 = 600;
@@ -26,6 +26,15 @@ const MENU_US: u64 = 4_000_000;
 /// What a frame buffer's margins were drawn for: what is shown, pressed
 /// buttons, and the NES overscan crop or the GBA layout.
 type Overlay = (Show, u16, u32);
+
+/// The buttons beside the picture.
+fn layout(system: Option<GameSystem>) -> Layout {
+    match system {
+        Some(GameSystem::Gba) => Layout::Gba,
+        Some(GameSystem::Snes) => Layout::Snes,
+        _ => Layout::Two,
+    }
+}
 
 pub struct Screen {
     /// The on-screen buttons are shown.
@@ -121,9 +130,9 @@ impl Screen {
 
     /// Pass the fingers on the on-screen buttons to the running game.
     pub fn press(&self, input: &Input, visible: bool) {
-        let shoulders = crate::games::running_system() == Some(GameSystem::Gba);
+        let layout = layout(crate::games::running_system());
         let touches = if visible && self.controls { input.points.get(..input.n).unwrap_or(&[]) } else { &[] };
-        crate::game_controls::update(touches, shoulders);
+        crate::game_controls::update(touches, layout);
     }
 
     pub async fn frame(&mut self, display: &mut Display) {
@@ -138,6 +147,7 @@ impl Screen {
             Some(GameSystem::GameBoy) => crate::gameboy::FRAMES.load(Relaxed),
             Some(GameSystem::Gba) => crate::gba::PICTURES.generation().unwrap_or_default(),
             Some(GameSystem::Pico8) => crate::pico8::PICTURES.generation().unwrap_or_default(),
+            Some(GameSystem::Snes) => crate::snes::PICTURES.generation().unwrap_or_default(),
             None => {
                 Timer::after(Duration::from_millis(16)).await;
                 return;
@@ -145,7 +155,7 @@ impl Screen {
         };
         // A crop change resizes the picture, so its margins are redrawn.
         let region = crate::nes::visible_region();
-        let mut held = crate::game_controls::pressed_with_shoulders();
+        let mut held = crate::game_controls::held();
         if option_env!("KAMENO_BENCH_PLAY").is_some() {
             held |= match system {
                 Some(GameSystem::Gba) => {
@@ -162,14 +172,15 @@ impl Screen {
         // A crop or layout change resizes the picture and redraws the margins.
         let overlay = (self.show(), held, if is_nes { region.width } else { u32::from(gba_fit) });
         let mut frame_key = (system, frames, overlay);
-        let deferred_picture = matches!(system, Some(GameSystem::Gba | GameSystem::Pico8));
+        let deferred_picture = matches!(system, Some(GameSystem::Gba | GameSystem::Pico8 | GameSystem::Snes));
         // The game's next picture will carry any changed controls. An
         // overlay-only update would scale the previous picture again and
         // could hold the back buffer when the next picture arrives.
         if self.last_draw.is_some_and(|(previous_system, previous_frame, previous_overlay)| {
             previous_system == system
                 && previous_frame == frames
-                && (deferred_picture || previous_overlay == overlay)
+                // The SNES's next picture only comes with something new in it.
+                && (deferred_picture && system != Some(GameSystem::Snes) || previous_overlay == overlay)
         }) {
             Timer::after(Duration::from_millis(2)).await;
             return;
@@ -207,10 +218,10 @@ impl Screen {
                     // The GBA picture and the overlay pass cover all of
                     // the controls once the PPA path runs.
                     if self.overlay.hardware != Some(true) {
-                        crate::game_controls::draw(&mut super::canvas(&mut fb), overlay.0, overlay.1, true);
+                        crate::game_controls::draw(&mut super::canvas(&mut fb), overlay.0, overlay.1, Layout::Gba);
                     }
                 } else {
-                    self.margins.update(overlay.0, overlay.1, shoulders);
+                    self.margins.update(overlay.0, overlay.1, layout(system));
                     let redraw_all = crop_dirty
                         || previous_overlay.is_none_or(|previous| {
                             previous.0 != overlay.0 && !GameMargins::only_menu(previous.0, overlay.0)
@@ -350,6 +361,18 @@ impl Screen {
                 let side = crate::pico8::PICTURE;
                 let Some(generation) = crate::pico8::PICTURES
                     .blit_next_pending(&mut fb, (1024 - side) / 2, (600 - side) / 2, crate::pico8::SCALE)
+                    .await
+                else {
+                    Timer::after(Duration::from_millis(2)).await;
+                    return;
+                };
+                frame_key.1 = generation;
+            } else if system == Some(GameSystem::Snes) {
+                // 640x560, between the touch controls.
+                const SCALE: f32 = 1.25;
+                let (width, height) = (crate::snes::WIDTH * 5 / 4, crate::snes::HEIGHT * 5 / 4);
+                let Some((generation, _)) = crate::snes::PICTURES
+                    .blit_next_blended(&mut fb, (1024 - width) / 2, (600 - height) / 2, SCALE, &[])
                     .await
                 else {
                     Timer::after(Duration::from_millis(2)).await;

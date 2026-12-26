@@ -9,7 +9,7 @@
 //! (`touch`). Fills use the AXI GDMA, and scaling and the blends after a
 //! scale the PPA (see `dma`); other blending runs on the CPU (`gfx`).
 
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use critical_section::Mutex;
@@ -118,21 +118,9 @@ pub static PPA_SCALE_US: AtomicU32 = AtomicU32::new(0);
 pub static PPA_BLEND_US: AtomicU32 = AtomicU32::new(0);
 
 static PRESENTED: AtomicU32 = AtomicU32::new(0);
-/// Time `Display::init` started scanout, in microseconds.
-static SCANOUT_START: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
-
-/// Panel timing: pixel clock (MHz) over total pixels per frame.
-const PIXEL_CLOCK_MHZ: u64 = 52;
-const FRAME_PIXELS: u64 = (1024 + 10 + 160 + 160) * (600 + 1 + 23 + 12);
-
-/// Frames scanned out since the panel started (panel refreshes, not
-/// renders). esp-hal does not expose its frame counter, so this is derived
-/// from elapsed time and the panel timing: the DPI scans out continuously.
+/// Frames sent to the panel since it started (panel refreshes, not renders).
 pub fn scanout_frames() -> u32 {
-    let Some(start) = critical_section::with(|cs| SCANOUT_START.borrow(cs).get()) else {
-        return 0;
-    };
-    (crate::now_us().saturating_sub(start) * PIXEL_CLOCK_MHZ / FRAME_PIXELS) as u32
+    esp_hal::mipi_dsi::dpi::frames_done()
 }
 
 /// Frames presented since boot by any app (renders, not panel refreshes).
@@ -169,7 +157,6 @@ impl Display {
             _ => EspError(ESP_ERR_NOT_FOUND),
         })?;
         let backlight = Backlight::new(ledc, pin);
-        critical_section::with(|cs| SCANOUT_START.borrow(cs).set(Some(crate::now_us())));
         Ok(Self { panel, backlight, queued: false })
     }
 

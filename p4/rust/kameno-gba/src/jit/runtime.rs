@@ -16,7 +16,7 @@ use core::ops::Range;
 use super::background::{self, Shared, Worker};
 use super::code::CodeMemory;
 use super::map::KeyMap;
-use super::rv::{self, *};
+use super::own_rv::{self as rv, *};
 use super::translate::{Guest, Output, Tramps, Translator};
 use super::{HELPER_LOAD, HELPER_PSR, HELPER_SHIFT, HELPER_SLOTS, HELPER_STORE, JitCtx, LOAD_KINDS, STORE_WIDTHS, code_timing, off, reload_cycles};
 

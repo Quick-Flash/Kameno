@@ -112,7 +112,7 @@ fn draw_lines(job: &mut FrameRenderer, first: usize, picture: &mut platform::gfx
         for (line, row) in (first..).zip(lines.chunks_exact_mut(LINE / 8)) {
             row.copy_from_slice(job.render_row(line));
         }
-        doubler.push(&lines, LINE);
+        doubler.push(&lines, LINE, LINE);
     }
 }
 
@@ -637,7 +637,7 @@ pub async fn run(
         paced.get_or_insert_with(platform::dma::Paced::new);
 
         let frame = FRAMES.load(Ordering::Relaxed);
-        let keys = BUTTONS.load(Ordering::Relaxed) | crate::game_controls::pressed_with_shoulders()
+        let keys = BUTTONS.load(Ordering::Relaxed) | crate::game_controls::held()
             | benchmark_buttons(frame.wrapping_sub(first_frame));
         // A/B: from frame 1800, alternate 600 interpreted and 600 translated frames.
         #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]

@@ -16,9 +16,10 @@ pub enum Tab {
     GameBoy,
     Gba,
     Pico8,
+    Snes,
 }
 
-pub const TABS: [Tab; 4] = [Tab::Nes, Tab::GameBoy, Tab::Gba, Tab::Pico8];
+pub const TABS: [Tab; 5] = [Tab::Nes, Tab::GameBoy, Tab::Gba, Tab::Pico8, Tab::Snes];
 
 impl Tab {
     pub fn name(self) -> &'static str {
@@ -27,6 +28,7 @@ impl Tab {
             Tab::GameBoy => "Game Boy",
             Tab::Gba => "GBA",
             Tab::Pico8 => "PICO-8",
+            Tab::Snes => "SNES",
         }
     }
 
@@ -37,6 +39,7 @@ impl Tab {
             Tab::GameBoy => ("GB", rgb(104, 78, 196)),
             Tab::Gba => ("GBA", rgb(46, 116, 156)),
             Tab::Pico8 => ("P8", rgb(206, 24, 84)),
+            Tab::Snes => ("SNES", rgb(92, 92, 150)),
         }
     }
 }
@@ -56,7 +59,7 @@ pub struct Model<'a> {
     pub groups: &'a [&'a str],
     /// How many games there are in all, and of each console.
     pub all: usize,
-    pub counts: [usize; 4],
+    pub counts: [usize; TABS.len()],
     /// First row shown on the left.
     pub row: usize,
     pub names: &'a [&'a str],
@@ -171,6 +174,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
             List::Console(Tab::GameBoy) => "Send .gb or .gbc files with the Kameno app.",
             List::Console(Tab::Gba) => "Send .gba files with the Kameno app.",
             List::Console(Tab::Pico8) => "Send .p8.png carts with the Kameno app.",
+            List::Console(Tab::Snes) => "Send .sfc or .smc files with the Kameno app.",
         };
         c.text_centered(&BODY, GRID, theme::MUTED, note);
     }
@@ -376,7 +380,7 @@ mod tests {
             list: List::All,
             groups: &["Co-op", "Mario", "Platformers", "Puzzle", "Role-playing"],
             all: 137,
-            counts: [21, 34, 38, 44],
+            counts: [21, 34, 38, 41, 3],
             row: 0,
             systems: &[Tab::Nes, Tab::GameBoy, Tab::Gba, Tab::Pico8],
             names,
@@ -409,8 +413,8 @@ mod tests {
         assert_eq!(dragged(137, 5, (8, 0), start, -100_000), Some(Action::Scroll(128)), "the last row stays in its columns");
         assert_eq!(dragged(137, 5, (8, 0), start, 5000), Some(Action::Scroll(0)));
         assert_eq!(dragged(5, 5, (0, 0), start, -500), Some(Action::Scroll(0)), "nothing to scroll");
-        assert_eq!(dragged(137, 5, (8, 0), (100, 300), -5000), Some(Action::Rows(3)));
-        assert_eq!(dragged(137, 2, (8, 0), (100, 300), -5000), Some(Action::Rows(0)), "all rows fit");
+        assert_eq!(dragged(137, 5, (8, 0), (100, 300), -5000), Some(Action::Rows(4)));
+        assert_eq!(dragged(137, 1, (8, 0), (100, 300), -5000), Some(Action::Rows(0)), "all rows fit");
         assert_eq!(dragged(137, 5, (8, 0), RESUME.center(), -94), None);
     }
 
@@ -423,12 +427,12 @@ mod tests {
         assert_eq!(at(&m, Target::Up), None);
         assert_eq!(at(&m, Target::Row(Row::At(0))), Some(Action::Show(List::All)));
         assert_eq!(at(&m, Target::Row(Row::At(3))), Some(Action::Show(List::Console(Tab::Gba))));
-        assert_eq!(at(&m, Target::Row(Row::At(5))), Some(Action::Show(List::Group(0))));
+        assert_eq!(at(&m, Target::Row(Row::At(6))), Some(Action::Show(List::Group(0))));
         assert_eq!(at(&m, Target::Row(Row::At(8))), None, "the scroll buttons are there");
-        assert_eq!(at(&m, Target::Row(Row::Down)), Some(Action::Rows(3)));
+        assert_eq!(at(&m, Target::Row(Row::Down)), Some(Action::Rows(4)));
         assert_eq!(at(&m, Target::Change), None, "no group");
-        let end = Model { row: 3, list: List::Group(4), scroll: 128, ..model(&NAMES[..9]) };
-        assert_eq!(at(&end, Target::Row(Row::At(10))), Some(Action::NewGroup));
+        let end = Model { row: 4, list: List::Group(4), scroll: 128, ..model(&NAMES[..9]) };
+        assert_eq!(at(&end, Target::Row(Row::At(11))), Some(Action::NewGroup));
         assert_eq!(at(&end, Target::Change), Some(Action::Change));
         assert_eq!(at(&end, Target::Game(8)), Some(Action::Open(136)));
         assert_eq!(at(&end, Target::Game(9)), None, "only 9 games on the last page");

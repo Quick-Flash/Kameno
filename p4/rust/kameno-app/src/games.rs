@@ -22,6 +22,7 @@ pub fn spawn(spawner: Spawner) {
     crate::nes::spawn_scanline_worker(spawner);
     crate::gba::spawn_renderer(spawner);
     crate::pico8::spawn_screen_task(spawner);
+    crate::snes::spawn_painter(spawner);
 }
 
 /// Development builds can boot straight into a game (`KAMENO_BOOT_ROM`).
@@ -275,6 +276,8 @@ pub fn running_system() -> Option<GameSystem> {
         Some(GameSystem::GameBoy)
     } else if crate::pico8::RUNNING.load(Ordering::Acquire) {
         Some(GameSystem::Pico8)
+    } else if crate::snes::RUNNING.load(Ordering::Acquire) {
+        Some(GameSystem::Snes)
     } else {
         None
     }
@@ -327,6 +330,8 @@ async fn emulator() {
         let fixture = include_bytes!(env!("KAMENO_GBA_PROBE_ROM"));
         if let Some(mut rom) = platform::gfx::PsramBuf::new(fixture.len()) {
             rom.as_mut_slice().copy_from_slice(fixture);
+            // SAFETY: this is the emulator task, before its first machine.
+            unsafe { crate::session::load_code(GameSystem::Gba) };
             crate::gba::run(rom, None, kameno_gba::Boot::Cartridge, &mut audio, true, None)
                 .await
                 .unwrap_or_else(|error| warn!("gba probe: {:?}", error));
@@ -341,6 +346,8 @@ async fn emulator() {
         };
         PLAYING.store(true, Ordering::Release);
         ROM_NAME.lock(|name| name.set(save.map(|save| (system, save))));
+        // SAFETY: this is the emulator task, and the last machine is gone.
+        unsafe { crate::session::load_code(system) };
         let started = match system {
             GameSystem::Nes => apart!(crate::nes::run(rom, &mut audio, show, save)).map_err(|error| match error {
                 crate::nes::StartError::NoMemory => warn!("nes: not started: out of memory"),
@@ -351,6 +358,10 @@ async fn emulator() {
                 crate::pico8::StartError::NoMemory => warn!("pico8: not started: out of memory"),
                 crate::pico8::StartError::BadCart(reason) => warn!("pico8: cartridge rejected: {:?}", reason),
             }),
+            GameSystem::Snes => apart!(crate::snes::run(rom, &mut audio, show, save)).map_err(|error| match error {
+                crate::snes::StartError::NoMemory => warn!("snes: not started: out of memory"),
+                crate::snes::StartError::BadRom(reason) => warn!("snes: cartridge rejected: {:?}", reason),
+            }),
             GameSystem::Gba => apart!(crate::gba::run(rom, tail, bios, &mut audio, show, save)).map_err(|error| match error {
                 crate::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
                 crate::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
@@ -358,6 +369,7 @@ async fn emulator() {
         };
         crate::gba::PICTURES.release().await;
         crate::pico8::PICTURES.release().await;
+        crate::snes::PICTURES.release().await;
         PLAYING.store(false, Ordering::Release);
         if started.is_err() {
             START_FAILED.store(true, Ordering::Release);

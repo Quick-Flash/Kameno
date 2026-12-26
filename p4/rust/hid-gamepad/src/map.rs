@@ -23,6 +23,10 @@ pub const L: usize = 9;
 /// Leaves the game (and returns to it).
 pub const MENU: usize = 10;
 pub const CONTROLS: usize = 11;
+/// The bits of the SNES's other two buttons beside those of the first ten controls. No map has them: see
+/// [`Pad::x_and_y`].
+pub const X: usize = 10;
+pub const Y: usize = 11;
 
 /// A controller model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +40,16 @@ impl Pad {
     /// PowerA's wired Switch pads, which are plain HID.
     fn wired_switch(self) -> bool {
         self.vendor == 0x20d6 && matches!(self.product, 0xa711..=0xa718)
+    }
+
+    /// The buttons (0 for none) above and to the left of the others: the SNES's X and Y.
+    pub fn x_and_y(self) -> [u8; 2] {
+        match self.kind {
+            Kind::SwitchPro => [3, 4],
+            Kind::Xbox360 | Kind::XboxOne => [4, 3],
+            // PlayStation and wired Switch pads, and most others.
+            Kind::Hid => [4, 1],
+        }
     }
 
     pub fn name(self) -> &'static str {

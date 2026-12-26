@@ -13,9 +13,9 @@ description = "The Kameno application: screens, photos, music, games, upload pag
 crate-type = ["rlib"]
 
 [features]
-# Translate GBA ARM/Thumb code and PICO-8 bytecode to RISC-V (kameno-gba and
-# kameno-pico8 `jit`; executable PSRAM).
-gba-jit = ["kameno-gba/jit", "kameno-pico8/jit"]
+# Translate GBA ARM/Thumb code, PICO-8 bytecode and the Super FX's programs to
+# RISC-V (`jit` of kameno-gba, kameno-pico8 and kameno-snes; executable PSRAM).
+gba-jit = ["kameno-gba/jit", "kameno-pico8/jit", "kameno-snes/jit"]
 # Development: check the translator's arena for overwrites (jit_code.rs).
 jit-check = ["gba-jit"]
 # Replace the app with the scheduler measurement probe (sched_probe.rs).
@@ -50,6 +50,7 @@ hid-gamepad = { path = "../hid-gamepad" }
 kameno-math = { path = "../kameno-math" }
 kameno-gba = { path = "../kameno-gba" }
 kameno-pico8 = { path = "../kameno-pico8" }
+kameno-snes = { path = "../kameno-snes" }
 kameno-gb = { path = "../kameno-gb" }
 kameno-protocol = { path = "../kameno-protocol" }
 frame-settings = { path = "../frame-settings" }

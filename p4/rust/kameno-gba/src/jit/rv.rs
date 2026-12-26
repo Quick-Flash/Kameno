@@ -159,6 +159,21 @@ pub const fn rori(rd: Reg, rs1: Reg, sh: u32) -> u32 {
 pub const fn bexti(rd: Reg, rs1: Reg, bit: u32) -> u32 {
     i(0x13, rd, 5, rs1, (0x480 | bit) as i32)
 }
+pub const fn max(rd: Reg, a: Reg, b: Reg) -> u32 {
+    r(0x33, rd, 6, a, b, 0x05)
+}
+pub const fn zext_h(rd: Reg, rs1: Reg) -> u32 {
+    r(0x33, rd, 4, rs1, ZERO, 0x04)
+}
+pub const fn sext_b(rd: Reg, rs1: Reg) -> u32 {
+    i(0x13, rd, 1, rs1, 0x604)
+}
+pub const fn sext_h(rd: Reg, rs1: Reg) -> u32 {
+    i(0x13, rd, 1, rs1, 0x605)
+}
+pub const fn rev8(rd: Reg, rs1: Reg) -> u32 {
+    i(0x13, rd, 5, rs1, 0x698)
+}
 pub const fn div(rd: Reg, a: Reg, b: Reg) -> u32 {
     r(0x33, rd, 4, a, b, 1)
 }
@@ -240,6 +255,9 @@ pub fn compress(insn: u32) -> Option<u16> {
             0 if imm == 0 && rd != 0 && rs1 != 0 => Some(cr(0, rd, rs1)),
             0 if rs1 == 0 && rd != 0 && fits6(imm) => Some(ci(0b010, rd, imm, 0b01)),
             0 if rd == rs1 && rd != 0 && imm != 0 && fits6(imm) => Some(ci(0b000, rd, imm, 0b01)),
+            1 if f7 == 0x30 && rd == rs1 && (rs2 == 4 || rs2 == 5) => {
+                Some(zcb_unary(prime(rd)?, if rs2 == 4 { 0b001 } else { 0b011 }))
+            }
             1 if f7 == 0 && rd == rs1 && rd != 0 && rs2 != 0 => Some(ci(0b000, rd, rs2 as i32, 0b10)),
             5 if rd == rs1 && rs2 != 0 && (f7 == 0 || f7 == 0x20) => {
                 Some(cb(if f7 == 0 { 0b00 } else { 0b01 }, prime(rd)?, rs2 as i32))
@@ -258,6 +276,7 @@ pub fn compress(insn: u32) -> Option<u16> {
             Some((0b100_111 << 10 | prime(rd)? << 7 | 0b10 << 5 | prime(other)? << 2 | 0b01) as u16)
         }
         0x33 if rd != 0 => match (f7, f3) {
+            (0x04, 4) if rd == rs1 && rs2 == 0 => Some(zcb_unary(prime(rd)?, 0b010)),
             (0, 0) if rs1 == rd && rs2 != 0 => Some(cr(1, rd, rs2)),
             (0, 0) if rs2 == rd && rs1 != 0 => Some(cr(1, rd, rs1)),
             (0, 0) if rs1 == 0 && rs2 != 0 => Some(cr(0, rd, rs2)),
@@ -356,6 +375,9 @@ pub fn expand(c: u16) -> Option<u32> {
         (0b01, 0b100) if (c >> 10) & 7 == 0b111 => match (c >> 5) & 3 {
             0b11 => match (c >> 2) & 7 {
                 0b000 => Some(andi(rdp, rdp, 0xff)),
+                0b001 => Some(sext_b(rdp, rdp)),
+                0b010 => Some(zext_h(rdp, rdp)),
+                0b011 => Some(sext_h(rdp, rdp)),
                 0b101 => Some(xori(rdp, rdp, -1)),
                 _ => None,
             },
@@ -598,6 +620,14 @@ impl Asm {
         self.placed(section, index)
     }
 
+    /// Bytes from the start to a bound label (valid after `finish`).
+    pub fn label_offset(&self, label: Label) -> usize {
+        match self.labels[label.0 as usize].expect("label bound") {
+            (Section::Hot, half) => half * 2,
+            (Section::Cold, half) => (self.hot.len() + half) * 2,
+        }
+    }
+
     /// `auipc rd`/`jalr link, rd` to an absolute address (any distance).
     pub fn far(&mut self, link: Reg, scratch: Reg, target: u32) {
         self.align();
@@ -822,7 +852,10 @@ mod tests {
             assert_eq!(compress(word), Some(half), "{word:08x}");
         }
         // Zcb, checked against llvm-mc.
-        let zcb: [(u32, u16); 8] = [
+        let zcb: [(u32, u16); 11] = [
+            (zext_h(A0, A0), 0x9d69),
+            (sext_b(A0, A0), 0x9d65),
+            (sext_h(A0, A0), 0x9d6d),
             (lhu(A0, A1, 2), 0x85a8),
             (lh(A0, A1, 2), 0x85e8),
             (sb(A0, A1, 3), 0x89e8),
@@ -843,6 +876,11 @@ mod tests {
         assert_eq!(bext(T2, T2, T0), 0x48e3_d3b3);
         assert_eq!(rori(A0, A1, 7), 0x6075_d513);
         assert_eq!(bexti(T2, 18, 31), 0x49f9_5393);
+        assert_eq!(max(A0, A1, A2), 0x0ac5_e533);
+        assert_eq!(zext_h(A0, A1), 0x0805_c533);
+        assert_eq!(sext_b(A0, A1), 0x6045_9513);
+        assert_eq!(sext_h(A0, A1), 0x6055_9513);
+        assert_eq!(rev8(A0, A1), 0x6985_d513);
         // Out of range or wrong registers: full size.
         for word in [addi(A0, A0, 32), lw(5, S0, 4), sw(A0, A1, 128), lw(A0, A1, 2), sub(A0, A1, A0), slli(A0, A0, 0)] {
             assert_eq!(compress(word), None, "{word:08x}");

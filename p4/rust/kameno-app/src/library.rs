@@ -33,7 +33,7 @@ pub static GROUPS_CHANGED: core::sync::atomic::AtomicBool = core::sync::atomic::
 struct State {
     list: List,
     // One PSRAM-backed list per tab. Reuse capacity across refreshes.
-    games: [Vec<Entry>; 4],
+    games: [Vec<Entry>; TABS.len()],
     groups: Vec<Folder>,
     /// The group whose games are to be chosen; `None`: a new one.
     change: Option<Folder>,
@@ -60,7 +60,7 @@ struct RenderOnly(UnsafeCell<State>);
 unsafe impl Sync for RenderOnly {}
 static LIBRARY: RenderOnly = RenderOnly(UnsafeCell::new(State {
     list: List::All,
-    games: [const { Vec::new() }; 4],
+    games: [const { Vec::new() }; TABS.len()],
     groups: Vec::new(),
     change: None,
     shown: Vec::new(),
@@ -85,6 +85,7 @@ pub fn tab_for(system: GameSystem) -> Tab {
         GameSystem::GameBoy => Tab::GameBoy,
         GameSystem::Gba => Tab::Gba,
         GameSystem::Pico8 => Tab::Pico8,
+        GameSystem::Snes => Tab::Snes,
     }
 }
 

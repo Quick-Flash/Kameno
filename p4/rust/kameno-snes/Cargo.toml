@@ -1,0 +1,19 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+[package]
+name = "kameno-snes"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+description = "Super Nintendo emulator core, a fork of snesemu."
+
+[features]
+# Translate the Super FX's programs to RISC-V, with the GBA translator's assembler.
+jit = ["dep:kameno-gba"]
+
+[dependencies]
+kameno-gba = { path = "../kameno-gba", features = ["jit"], optional = true }
+kameno-pie = { path = "../kameno-pie" }
+spin = { version = "0.9.8", default-features = false, features = ["spin_mutex"] }

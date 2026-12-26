@@ -124,6 +124,19 @@ Ways to keep token use down:
       e8:f6:0a:ec:20:68) take no DCS command over DSI. The picture is turned
       in software, so nothing depends on it. What was tried and what is
       left to try: `docs/plan-done.md`, step 16.
+- [ ] SNES: 60 fps of game logic and at the panel. All 14 games run and
+      average 59.7 to 60.0 of both (2026-12-26, recorded play on the frame).
+      Left:
+      1. Single dips. Kirby's demo is up to 15% of a frame too slow in
+         runs of five frames (its object sort is done at once now, see
+         `cpu/scan.rs`, which cut the sound gaps by two thirds), Star
+         Fox has frames of 21 to 23 ms in most scenes, and Yoshi's Island
+         and Doom a few of up to 26 ms. (New Super FX code froze them for
+         up to 56 ms, and is spread over frames now: `BLOCK_DELAY`.)
+      2. More play than the recordings have: bosses, RPG battles, Zelda's
+         rooms, the later stages of the games with chips, two players.
+      3. When the painter is a frame late, it draws half of the changed
+         lines (`Painter::halve`). Look at that in motion, in Mario RPG.
 
 ### For the user
 

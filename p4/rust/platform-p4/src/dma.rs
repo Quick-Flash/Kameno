@@ -279,14 +279,19 @@ impl Lease {
     /// Queue `n` bytes (a multiple of 128 at a 128-aligned `dst`) from `src`,
     /// or from the fill block. False if the batch is full: run it first.
     fn push(&mut self, dst: *mut u8, src: Option<*const u8>, n: usize) -> bool {
-        let Some(engine) = self.engine.as_mut() else { return false };
-        if engine.rx_chain.0.len + n.div_ceil(CHUNK) > MAX_DESC {
-            return false;
-        }
         // SAFETY: `dst` is valid for `n` bytes (caller); the range is whole
         // cache lines, nothing reads it until the batch is done, and any
         // dirty lines in it are about to be overwritten in full.
         unsafe { DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(dst, n)) }.invalidate();
+        self.add(dst, src, n)
+    }
+
+    /// As `push`, for a `dst` of which nothing is in the cache.
+    fn add(&mut self, dst: *mut u8, src: Option<*const u8>, n: usize) -> bool {
+        let Some(engine) = self.engine.as_mut() else { return false };
+        if engine.rx_chain.0.len + n.div_ceil(CHUNK) > MAX_DESC {
+            return false;
+        }
         if let Some(src) = src {
             // SAFETY: `src` is valid for `n` bytes (caller); writing back
             // the cache lines it covers only makes memory current.
@@ -1362,21 +1367,50 @@ pub struct Doubler<'a> {
     // Before `out`: dropping it stops the DMA.
     lease: Option<Lease>,
     out: &'a mut [u16],
+    /// Nothing of `out` is in the cache.
+    is_clean: bool,
 }
 
 impl<'a> Doubler<'a> {
     /// `out` takes the enlarged rows in order.
     pub fn new(out: &'a mut [u16]) -> Self {
         let lease = if dma_range(out.as_ptr() as usize, out.len() * 2) { Lease::try_acquire() } else { None };
-        Self { lease, out }
+        // All at once, as each time takes long. Rows that are not whole cache lines do it themselves.
+        let is_clean = (out.as_ptr() as usize | out.len() * 2).is_multiple_of(LINE);
+        if lease.is_some() && is_clean {
+            // SAFETY: the range is whole cache lines, and all of it is about to be overwritten, but for rows left
+            // out, which `finish` said were not only in the cache.
+            unsafe { DmaAlignedRef::new_unchecked(&*out) }.invalidate();
+        }
+        Self { lease, out, is_clean }
     }
 
     /// Convert and enlarge the next rows (see [`double_line`]), `width` pixels
-    /// each: at most [`ROWS_PIXELS`] once enlarged, or the CPU writes them.
-    pub fn push(&mut self, src: &[Pixels], width: usize) {
+    /// each and `stride` apart: at most [`ROWS_PIXELS`] once enlarged, or the
+    /// CPU writes them.
+    pub fn push(&mut self, src: &[Pixels], width: usize, stride: usize) {
+        let size = if stride == 0 { 0 } else { src.len() * 8 / stride * width * 4 };
+        self.write(size, |out| double(out, src, width, stride));
+    }
+
+    /// The same for rows that are as wide as those of `out` already: each is only written twice. All rows of `src` have
+    /// `width` pixels.
+    pub fn push_wide(&mut self, src: &[u16], width: usize) {
+        self.write(src.len() * 2, |out| {
+            for (row, rows) in src.chunks_exact(width.max(1)).zip(out.chunks_exact_mut(width.max(1) * 2)) {
+                let (first, second) = rows.split_at_mut(width);
+                let pairs = first.as_chunks_mut().0.iter_mut().zip(second.as_chunks_mut().0);
+                for ((first, second), &pixels) in pairs.zip(row.as_chunks().0) {
+                    let pixels = two_in_565(pixels);
+                    (*first, *second) = (pixels, pixels);
+                }
+            }
+        });
+    }
+
+    fn write(&mut self, size: usize, make: impl Fn(&mut [u16])) {
         self.wait();
-        let size = src.len() * 8 * 4;
-        if width == 0 || self.out.len() < size {
+        if size == 0 || self.out.len() < size {
             return;
         }
         let (out, rest) = core::mem::take(&mut self.out).split_at_mut(size);
@@ -1385,15 +1419,32 @@ impl<'a> Doubler<'a> {
             // SAFETY: the lease is held and its last batch is done, so
             // nothing else uses `ROWS`; any bit pattern is a valid pixel.
             let rows = unsafe { core::slice::from_raw_parts_mut((&raw mut ROWS).cast::<u16>(), size) };
-            double(rows, src, width);
-            // SAFETY: `out` stays borrowed by `self`'s lifetime, and is not
-            // touched again; `rows` holds as many bytes, elsewhere.
-            if unsafe { queue_copy(lease, out.as_mut_ptr().cast(), rows.as_ptr().cast(), size * 2) } && lease.start() {
+            make(rows);
+            let (to, from) = (out.as_mut_ptr().cast::<u8>(), rows.as_ptr().cast::<u8>());
+            let queued = if self.is_clean && (to as usize | size * 2).is_multiple_of(LINE) {
+                lease.add(to, Some(from), size * 2)
+            } else {
+                // SAFETY: `out` stays borrowed by `self`'s lifetime, and is not
+                // touched again; `rows` holds as many bytes, elsewhere.
+                unsafe { queue_copy(lease, to, from, size * 2) }
+            };
+            if queued && lease.start() {
                 return;
             }
             self.lease = None;
         }
-        double(out, src, width);
+        make(out);
+    }
+
+    /// Leaves out this many of the enlarged pixels, which stay as they are.
+    pub fn skip(&mut self, size: usize) {
+        self.out = core::mem::take(&mut self.out).get_mut(size..).unwrap_or(&mut []);
+    }
+
+    /// Ends it. Whether the DMA wrote all rows, so that none are only in the cache.
+    pub fn finish(mut self) -> bool {
+        self.wait();
+        self.lease.is_some()
     }
 
     /// Until the DMA has written the rows pushed last.
@@ -1418,13 +1469,21 @@ impl Drop for Doubler<'_> {
     }
 }
 
+/// Two pixels from RGB555 to RGB565.
+fn two_in_565([left, right]: [u16; 2]) -> [u16; 2] {
+    let two = u32::from(left) | u32::from(right) << 16;
+    let out = (two & 0x001F_001F) << 11 | (two & 0x03E0_03E0) << 1 | two >> 4 & 0x0020_0020 | two >> 10 & 0x001F_001F;
+    [out as u16, (out >> 16) as u16]
+}
+
 /// `src`'s rows of `width` pixels (a multiple of 8), converted and enlarged
 /// into `out`, which is 16-byte aligned.
-fn double(out: &mut [u16], src: &[Pixels], width: usize) {
+#[esp_hal::ram]
+fn double(out: &mut [u16], src: &[Pixels], width: usize, stride: usize) {
     // SAFETY: eight pixels are a valid `Pixels`.
     let (_, out, _) = unsafe { out.align_to_mut::<Pixels>() };
-    for (line, rows) in src.chunks_exact(width / 8).zip(out.chunks_exact_mut(width / 2)) {
-        double_line(rows, line);
+    for (line, rows) in src.chunks_exact(stride / 8).zip(out.chunks_exact_mut(width / 2)) {
+        double_line(rows, &line[..width / 8]);
     }
 }
 

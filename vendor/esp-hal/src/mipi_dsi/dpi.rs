@@ -33,9 +33,10 @@ use crate::{
 static VDMA_ISR_CHANNEL: atomic::AtomicU8 = atomic::AtomicU8::new(0);
 
 const MAX_FBS: usize = 3;
-/// LLIs in the circular DMA ring.  The ISR re-arms each one immediately after
-/// the DMA consumes it, so the ring never suspends regardless of ring depth.
-/// Two is sufficient; keeping it small reduces ISR overhead.
+/// LLIs in the circular DMA ring. The ISR re-arms each one after the DMA consumes it. If it comes more
+/// than a frame late, the DMA stops at one that is not armed, and the ISR lets it go on (Kameno:
+/// before, the panel stayed white). With more LLIs that could not happen, but the DMA reads the next
+/// one ahead when it is armed, so that each commit would be shown a frame later.
 const NUM_LLIS: usize = 2;
 const DMA_BURST_LEN: u32 = 256;
 const FIFO_EMPTY_THRESHOLD: u32 = 1024 - DMA_BURST_LEN;
@@ -164,6 +165,9 @@ impl core::error::Error for CommitTimeout {}
 fn vdma_block_done_isr() {
     let channel_id = VDMA_ISR_CHANNEL.load(atomic::Ordering::Relaxed) as usize;
     let ch = VDMA::regs().ch(channel_id);
+    let status = ch.intstatus0().read();
+    let stopped = status.ch1_shadowreg_or_lli_invalid_err_intstat().bit_is_set();
+    let is_done = status.ch1_block_tfr_done_intstat().bit_is_set();
     ch.intclear0().write(|w| unsafe { w.bits(0xFFFFFFFF) });
 
     LLI_STORAGE.with(|storage| {
@@ -175,12 +179,22 @@ fn vdma_block_done_isr() {
         storage.writeback();
     });
 
-    FRAMES_DONE.fetch_add(1, atomic::Ordering::Release);
+    if stopped {
+        VdmaChannel::resume_at(channel_id);
+    }
+    if is_done {
+        FRAMES_DONE.fetch_add(1, atomic::Ordering::Release);
+    }
     WAKER.wake();
 }
 
 /// Frame blocks that the VDMA completed, counted by `vdma_block_done_isr`.
 static FRAMES_DONE: atomic::AtomicU32 = atomic::AtomicU32::new(0);
+
+/// Kameno: frame blocks that the DMA has sent to the panel since the start.
+pub fn frames_done() -> u32 {
+    FRAMES_DONE.load(atomic::Ordering::Acquire)
+}
 
 // ── Async waker ───────────────────────────────────────────────────────────────
 
@@ -592,6 +606,18 @@ impl<'d> DsiDpi<'d> {
             }
         })
         .await
+    }
+
+    /// Kameno: arms all LLIs and tells the DMA to go on, if it stopped at one that was not.
+    pub fn resume(&mut self) {
+        LLI_STORAGE.with(|storage| {
+            let mut storage = storage.get_mut();
+            for lli in storage.iter() {
+                lli.rearm();
+            }
+            storage.writeback();
+        });
+        self.channel.resume();
     }
 
     /// Blocks until the DSI bridge signals the start of the next vertical blank.
