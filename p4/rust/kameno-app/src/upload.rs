@@ -35,8 +35,8 @@ input{display:block;width:100%;margin-top:12px;font:inherit}
 </style></head><body>
 <h1>Send to the frame</h1>
 <input id="a" placeholder="Album or playlist (optional)" autocomplete="off">
-<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.gb,.gbc,.nes,.gba,.sfc,.smc,.p8,.p8.png,.mp3,.txt,.avi,.bin" multiple></label>
-<p>Photos your browser can open are resized and converted to JPEG before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba), SNES (.sfc/.smc) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. The Kameno app converts videos and sends them. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
+<label>Tap to choose photos or game ROMs<input id="f" type="file" accept="image/*,.zip,.gb,.gbc,.nes,.gba,.sfc,.smc,.p8,.p8.png,.mp3,.txt,.avi,.bin" multiple></label>
+<p>Photos your browser can open are resized and converted to JPEG before sending. Choose games individually or in a ZIP. Your browser unpacks each game before sending. Game Boy (.gb/.gbc), NES (.nes), GBA (.gba), SNES (.sfc/.smc) ROMs and PICO-8 carts (.p8.png, .p8) open in the emulator. The Kameno app converts videos and sends them. MP3s go to the music player, .txt recipes to Recipes; .m3u playlists and .album lists name files already on the frame. Photos and MP3s go into the album or playlist named above (made if new); without one, into the main one. A signed Kameno firmware file (kameno-update.bin) is checked, then installed; the frame restarts.</p>
 <p>If the Wi-Fi sign-in window cannot choose files, open this page in your regular browser while connected to the frame.</p>
 <div id="log" role="status"></div>
 <h1>Frame Wi-Fi</h1>
@@ -94,13 +94,74 @@ function upload(file,name,body,row){
   req.send(body);
  });
 }
+const game=/\.(gbc?|nes|gba|sfc|smc|p8(?:\.png)?)$/i;
+// ZIP central directory holds sizes even when local headers omit them.
+async function sendZip(file,row){
+ const bytes=new Uint8Array(await file.arrayBuffer()), view=new DataView(bytes.buffer);
+ const u16=i=>view.getUint16(i,true), u32=i=>view.getUint32(i,true);
+ let end=bytes.length-22;
+ while(end>=Math.max(0,bytes.length-65557) && (u32(end)!==0x06054b50 || end+22+u16(end+20)!==bytes.length)) end--;
+ if(end<Math.max(0,bytes.length-65557) || u32(end+4) || u16(end+10)===65535) throw Error('invalid or unsupported ZIP');
+ const games=[], names=new Set();
+ let pos=u32(end+16);
+ for(let i=0;i<u16(end+10);i++){
+  const p=pos;
+  if(p+46>end || u32(p)!==0x02014b50) throw Error('invalid ZIP directory');
+  pos+=46+u16(p+28)+u16(p+30)+u16(p+32);
+  if(pos>end) throw Error('truncated ZIP');
+  const parts=new TextDecoder().decode(bytes.subarray(p+46,p+46+u16(p+28))).split(/[\\/]/);
+  let name=parts.pop();
+  if(!game.test(name) || name.startsWith('.') || parts.includes('__MACOSX')) continue;
+  const ext=name.match(/\.p8\.png$|\.[^.]+$/i)[0];
+  const stem=new TextEncoder().encode(name.slice(0,-ext.length)).slice(0,64-ext.length);
+  name=String.fromCharCode(...stem).replace(/[^a-z0-9._ ',!-]/gi,'_').replace(/^[. ]+/,'')+ext;
+  if(names.has(name.toLowerCase())) throw Error('duplicate game name: '+name);
+  names.add(name.toLowerCase());
+  const size=u32(p+24), method=u16(p+10), local=u32(p+42);
+  const limit=/\.gba$/i.test(name)?32:/\.p8(?:\.png)?$/i.test(name)?1:8;
+  if(!size || size>limit*1024*1024) throw Error(name+' is empty or exceeds '+limit+' MB');
+  if((u16(p+8)&1) || ![0,8].includes(method)) throw Error('use an unencrypted stored or Deflate ZIP');
+  if(local+30>bytes.length || u32(local)!==0x04034b50) throw Error('invalid ZIP entry');
+  const start=local+30+u16(local+26)+u16(local+28), stop=start+u32(p+20);
+  if(stop>u32(end+16)) throw Error('truncated ZIP entry');
+  games.push({name,size,method,start,stop,crc:u32(p+16)});
+ }
+ if(!games.length) throw Error('no supported games in ZIP');
+ const table=Uint32Array.from({length:256},(_,c)=>{
+  for(let bit=0;bit<8;bit++) c=(c>>>1)^((c&1)?0xedb88320:0);
+  return c;
+ });
+ for(const {name,size,method,start,stop,crc} of games){
+  row.textContent=name+' · unpacking';
+  let stream=file.slice(start,stop).stream();
+  if(method===8) stream=stream.pipeThrough(new DecompressionStream('deflate-raw'));
+  const reader=stream.getReader(), data=new Uint8Array(size);
+  let used=0, sum=0xffffffff;
+  for(;;){
+   const {value,done}=await reader.read();
+   if(done) break;
+   if(used+value.length>size){await reader.cancel();throw Error('wrong ROM size');}
+   data.set(value,used);
+   used+=value.length;
+   for(const byte of value) sum=(sum>>>8)^table[(sum^byte)&255];
+  }
+  if(used!==size || (~sum>>>0)!==crc) throw Error('damaged ZIP entry: '+name);
+  await upload({name},name,data,row);
+ }
+ row.textContent=file.name+' · saved '+games.length+' game(s)';
+}
 picker.onchange=async()=>{
  const files=Array.from(picker.files);
  picker.disabled=true;
  for(const file of files){
   const row=document.createElement('div');log.prepend(row);
   try{
-   const photo=!/\.(gbc?|nes|gba|sfc|smc|bin|mp3|txt|avi|p8)$/i.test(file.name);
+   if(/\.zip$/i.test(file.name)){
+    await sendZip(file,row);
+    row.className='ok';
+    continue;
+   }
+   const photo=!game.test(file.name)&&!/\.(bin|mp3|txt|avi)$/i.test(file.name);
    const name=photo&&!/\.jpe?g$/i.test(file.name)
     ? (file.name.replace(/\.[^.]+$/, '')||'Photo')+'.jpg' : file.name;
    row.textContent=file.name+(photo?' · preparing JPEG':' · connecting');
@@ -254,7 +315,7 @@ async fn handle(stream: &mut TcpStream) {
             let limit = size_limit(kind);
             if content_length == 0 || content_length > limit {
                 warn!("upload: rejected invalid filename or content length ({})", content_length);
-                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, NES or SNES (.sfc/.smc) ROM (up to 8 MiB), a GBA ROM (up to 32 MiB), an MP3, a video from the Kameno app (.avi), a .txt recipe (up to 16 KiB), or a Kameno firmware .bin").await;
+                respond(stream, "400 Bad Request", "text/plain", b"Choose a JPEG (up to 16 MiB), a GB, GBC, NES or SNES (.sfc/.smc) ROM (up to 8 MiB), a PICO-8 cart (up to 1 MiB), a GBA ROM (up to 32 MiB), an MP3, a video from the Kameno app (.avi), a .txt recipe (up to 16 KiB), or a Kameno firmware .bin").await;
                 return;
             }
             let name = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("photo.jpg");
