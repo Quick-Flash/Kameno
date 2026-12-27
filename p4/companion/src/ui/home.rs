@@ -14,7 +14,7 @@ use zgui_ui::prelude::*;
 use super::library::{self, CoverProps, GameCardProps, song};
 use super::parts::*;
 use super::photos::{ThumbProps, frame_thumb, is_video};
-use super::settings::{self, save, value};
+use super::settings::{self, FrameChoicesProps, save, value};
 use super::{Over, State, icons, in_background, platform};
 use crate::core::{http, list, photo};
 
@@ -152,6 +152,7 @@ fn connection(s: State) -> &'static str {
         (_, _, true) => "Asleep. Tap its screen to wake it",
         (true, ..) if s.frame.get().is_some_and(|f| f.hotspot) => "Connected to its own network",
         (true, ..) => "Connected",
+        (false, ..) if s.found.with(|ips| !ips.is_empty()) => "Choose a frame",
         (false, None, _) => "Looking for your frame...",
         (false, Some(_), _) => "Can't reach it. Is it on?",
     }
@@ -208,12 +209,18 @@ pub fn HomePage() -> impl IntoView {
                         text(class = "dim") {{move || connection(s)}}
                     }
                 }
+                if move || s.online.get() && value(s, "frame_name").is_some() {
+                    Round(icon = icons::PEN, label = "Rename frame", on:click = move |_| settings::rename_frame(s))
+                }
                 if move || new() && s.online.get() && !s.asleep.get() {
                     Round(icon = icons::MOON, label = "Put the frame to sleep", on:click = sleep)
                 }
                 Round(icon = icons::GEAR, label = "Settings", on:click = move |_| s.over.set(Over::Settings))
             }
             column(class = "body") {
+                if move || !s.online.get() && s.frame.get().is_some() && s.over.get() == Over::Nothing {
+                    FrameChoices()
+                }
                 if move || settings::update_ready(s) {
                     column(class = "card list") {
                         OptionRow(icon = icons::UP, colour = "mint", title = "Update ready", text = "Install it in Settings", on:click = move |_| s.over.set(Over::Settings))

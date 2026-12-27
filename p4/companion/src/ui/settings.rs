@@ -17,7 +17,7 @@ use super::home::{SettingSliderProps, frame_name};
 use super::look::LookChoiceProps;
 use super::parts::*;
 use super::{Over, State, icons, in_background, platform, use_frame};
-use crate::core::link::Link;
+use crate::core::link::{Link, Settings};
 use crate::core::{Frame, find, firmware, http, update};
 use kameno_settings_model::Entry;
 
@@ -39,11 +39,12 @@ fn entry(s: State, setting: &str) -> Option<Entry> {
 
 /// Setting `setting` as text, once loaded and if the frame has it.
 pub fn value(s: State, setting: &str) -> Option<String> {
-    s.settings.with(|st| {
-        let st = st.as_ref()?;
-        let e = st.entries.iter().find(|e| e.name == setting)?;
-        Some(e.format(st.values.get(&e.id)?))
-    })
+    s.settings.with(|st| formatted(st.as_ref()?, setting))
+}
+
+fn formatted(st: &Settings, setting: &str) -> Option<String> {
+    let e = st.entries.iter().find(|e| e.name == setting)?;
+    Some(e.format(st.values.get(&e.id)?))
 }
 
 /// Load the frame's settings in the background.
@@ -493,11 +494,23 @@ fn PlainRow(id: u16) -> impl IntoView {
 #[component]
 fn FoundRow(ip: Ipv4Addr) -> impl IntoView {
     let s = State::current();
+    let title = RwSignal::new(String::from("Kameno"));
+    in_background(
+        move || {
+            let st = Link::connect(Frame::at(ip).protocol()).ok()?.settings().ok()?;
+            formatted(&st, "frame_name")
+        },
+        move |name| {
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                let _ = title.try_set(name);
+            }
+        },
+    );
     view! {
         Tap(class = "item", on:click = move |_| { s.over.set(Over::Nothing); use_frame(s, Frame::at(ip)) }) {
             Icon(d = icons::PHOTO, size = 22)
             column(class = "grow") {
-                text(class = "strong") {"Kameno"}
+                text(class = "strong") {{move || title.get()}}
                 text(class = "dim") {{ip.to_string()}}
             }
             Icon(d = icons::NEXT, size = 18)
@@ -509,6 +522,24 @@ fn FoundRow(ip: Ipv4Addr) -> impl IntoView {
 fn others(s: State) -> Vec<Ipv4Addr> {
     let used = s.frame.get().filter(|_| s.online.get()).map(|f| f.ip);
     s.found.get().into_iter().filter(|&ip| Some(ip) != used).collect()
+}
+
+#[component]
+pub fn FrameChoices() -> impl IntoView {
+    let s = State::current();
+    view! {
+        if move || !others(s).is_empty() {
+            text(class = "h2") {{move || if s.online.get() { "Switch frame" } else { "Choose a frame" }}}
+            column(class = "card list") {
+                for ip in move || others(s), key = |ip: &Ipv4Addr| *ip { FoundRow(ip = ip) }
+            }
+        }
+    }
+}
+
+pub fn rename_frame(s: State) {
+    name(s, "Rename frame", "Living room", move |n| save(s, "frame_name", n));
+    s.typed.set(value(s, "frame_name").unwrap_or_default());
 }
 
 #[component]
@@ -525,7 +556,6 @@ pub fn SettingsPage() -> impl IntoView {
     let zone = Signal::derive_local(move || value(s, "clock_zone").and_then(|v| ZONES.get(v.parse::<usize>().ok()?).copied()).unwrap_or("").to_string());
     let place = Signal::derive_local(move || value(s, "weather_place").filter(|p| !p.is_empty()).unwrap_or_else(|| "Choose".into()));
     let called = Signal::derive_local(move || frame_name(s));
-    let rename = move |_: &mut EventCx<'_, events::Click>| name(s, "Name the frame", "Living room", move |n| save(s, "frame_name", n));
     let set_place = move |_: &mut EventCx<'_, events::Click>| name(s, "Weather for", "A town or ZIP code", move |n| save(s, "weather_place", n));
     let (zones, wifi, advanced) = (RwSignal::new_local(false), RwSignal::new_local(false), RwSignal::new_local(false));
     let address = RwSignal::new_local(s.known.get_untracked().map(|ip| ip.to_string()).unwrap_or_default());
@@ -543,6 +573,7 @@ pub fn SettingsPage() -> impl IntoView {
                 text(class = "title") {"Settings"}
             }
             column(class = "body") {
+                FrameChoices()
                 Updates()
                 if move || s.settings.with(Option::is_some) {
                     text(class = "h2") {"Screen and sound"}
@@ -591,7 +622,7 @@ pub fn SettingsPage() -> impl IntoView {
                 text(class = "h2") {"Frame"}
                 column(class = "card list") {
                     if move || has("frame_name") {
-                        MoreRow(name = "Name", text = called, on:click = rename)
+                        MoreRow(name = "Rename frame", text = called, on:click = move |_| rename_frame(s))
                     }
                     if move || s.frame.get().is_some() {
                         MoreRow(name = "Wi-Fi", text = Signal::stored_local(String::new()), on:click = move |_| wifi.update(|w| *w = !*w))
@@ -603,12 +634,6 @@ pub fn SettingsPage() -> impl IntoView {
                     text(class = "h2") {"The Wi-Fi it joins"}
                     text(class = "dim") {"It remembers the last five networks, so it also works where you take it."}
                     WifiList()
-                }
-                if move || !others(s).is_empty() {
-                    text(class = "h2") {"Other frames on your Wi-Fi"}
-                    column(class = "card list") {
-                        for ip in move || others(s), key = |ip: &Ipv4Addr| *ip { FoundRow(ip = ip) }
-                    }
                 }
                 if move || advanced.get() {
                     text(class = "h2") {"Advanced"}
@@ -707,6 +732,9 @@ pub fn SetupPage() -> impl IntoView {
                 Round(icon = icons::X, label = "Close", on:click = move |_| { s.joined.set(None); s.over.set(Over::Nothing) })
             }
             column(class = "body welcome") {
+                if move || step.get() == 1 {
+                    FrameChoices()
+                }
                 box(class = "logo") { vector(class = "fill", prop:svg = include_str!("../../../updater/app/icon.svg")) }
                 text(class = "title") {{heading}}
                 text(class = "hint") {{text}}

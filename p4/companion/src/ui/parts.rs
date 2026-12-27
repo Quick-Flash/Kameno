@@ -12,7 +12,7 @@ use zgui::vocab::PropValue;
 use zgui_ui::overlay::SurfaceElevation;
 use zgui_ui::prelude::*;
 
-use super::{State, icons};
+use super::{Over, State, icons, settings::FrameChoicesProps};
 
 /// One of [`icons`], `size` px square.
 #[component]
@@ -199,10 +199,14 @@ pub fn StatusBar() -> impl IntoView {
 pub fn NoFrame(text: &'static str) -> impl IntoView {
     let s = State::current();
     view! {
-        column(class = "empty") {
-            Tint(icon = icons::WIFI, colour = "mint")
-            text(class = "hint") {{text}}
-            Tap(class = "main short", on:click = move |_| s.set_up()) { text {"Find my frame"} }
+        if move || s.over.get() == Over::Nothing && s.found.with(|ips| !ips.is_empty()) {
+            FrameChoices()
+        } else {
+            column(class = "empty") {
+                Tint(icon = icons::WIFI, colour = "mint")
+                text(class = "hint") {{text}}
+                Tap(class = "main short", on:click = move |_| s.set_up()) { text {"Find my frame"} }
+            }
         }
     }
 }
