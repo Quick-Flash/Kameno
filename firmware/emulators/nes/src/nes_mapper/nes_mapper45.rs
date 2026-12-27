@@ -1,0 +1,215 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use crate::mapper_view::{MapperHooks, MapperView};
+
+pub const NES_MIRROR_AUTO: u32 = 7;
+pub const NES_MIRROR_COUNT: u32 = 6;
+pub const NES_MIRROR_MAPPER: u32 = 5;
+pub const NES_MIRROR_ONE_SCREEN1: u32 = 4;
+pub const NES_MIRROR_ONE_SCREEN0: u32 = 3;
+pub const NES_MIRROR_VERTICAL: u32 = 2;
+pub const NES_MIRROR_HORIZONTAL: u32 = 1;
+pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper45 {
+    pub bank_select: u8,
+    pub bank_values: [u8; 8],
+    pub mirroring: u8,
+    pub irq_latch: u8,
+    pub irq_counter: u8,
+    pub irq_reload: u8,
+    pub irq_enabled: u8,
+    pub prg_bank_count: u16,
+    pub chr_bank_count: u16,
+    pub regs: [u8; 4],
+    pub latch_pos: u8,
+    pub protect_index: u8,
+}
+pub const SRAM_SIZE: i32 = 0x2000_i32;
+pub const NES_OK: i32 = 0_i32;
+#[inline]
+fn mapper45_prg_bank(m: &Mapper45, bank: u16) -> u16 {
+    let mask: u16 = 0x3f ^ (u16::from(m.regs[3]) & 0x3f);
+    let page: u16 = (bank & mask) | u16::from(m.regs[1]);
+    if m.prg_bank_count != 0 {
+        page % m.prg_bank_count
+    } else {
+        0
+    }
+}
+#[inline]
+fn mapper45_chr_bank(m: &Mapper45, bank: u16) -> u16 {
+    let chr_mask_bits: u8 = m.regs[2] & 0xf;
+    let chr_mask: u16 = if chr_mask_bits < 8 {
+        0
+    } else {
+        0xff >> (0xf - chr_mask_bits)
+    };
+    let page: u16 = (bank & chr_mask) | u16::from(m.regs[0]) | (u16::from(m.regs[2] & 0xf0) << 4);
+    if m.chr_bank_count != 0 {
+        page % m.chr_bank_count
+    } else {
+        0
+    }
+}
+impl Mapper45 {
+    fn load_chrrom_1k(&self, v: &mut MapperView<'_>, m: &Mapper45, slot: u8, bank: u16) {
+        v.load_chrrom_1k(slot, mapper45_chr_bank(m, bank));
+    }
+    fn update_banks(&self, v: &mut MapperView<'_>) {
+        let m = *self;
+        let prg_mode: u8 = (m.bank_select >> 6) & 1;
+        let chr_mode: u8 = (m.bank_select >> 7) & 1;
+        if prg_mode == 0 {
+            v.load_prgrom_8k(0_u8, mapper45_prg_bank(&m, m.bank_values[6_usize] as u16));
+            v.load_prgrom_8k(1_u8, mapper45_prg_bank(&m, m.bank_values[7_usize] as u16));
+            v.load_prgrom_8k(2_u8, mapper45_prg_bank(&m, 0x3e_u16));
+            v.load_prgrom_8k(3_u8, mapper45_prg_bank(&m, 0x3f_u16));
+        } else {
+            v.load_prgrom_8k(0_u8, mapper45_prg_bank(&m, 0x3e_u16));
+            v.load_prgrom_8k(1_u8, mapper45_prg_bank(&m, m.bank_values[7_usize] as u16));
+            v.load_prgrom_8k(2_u8, mapper45_prg_bank(&m, m.bank_values[6_usize] as u16));
+            v.load_prgrom_8k(3_u8, mapper45_prg_bank(&m, 0x3f_u16));
+        }
+        if m.chr_bank_count == 0 {
+            return;
+        }
+        if chr_mode == 0 {
+            self.load_chrrom_1k(v, &m, 0_u8, u16::from(m.bank_values[0_usize] & 0xfe));
+            self.load_chrrom_1k(v, &m, 1_u8, u16::from(m.bank_values[0_usize] | 0x1));
+            self.load_chrrom_1k(v, &m, 2_u8, u16::from(m.bank_values[1_usize] & 0xfe));
+            self.load_chrrom_1k(v, &m, 3_u8, u16::from(m.bank_values[1_usize] | 0x1));
+            self.load_chrrom_1k(v, &m, 4_u8, m.bank_values[2_usize] as u16);
+            self.load_chrrom_1k(v, &m, 5_u8, m.bank_values[3_usize] as u16);
+            self.load_chrrom_1k(v, &m, 6_u8, m.bank_values[4_usize] as u16);
+            self.load_chrrom_1k(v, &m, 7_u8, m.bank_values[5_usize] as u16);
+        } else {
+            self.load_chrrom_1k(v, &m, 0_u8, m.bank_values[2_usize] as u16);
+            self.load_chrrom_1k(v, &m, 1_u8, m.bank_values[3_usize] as u16);
+            self.load_chrrom_1k(v, &m, 2_u8, m.bank_values[4_usize] as u16);
+            self.load_chrrom_1k(v, &m, 3_u8, m.bank_values[5_usize] as u16);
+            self.load_chrrom_1k(v, &m, 4_u8, u16::from(m.bank_values[0_usize] & 0xfe));
+            self.load_chrrom_1k(v, &m, 5_u8, u16::from(m.bank_values[0_usize] | 0x1));
+            self.load_chrrom_1k(v, &m, 6_u8, u16::from(m.bank_values[1_usize] & 0xfe));
+            self.load_chrrom_1k(v, &m, 7_u8, u16::from(m.bank_values[1_usize] | 0x1));
+        };
+    }
+}
+impl MapperHooks for Mapper45 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper45 {
+            bank_select: 0,
+            bank_values: [0; 8],
+            mirroring: 0,
+            irq_latch: 0,
+            irq_counter: 0,
+            irq_reload: 0,
+            irq_enabled: 0,
+            prg_bank_count: 0,
+            chr_bank_count: 0,
+            regs: [0; 4],
+            latch_pos: 0,
+            protect_index: 0,
+        };
+        self.prg_bank_count = v.rom.prg_rom_size.wrapping_mul(2);
+        self.chr_bank_count = v.rom.chr_rom_size.wrapping_mul(8);
+        let m = &mut *self;
+        m.bank_values[0_usize] = 0_u8;
+        m.bank_values[1_usize] = 2_u8;
+        m.bank_values[2_usize] = 4_u8;
+        m.bank_values[3_usize] = 5_u8;
+        m.bank_values[4_usize] = 6_u8;
+        m.bank_values[5_usize] = 7_u8;
+        m.bank_values[6_usize] = 0_u8;
+        m.bank_values[7_usize] = 1_u8;
+        m.regs[2_usize] = 0xf_u8;
+        if v.rom.chr_rom_size == 0 {
+            v.load_chrrom_8k(0_u8, 0_u16);
+        }
+        self.update_banks(v);
+    }
+
+    fn write(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        match address & 0xe001 {
+            32768 => {
+                self.bank_select = data;
+                self.update_banks(v);
+            }
+            32769 => {
+                let m = &mut *self;
+                let reg: u8 = m.bank_select & 0x7;
+                m.bank_values[reg as usize] = data;
+                self.update_banks(v);
+            }
+            40960 => {
+                self.mirroring = data & 1;
+                if v.rom.four_screen == 0 {
+                    let mirroring = if self.mirroring != 0 {
+                        NES_MIRROR_HORIZONTAL
+                    } else {
+                        NES_MIRROR_VERTICAL
+                    };
+                    v.screen_mirrors(mirroring);
+                }
+            }
+            49152 => {
+                self.irq_latch = data;
+            }
+            49153 => {
+                self.irq_reload = 1_u8;
+            }
+            57344 => {
+                self.irq_enabled = 0_u8;
+                *v.irq_pending = 0_u8;
+            }
+            57345 => {
+                self.irq_enabled = 1_u8;
+            }
+            _ => {}
+        };
+    }
+
+    fn sram(&mut self, v: &mut MapperView<'_>, _address: u16, data: u8) {
+        if self.regs[3_usize] & 0x40 == 0 {
+            let m = &mut *self;
+            m.regs[usize::from(m.latch_pos & 3)] = data;
+            m.latch_pos = m.latch_pos.wrapping_add(1) & 3;
+            self.update_banks(v);
+        }
+    }
+
+    fn read_apu(&mut self, _v: &mut MapperView<'_>, address: u16) -> u8 {
+        if address & 0xf000 == 0x5000 {
+            let bit: u16 =
+                ((1_u32) << (self.protect_index as u32 & 7_u32).wrapping_add(4_u32)) as u16;
+            return if address & (bit | bit.wrapping_sub(1)) != 0 {
+                1
+            } else {
+                0
+            };
+        }
+        0_u8
+    }
+
+    fn hsync(&mut self, v: &mut MapperView<'_>) {
+        if !v.ppu.mask.show_background() && !v.ppu.mask.show_sprites() {
+            return;
+        }
+        let m = &*self;
+        if m.irq_counter == 0 || m.irq_reload != 0 {
+            let m = &mut *self;
+            m.irq_counter = m.irq_latch;
+        } else {
+            let m = &mut *self;
+            m.irq_counter = m.irq_counter.wrapping_sub(1);
+        }
+        let m = &*self;
+        if m.irq_counter == 0 && m.irq_enabled != 0 {
+            v.irq();
+        }
+        self.irq_reload = 0_u8;
+    }
+}

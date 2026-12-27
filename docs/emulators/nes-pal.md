@@ -51,7 +51,7 @@ PAL CPU clock is 1,662,607 Hz and frame budget 33,247.5 cycles, approximately
 50 Hz divisor. Firmware pacing/resampling must account for that distinction.
 These checks do not establish quarter-cycle APU accuracy or device audio quality.
 
-`tools/emulators/nes-pal.py` pins exact local Europe archives and ROM headers
+`tools/emulators/nes/nes-pal.py` pins exact local Europe archives and ROM headers
 for Super Mario Bros., Super Mario Bros. 3 and Mega Man 2. It runs scripted
 3,600-frame smoke twice per candidate, compares repeatability and debug/release
 traces/captures, and exports cropped 240×224 review PNGs. All three pass debug/release and repeat runs, with 864,000 visible lines and

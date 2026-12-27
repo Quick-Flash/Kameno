@@ -11,7 +11,7 @@ below is applied later by card A3, together with
 
 ## Reproduction
 
-`cargo xtask emulator-sanitize --console nes` (unpatched): exit 1,
+`python3 tools/emulators/check.py emulator-sanitize --console nes` (unpatched): exit 1,
 `required failures: nes-cpu-07, nes-unit, nes-unit-membership-or-status`.
 `nes-cpu-07` is N1's defect. The upstream suite aborts in `[mapper] write storm`
 (right after `synthetic smoke` PASS), so it writes no summary and no full CSV:
@@ -222,7 +222,7 @@ Each needs its own card if *Alien Syndrome* matters:
 
 ## Gate after
 
-`cargo xtask emulator-sanitize --console nes` repeated after the work gives
+`python3 tools/emulators/check.py emulator-sanitize --console nes` repeated after the work gives
 output identical to before: exit 1, same required failures, and the same
 `nes_mapper158.c:108:13` index-12 report as the final lines of
 `target/emulators/nes-san/unit.log`. Records: `gate-after.txt`, `unit-after.log`

@@ -30,7 +30,7 @@ grayscale indices, mask-zero palette preservation and combined grayscale/tint.
 Pinned corrected C refreshes cached palette when PPUMASK bits 0/5/6/7 change;
 Rust converts sampled indices directly at output boundary.
 
-Reduced independent regression `tools/emulators/nes-regressions/palette-mask.c`
+Reduced independent regression `tools/emulators/nes/palette-mask.c`
 has 82 assertions: frozen source passes 7/fails 75; corrected source passes 82.
 Corrected C normal and ASan/UBSan gates pass all six correction regressions,
 17 reference fixtures and upstream unit tests (99 run, 95 pass, 4 skipped).

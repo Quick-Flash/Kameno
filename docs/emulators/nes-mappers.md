@@ -4,10 +4,6 @@
 
 # NES mappers as types that own their state
 
-Design note and record for task 8 of `docs/cleanup-phase4.md`. Behavior, RAM
-and cost did not change; the trace baseline, the M33 bench and
-`cargo xtask build-release` were the proof at every step.
-
 ## Shape
 
 **One type per mapper.** Each mapper module defines a type named after the
@@ -85,7 +81,7 @@ pub(crate) struct MapperView<'a> {
 `Cartridge::mapper_parts` is the only place that builds the view; its dispatch
 methods (`Cartridge::mapper_write`, ...) take a `MapperLinks` (IRQ line, PPU and
 in the all-mapper build the expansion audio and scanline). `CpuBus` and `PpuBus`
-(see "Phase 4 task 9 slices" in `docs/cleanup-debt.md`) build the links, and
+build the links, and
 `Machine::mapper_*` are one-line wrappers for the system glue and the tests. The
 view has no registers of another mapper and no `cpu_ram`. The shared bank
 loaders (`load_prgrom_8k/16k/32k`, `load_chrrom_1k/4k/8k`), `screen_mirrors`,

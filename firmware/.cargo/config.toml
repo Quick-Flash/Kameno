@@ -1,0 +1,42 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# ESP32-P4 HP cores: RV32IMAFC, ilp32f ABI.
+[build]
+target = "riscv32imafc-unknown-none-elf"
+
+# `-Zbuild-std=core,alloc` is passed by the aliases below rather than set
+# here, so host tests (`cargo test --target x86_64-unknown-linux-gnu`) use
+# the normal prebuilt std.
+
+[env]
+# Put the emulator hot paths in RAM: see main/rwtext_hook.x.
+ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
+# Core 0's stack is what the statics leave over, and it uses up to 19 KB:
+# with 22.8 KB the frame froze once, likely from this. Fail the build instead.
+ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = "26000"
+# Bounded allocation time: the default searches a list of every free piece,
+# up to 20 us an allocation once games have run. Its table takes 3 KB of
+# internal RAM for each region, and the only one is PSRAM (hardware/esp32p4/src/heap.rs).
+ESP_ALLOC_CONFIG_HEAP_ALGORITHM = "TLSF"
+ESP_ALLOC_CONFIG_MAX_REGIONS = "1"
+
+[alias]
+kameno = "build -p kameno-p4 --release -Zbuild-std=core,alloc"
+rescue = "build -p kameno-rescue --release -Zbuild-std=core,alloc"
+
+[target.riscv32imafc-unknown-none-elf]
+# The cores also have the bit manipulation (Zba, Zbb, Zbs) and small code (Zcb)
+# instructions, tried one by one on chip v3.2. They run in order, as Rocket's.
+rustflags = ["-C", "target-feature=+zba,+zbb,+zbs,+zcb", "-Z", "tune-cpu=rocket",
+    # A load that is not aligned takes 3 to 6 cycles more (measured), and works in all RAM. It is one
+    # argument, as riscv-rt's build script stops at a feature that it does not know.
+    "-Ctarget-feature=+unaligned-scalar-mem",
+    # Equal functions stay apart: one in overlay.x is only there while its emulator runs.
+    "-Z", "merge-functions=disabled"]
+linker = "main/overlay-ld"
+# Flash over the "USB" port (USB-Serial-JTAG). Logs and panics are on UART0:
+# /dev/serial/by-id/usb-1a86_USB_Single_Serial_5CF7003781-if00 (CH343,
+# 115200 8N1). The protocol link (protocol_ping.py) uses the JTAG port too.
+runner = "espflash flash --monitor --flash-mode qio --flash-freq 80mhz --partition-table main/partitions.csv --target-app-partition ota_0 --chip esp32p4 --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:EC:20:6D-if00"

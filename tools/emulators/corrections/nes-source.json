@@ -52,49 +52,49 @@
       "id": "shx-shy-page-cross",
       "rule": "SHY abs,X (9C) and SHX abs,Y (9E): value = reg & (base_hi + 1) from the unindexed base; on a page cross the written address high byte becomes value. 5 cycles.",
       "evidence": "https://www.nesdev.org/wiki/CPU_unofficial_opcodes; instr_test-v5 07-abs_xy at 95d8f621",
-      "regression": "tools/emulators/nes-regressions/shx-shy.c",
+      "regression": "tools/emulators/nes/shx-shy.c",
       "report": "docs/emulators/nes-cpu-diagnosis.md"
     },
     {
       "id": "ahx-tas-page-cross",
       "rule": "AHX/SHA (zp),Y (93), AHX/SHA abs,Y (9F), TAS abs,Y (9B): base = unindexed operand or (zp) pointer (address - Y); value = A & X & (base_hi + 1) (TAS: S = A & X first, value = S & (base_hi + 1)); on a page cross the written address high byte becomes value. Cycles unchanged (6, 5, 5).",
       "evidence": "https://www.nesdev.org/wiki/Programming_with_unofficial_opcodes (SHX/SHY page-cross rule, same family); https://www.masswerk.at/6502/6502_instruction_set.html (SHA/TAS: A AND X AND (H+1), high byte of value used as address high byte on a cross); SingleStepTests/65x02 nes6502/v1 at 2f6980a2 files 93, 9b, 9f",
-      "regression": "tools/emulators/nes-regressions/ahx-tas.c",
+      "regression": "tools/emulators/nes/ahx-tas.c",
       "report": "docs/emulators/nes-6502-vectors.md"
     },
     {
       "id": "mapper158-bank-select",
       "rule": "RAMBO-1 bank data: $8000 index 0-9 select R0-R9, 15 selects RF (swappable PRG slot, $C000 for P=0, $8000 for P=1), 10-14 select no register. RF power-on value keeps the old fixed bank (count - 2).",
       "evidence": "https://www.nesdev.org/wiki/RAMBO-1 (revision 23936); https://www.nesdev.org/wiki/INES_Mapper_158 (revision 21299)",
-      "regression": "tools/emulators/nes-regressions/mapper158-rf.c",
+      "regression": "tools/emulators/nes/mapper158-rf.c",
       "report": "docs/emulators/nes-mapper158-diagnosis.md"
     },
     {
       "id": "mmc3-a12-irq",
       "rule": "MMC3B: qualified A12 rises from CPU PPUADDR/PPUDATA clock IRQ; reload/decrement then assert when zero. Instruction-level low filter saturates at 3 CPU cycles. Scanline approximation includes pre-render (241 rendering clocks per NTSC frame).",
       "evidence": "Pinned mmc3_test_2 readme and ROMs 1/2/3/5 at christopherpow/nes-test-roms 95d8f621; independent 241-clock assertion in 2-details; MMC3B reload-zero semantics documented by blargg hardware tests.",
-      "regression": "tools/emulators/nes-regressions/mmc3-a12.c",
+      "regression": "tools/emulators/nes/mmc3-a12.c",
       "report": "docs/emulators/nes-suites.md"
     },
     {
       "id": "mmc1-wram-chrram-surom",
       "rule": "MMC1B E000 bit4 disables WRAM; SNROM CHR0 bit4 disables WRAM only with CHR-RAM and <=256KB PRG. Retain CHR registers and reapply 4KB CHR-RAM banking/mode changes. SUROM CHR0 bit4 selects256KB PRG half including fixed bank; deterministic initial upperhalf preserves global-last reset mapping.",
       "evidence": "Pinned Holy Mapperel v0.02 mmcdrivers.s WRAM/CHR/PRG tests at c022622274ca8b83d214dea97e4388a6b0e92d8a; SKROM/SNROM/SUROM independently verified0000 screens.",
-      "regression": "tools/emulators/nes-regressions/mmc1-banks.c",
+      "regression": "tools/emulators/nes/mmc1-banks.c",
       "report": "docs/emulators/nes-suites.md"
     },
     {
       "id": "ppu-mask-colors",
       "rule": "PPUMASK grayscale selects index&0x30; emphasis bits tint RGB with explicit integer software approximation (each other emphasized channel scales by3/4; combined factors16,12,9 over16). PAL swaps red/green emphasis bits. PPUMASK color changes refresh cached colors. Analog accuracy not claimed.",
       "evidence": "NESdev PPU_registers, Colour_emphasis, NTSC_video for grayscale/bit order; literal NTSC/PAL tint tables and all64 grayscale cases in reduced regression. Integer attenuation is explicit project approximation over frozen64-color palette.",
-      "regression": "tools/emulators/nes-regressions/palette-mask.c",
+      "regression": "tools/emulators/nes/palette-mask.c",
       "report": "docs/emulators/nes-colors.md"
     },
     {
       "id": "pal-header-apu-periods",
       "rule": "Header selects iNES byte9 PAL or NES2 byte12 PAL; dual defaultsNTSC, Dendy rejects. Reset NTSC on context reuse before header selection. ROM DB timing precedes APU initialization. PAL noise/DMC periods follow hardware tables; NTSC periods unchanged. Existing quarter-frame sequencer approximation retained.",
       "evidence": "https://www.nesdev.org/wiki/APU_Noise; https://www.nesdev.org/wiki/APU_DMC; header timing from existing checked cartridge parser; independent literal period and LFSR shift cases plus header/region tests.",
-      "regression": "tools/emulators/nes-regressions/pal-region.c",
+      "regression": "tools/emulators/nes/pal-region.c",
       "report": "docs/emulators/nes-pal.md"
     }
   ]

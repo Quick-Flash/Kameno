@@ -11,7 +11,7 @@ locally by `fixture.py`; it does not contain commercial game data.
 
 ## Red Rescue Team battle regression
 
-Run from `p4/rust` with a local USA/Australia cartridge (B24E). Both
+Run from `firmware` with a local USA/Australia cartridge (B24E). Both
 commands use a blank in-memory save and leave the ROM and SD card alone.
 
 ```sh
@@ -87,12 +87,12 @@ directory:
 ```sh
 RUN_DIR="$(mktemp -d /tmp/kameno-gba-validation.XXXXXX)"
 CARGO_TARGET_DIR="$RUN_DIR/target" cargo +nightly-2026-11-23 run \
-  --manifest-path p4/rust/Cargo.toml -p kameno-gba --example headless
+  --manifest-path firmware/Cargo.toml -p kameno-gba --example headless
 ```
 
 The no-argument run prints usage after building. The resulting executable is
 `$RUN_DIR/target/debug/examples/headless`. The pinned toolchain matches
-`p4/rust/rust-toolchain.toml`.
+`firmware/rust-toolchain.toml`.
 
 ## Build the mGBA host oracle
 

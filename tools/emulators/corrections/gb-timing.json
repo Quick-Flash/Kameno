@@ -5,13 +5,13 @@
     "release"
   ],
   "inputs": {
-    "tools/emulators/sources.sha256.json": "4f219dbe2548de2287f2e80b0495f338e9c2a1e2b873bbef5dac3e1d1721fb73",
-    "tools/emulators/fixtures.json": "b48c572ec50beede464278f20f28d82cdf689db51183ccb9cc597dae9b6f726f",
-    "vendor/emulators/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
+    "tools/emulators/sources.sha256.json": "86b2899e0c1943606cb4bc4e44ce479507e34619c8ae8c2a07efd1e193b52e22",
+    "tools/emulators/fixtures.json": "e50b2ee6bd2b3514edc6dc9ff1df6d9930593411c6f4cd13146e33ea7a31d3fe",
+    "tools/emulators/reference/walnut/walnut_cgb.h": "d4af629f597e8f3748d243d3605457dfcd7fbc867bc251a21f5760f63f0a075a",
     "tools/emulators/gb_binary_main.c": "3c83774617e209cd21dde39498aae19019625b7a00dddc2cd2677aa04dd5ab99",
-    "tools/emulators/corrections/gb-timing.patch": "185dd9e2a1b95402c9d4dd78d7b4bd0417b1e214a99c14b7376ccb57ba11a93e"
+    "tools/emulators/corrections/gb-timing.patch": "81049dc9f78f3997eddf6e7068ae3b340b365e3ea35912bba77d83fe2aa033bb"
   },
-  "corrected_header_sha256": "ef6cd085ed2fb3c6bf9c3445428a46c79036cd47f39652aa5b4d3397072498f5",
+  "corrected_header_sha256": "dc3bc481dfdff1f980859b46c6547bd19b3f38798bb79314bf821ae7be3e071f",
   "patch_input_header_sha256": "bb8bde4d7e52fbe2cb41cc4809f123753e1c2f3830b2ae1583d77910eb033781",
   "cases": [
     {
@@ -206,9 +206,9 @@
       "evidence": [
         "https://github.com/gbdev/pandocs/blob/abeda621759a8e2b322b368eacf4d31ec48eb4df/src/Reducing_Power_Consumption.md",
         "https://github.com/gbdev/pandocs/blob/abeda621759a8e2b322b368eacf4d31ec48eb4df/src/Timer_and_Divider_Registers.md",
-        "pokemon-speedrunning/gambatte-core 5a41a68c25402421fb1983ddadc9faf2418ddb0f test/hwtests/speedchange (CGB-C hardware results; tools/emulators/gb-stop-cgb-tests.json)"
+        "pokemon-speedrunning/gambatte-core 5a41a68c25402421fb1983ddadc9faf2418ddb0f test/hwtests/speedchange (CGB-C hardware results; tools/emulators/gb/gb-stop-cgb-tests.json)"
       ],
-      "regression": "tools/emulators/gb-stop-cgb.py 11/11 per profile; corrected gate cases gb-cpu-03..gb-cpu-11 (STOP at c302, armed CGB)",
+      "regression": "tools/emulators/gb/gb-stop-cgb.py 11/11 per profile; corrected gate cases gb-cpu-03..gb-cpu-11 (STOP at c302, armed CGB)",
       "report": "docs/emulators/gb-g2f-stop-wake.md"
     }
   ],

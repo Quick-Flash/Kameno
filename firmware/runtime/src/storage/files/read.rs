@@ -1,0 +1,124 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use super::*;
+
+pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32, usize), kameno_protocol::messages::ErrorCode> {
+    use embedded_io_async::{Read, Seek, SeekFrom};
+    use kameno_protocol::messages::ErrorCode;
+    let name = path.as_str().ok_or(ErrorCode::PathTooLong)?;
+    let mut kept = OPEN_VIDEO.lock().await;
+    let video = Kind::of(name.as_bytes()) == Some(Kind::Video);
+    let open = if video { kept.take().filter(|open| open.path.as_str() == Some(name)) } else { None };
+    let (mut file, total, at) = match open {
+        Some(open) => (open.file, open.total, open.at),
+        None => {
+            let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
+            let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+            (file, total, total)
+        }
+    };
+    let start = offset.min(total);
+    if start != at {
+        file.seek(SeekFrom::Start(u64::from(start))).await.map_err(|_| ErrorCode::StorageFailed)?;
+    }
+    let want = data.len().min((total - start) as usize);
+    let mut len = 0;
+    while len < want {
+        match file.read(data.get_mut(len..want).unwrap_or(&mut [])).await {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(_) => return Err(ErrorCode::StorageFailed),
+        }
+    }
+    if video {
+        *kept = Some(OpenVideo { path: *path, file, total, at: start + len as u32 });
+    }
+    Ok((total, len))
+}
+
+/// The video being read, kept open: finding a place in a large file walks
+/// its whole cluster chain, too long to do for each block.
+pub(super) struct OpenVideo {
+    path: Path,
+    file: FatFile,
+    total: u32,
+    at: u32,
+}
+
+// SAFETY: only the SD owner task uses it.
+unsafe impl Send for OpenVideo {}
+
+pub(super) static OPEN_VIDEO: Mutex<CriticalSectionRawMutex, Option<OpenVideo>> = Mutex::new(None);
+
+/// Bytes the card is read in for protocol reads: a download asks for
+/// `READ_MAX` at a time, and opening and seeking the file for each would
+/// walk its cluster chain every time.
+const READ_AHEAD: usize = 32 * 1024;
+
+/// The last `READ_AHEAD` block read for the protocol (only the SD owner
+/// task uses it).
+pub(super) struct ReadAhead {
+    path: Path,
+    start: u32,
+    total: u32,
+    len: usize,
+    data: alloc::boxed::Box<ReadBlock>,
+}
+
+/// Aligned to PSRAM's 128-byte cache line, so the SD driver reads straight
+/// into it in the largest steps.
+#[repr(C, align(128))]
+pub struct ReadBlock(pub(super) [u8; READ_AHEAD]);
+
+impl ReadBlock {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+pub(super) static READ_CACHE: Mutex<CriticalSectionRawMutex, Option<ReadAhead>> = Mutex::new(None);
+
+pub(super) async fn serve_read(fs: &'static FatFs, path: &Path, offset: u32) -> Result<ReadReply, kameno_protocol::messages::ErrorCode> {
+    use embedded_io_async::{Read, Seek, SeekFrom};
+    use kameno_protocol::messages::ErrorCode;
+    let mut cache = READ_CACHE.lock().await;
+    let hit = cache.as_ref().is_some_and(|c| {
+        c.path.bytes.get(..c.path.len) == path.bytes.get(..path.len)
+            && (offset >= c.total
+                || (offset >= c.start && offset + (c.total - offset).min(READ_MAX as u32) <= c.start + c.len as u32))
+    });
+    if !hit {
+        let name = path.as_str().ok_or(ErrorCode::PathTooLong)?;
+        let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
+        let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+        // Whole sectors, so the card reads straight into the block.
+        let start = offset.min(total) & !511;
+        file.seek(SeekFrom::Start(u64::from(start))).await.map_err(|_| ErrorCode::StorageFailed)?;
+        let data = match cache.take() {
+            Some(old) => old.data,
+            // SAFETY: all-zero bytes are a valid `ReadBlock`.
+            None => unsafe { alloc::boxed::Box::<ReadBlock>::new_zeroed().assume_init() },
+        };
+        let mut block = ReadAhead { path: *path, start, total, len: 0, data };
+        let want = READ_AHEAD.min((total - start) as usize);
+        while block.len < want {
+            match file.read(block.data.0.get_mut(block.len..want).unwrap_or(&mut [])).await {
+                Ok(0) => break,
+                Ok(n) => block.len += n,
+                Err(_) => return Err(ErrorCode::StorageFailed),
+            }
+        }
+        *cache = Some(block);
+    }
+    let block = cache.as_ref().ok_or(ErrorCode::StorageFailed)?;
+    let mut reply = ReadReply { total: block.total, len: 0, data: [0; READ_MAX] };
+    if offset < block.total {
+        let from = (offset - block.start) as usize;
+        let part = block.data.0.get(from..block.len).unwrap_or(&[]);
+        reply.len = part.len().min(READ_MAX);
+        reply.data.get_mut(..reply.len).unwrap_or(&mut []).copy_from_slice(part.get(..reply.len).unwrap_or(&[]));
+    }
+    Ok(reply)
+}

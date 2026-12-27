@@ -10,7 +10,7 @@ below is applied later by card A3 as a pinned correction.
 
 ## Reproduction
 
-`cargo xtask emulator-check --console nes` (unpatched): exit 1,
+`python3 tools/emulators/check.py emulator-check --console nes` (unpatched): exit 1,
 `required failures: nes-cpu-07`; 16/17 independent ROMs pass; upstream suite
 `99 ran, 0 failed, 4 skipped` (95 pass), membership matches
 `expected/nes-unit.json`. `nes-cpu-07.serial` ends
@@ -201,6 +201,6 @@ keeps that gate red regardless).
 
 ## Gate after
 
-`cargo xtask emulator-check --console nes` repeated after the work: identical
+`python3 tools/emulators/check.py emulator-check --console nes` repeated after the work: identical
 to before (exit 1, only `nes-cpu-07`, upstream 99/95/0/4). Record:
 `target/emulators/nes-diagnosis/gate-after.txt`.

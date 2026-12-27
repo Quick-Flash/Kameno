@@ -1,0 +1,826 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+// C2Rust output from Walnut-CGB; see retained upstream MIT license files.
+// C2Rust output from Walnut-CGB examples/sdl2/minigb_apu.
+#[derive(Copy, Clone, Default)]
+pub struct LengthCounter {
+    pub enabled: bool,
+    pub counter: u32,
+}
+#[derive(Copy, Clone, Default)]
+pub struct VolumeEnvelope {
+    pub step: u8,
+    pub up: bool,
+    pub counter: u32,
+    pub inc: u32,
+}
+#[derive(Copy, Clone, Default)]
+pub struct FrequencySweep {
+    pub rate: u8,
+    pub shift: u8,
+    pub down: bool,
+    pub freq: u16,
+    pub counter: u32,
+    pub enabled: bool,
+    pub negate_used: bool,
+}
+#[derive(Copy, Clone, Default)]
+pub struct Channel {
+    pub enabled: bool,
+    pub powered: bool,
+    pub on_left: bool,
+    pub on_right: bool,
+    pub volume: u8,
+    pub volume_init: u8,
+    pub freq: u16,
+    pub freq_counter: u32,
+    pub freq_inc: u32,
+    pub val: i32,
+    pub len: LengthCounter,
+    pub env: VolumeEnvelope,
+    pub sweep: FrequencySweep,
+    pub square: SquareChannel,
+    pub wave: WaveChannel,
+    pub noise: NoiseChannel,
+}
+#[derive(Copy, Clone, Default)]
+pub struct WaveChannel {
+    pub sample: u8,
+    pub position: u8,
+    pub timer: u16,
+    pub read_window: u8,
+}
+#[derive(Copy, Clone, Default)]
+pub struct NoiseChannel {
+    pub lfsr_reg: u16,
+    pub lfsr_wide: bool,
+    pub lfsr_div: u8,
+}
+#[derive(Copy, Clone, Default)]
+pub struct SquareChannel {
+    pub duty: u8,
+    pub duty_counter: u8,
+}
+#[derive(Copy, Clone)]
+pub struct Apu {
+    pub channels: [Channel; 4],
+    pub volume_left: i32,
+    pub volume_right: i32,
+    pub audio_mem: [u8; 48],
+    pub frame_step: u8,
+    pub cgb_mode: bool,
+}
+impl Default for Apu {
+    fn default() -> Self {
+        Apu {
+            channels: [Channel::default(); 4],
+            volume_left: 0,
+            volume_right: 0,
+            audio_mem: [0; 48],
+            frame_step: 0,
+            cgb_mode: false,
+        }
+    }
+}
+pub const INT16_MIN: i32 = -(32767) - 1;
+pub const INT16_MAX: i32 = 32767;
+pub const AUDIO_SAMPLE_RATE: i32 = 32768;
+pub const AUDIO_SAMPLE_MAX: i32 = INT16_MAX;
+pub const AUDIO_SAMPLE_MIN: i32 = INT16_MIN;
+pub const VOL_INIT_MAX: i32 = AUDIO_SAMPLE_MAX / 8;
+pub const VOL_INIT_MIN: i32 = AUDIO_SAMPLE_MIN / 8;
+pub const DMG_CLOCK_FREQ: u32 = 4194304;
+pub const SCREEN_REFRESH_CYCLES: u32 = 70224;
+pub const AUDIO_SAMPLES: u32 =
+    (AUDIO_SAMPLE_RATE as u64 * SCREEN_REFRESH_CYCLES as u64 / DMG_CLOCK_FREQ as u64) as u32;
+pub const AUDIO_SAMPLES_TOTAL: u32 = AUDIO_SAMPLES.wrapping_mul(2);
+pub const AUDIO_ADDR_COMPENSATION: i32 = 0xff10;
+pub const DMG_CLOCK_FREQ_U: u32 = DMG_CLOCK_FREQ;
+pub const AUDIO_NSAMPLES: u32 = AUDIO_SAMPLES.wrapping_mul(2);
+pub const FREQ_INC_MULT: i32 = 105;
+pub const FREQ_INC_REF: i32 = AUDIO_SAMPLE_RATE * FREQ_INC_MULT;
+pub const MAX_CHAN_VOLUME: i32 = 15;
+fn set_note_freq(apu: &mut Apu, idx: usize) {
+    let freq: u32 = DMG_CLOCK_FREQ_U
+        .wrapping_div(4)
+        .wrapping_div((2048 - i32::from(apu.channels[idx].freq)) as u32);
+    apu.channels[idx].freq_inc = freq.wrapping_mul((FREQ_INC_REF / AUDIO_SAMPLE_RATE) as u32);
+}
+fn set_channel_enabled(apu: &mut Apu, i: u8, enable: bool) {
+
+    // A trigger cannot enable a channel whose DAC is off (Blargg sound
+    // 02-len ctr, subtests 13–15).
+    apu.channels[usize::from(i)].enabled = enable && apu.channels[usize::from(i)].powered;
+    let val: u8 = apu.audio_mem[(0xff26 - AUDIO_ADDR_COMPENSATION) as usize] & 0x80
+        | u8::from(apu.channels[3].enabled) << 3
+        | u8::from(apu.channels[2].enabled) << 2
+        | u8::from(apu.channels[1].enabled) << 1
+        | u8::from(apu.channels[0].enabled);
+    apu.audio_mem[(0xff26 - AUDIO_ADDR_COMPENSATION) as usize] = val;
+}
+fn update_env(apu: &mut Apu, idx: usize) {
+    apu.channels[idx].env.counter = apu.channels[idx]
+        .env
+        .counter
+        .wrapping_add(apu.channels[idx].env.inc);
+    while apu.channels[idx].env.counter > FREQ_INC_REF as u32 {
+        if apu.channels[idx].env.step != 0 {
+            apu.channels[idx].volume = (i32::from(apu.channels[idx].volume)
+                + if apu.channels[idx].env.up { 1 } else { -(1) })
+                as u8;
+            if apu.channels[idx].volume == 0
+                || i32::from(apu.channels[idx].volume) == MAX_CHAN_VOLUME
+            {
+                apu.channels[idx].env.inc = 0;
+            }
+            apu.channels[idx].volume = (if 0
+                > (if 15 <= i32::from(apu.channels[idx].volume) {
+                    15
+                } else {
+                    i32::from(apu.channels[idx].volume)
+                }) {
+                0
+            } else if 15 <= i32::from(apu.channels[idx].volume) {
+                15
+            } else {
+                i32::from(apu.channels[idx].volume)
+            }) as u8;
+        }
+        apu.channels[idx].env.counter = apu.channels[idx]
+            .env
+            .counter
+            .wrapping_sub(FREQ_INC_REF as u32);
+    }
+}
+/// DIV-APU falling edge (512 Hz at either CPU speed).
+/// Blargg sound 02/03 and 07 constrain length clocks and write-side edges.
+pub(crate) fn clock_frame_sequencer(apu: &mut Apu) {
+    if apu.audio_mem[0x16] & 0x80 == 0 {
+        return;
+    }
+    if apu.frame_step & 1 == 0 {
+        for idx in 0..4 {
+            clock_length(apu, idx);
+        }
+    }
+    if apu.frame_step == 2 || apu.frame_step == 6 {
+        clock_sweep(apu);
+    }
+    apu.frame_step = (apu.frame_step + 1) & 7;
+}
+
+fn clock_length(apu: &mut Apu, idx: usize) {
+    if apu.channels[idx].len.enabled && apu.channels[idx].len.counter != 0 {
+        apu.channels[idx].len.counter -= 1;
+        if apu.channels[idx].len.counter == 0 {
+            set_channel_enabled(apu, idx as u8, false);
+        }
+    }
+}
+fn update_freq(apu: &mut Apu, idx: usize, pos: &mut u32) -> bool {
+    let inc: u32 = apu.channels[idx].freq_inc.wrapping_sub(*pos);
+    apu.channels[idx].freq_counter = apu.channels[idx].freq_counter.wrapping_add(inc);
+    if apu.channels[idx].freq_counter > FREQ_INC_REF as u32 {
+        *pos = apu.channels[idx].freq_inc.wrapping_sub(
+            apu.channels[idx]
+                .freq_counter
+                .wrapping_sub(FREQ_INC_REF as u32),
+        );
+        apu.channels[idx].freq_counter = 0;
+        true
+    } else {
+        *pos = apu.channels[idx].freq_inc;
+        false
+    }
+}
+fn sweep_calculate(apu: &mut Apu) -> u16 {
+    let sweep = &mut apu.channels[0].sweep;
+    let delta = sweep.freq >> sweep.shift;
+    let value = if sweep.down {
+        sweep.negate_used = true;
+        sweep.freq - delta
+    } else {
+        sweep.freq + delta
+    };
+    if value > 2047 {
+        set_channel_enabled(apu, 0, false);
+    }
+    value
+}
+
+fn clock_sweep(apu: &mut Apu) {
+    let sweep = &mut apu.channels[0].sweep;
+    if sweep.counter != 0 {
+        sweep.counter -= 1;
+    }
+    if sweep.counter != 0 {
+        return;
+    }
+    sweep.counter = if sweep.rate == 0 {
+        8
+    } else {
+        u32::from(sweep.rate)
+    };
+    if !sweep.enabled || sweep.rate == 0 {
+        return;
+    }
+    let value = sweep_calculate(apu);
+    if value <= 2047 && apu.channels[0].sweep.shift != 0 {
+        apu.channels[0].sweep.freq = value;
+        apu.channels[0].freq = value;
+        apu.audio_mem[3] = value as u8;
+        apu.audio_mem[4] = (apu.audio_mem[4] & !7) | (value >> 8) as u8;
+        sweep_calculate(apu);
+    }
+}
+fn update_square(apu: &mut Apu, samples: &mut [i16], ch2: bool) {
+    let idx = usize::from(ch2);
+    if !apu.channels[idx].powered || !apu.channels[idx].enabled {
+        return;
+    }
+    set_note_freq(apu, idx);
+    let mut i: u32 = 0;
+    while i < AUDIO_NSAMPLES {
+        if !apu.channels[idx].enabled {
+            return;
+        }
+        update_env(apu, idx);
+        if !(apu.channels[idx].volume == 0) {
+            let mut pos: u32 = 0;
+            let mut prev_pos: u32 = 0;
+            let mut sample: i32 = 0;
+            while update_freq(apu, idx, &mut pos) {
+                apu.channels[idx].square.duty_counter =
+                    apu.channels[idx].square.duty_counter.wrapping_add(1) & 7;
+                sample = (sample as u32).wrapping_add(
+                    pos.wrapping_sub(prev_pos)
+                        .wrapping_div(apu.channels[idx].freq_inc)
+                        .wrapping_mul(apu.channels[idx].val as u32),
+                ) as i32;
+                apu.channels[idx].val = if i32::from(apu.channels[idx].square.duty)
+                    & (1) << i32::from(apu.channels[idx].square.duty_counter)
+                    != 0
+                {
+                    VOL_INIT_MAX / MAX_CHAN_VOLUME
+                } else {
+                    VOL_INIT_MIN / MAX_CHAN_VOLUME
+                };
+                prev_pos = pos;
+            }
+            sample += apu.channels[idx].val;
+            sample *= i32::from(apu.channels[idx].volume);
+            sample /= 4;
+            let left_sample = &mut samples[i.wrapping_add(0) as usize];
+            *left_sample = (*left_sample as i32
+                + (sample * i32::from(apu.channels[idx].on_left) * apu.volume_left))
+                as i16;
+            let right_sample = &mut samples[i.wrapping_add(1) as usize];
+            *right_sample = (*right_sample as i32
+                + (sample * i32::from(apu.channels[idx].on_right) * apu.volume_right))
+                as i16;
+        }
+        i = i.wrapping_add(2);
+    }
+}
+/// Wave RAM accesses follow the channel timer, including when volume is zero.
+pub(crate) fn advance_wave(apu: &mut Apu, cycles: u32) {
+    let channel = &mut apu.channels[2];
+    channel.wave.read_window = channel.wave.read_window.saturating_sub(cycles.min(2) as u8);
+    if !channel.enabled || !channel.powered || cycles == 0 {
+        return;
+    }
+    if cycles < u32::from(channel.wave.timer) {
+        channel.wave.timer -= cycles as u16;
+        return;
+    }
+    let period = u32::from((2048 - channel.freq) * 2);
+    let elapsed = cycles - u32::from(channel.wave.timer);
+    let samples = 1 + elapsed / period;
+    let since_fetch = elapsed % period;
+    channel.wave.timer = (period - since_fetch) as u16;
+    channel.wave.position = ((u32::from(channel.wave.position) + samples) & 31) as u8;
+    channel.wave.read_window = 2u32.saturating_sub(since_fetch) as u8;
+}
+
+fn wave_ram_address(apu: &Apu, addr: u16) -> Option<usize> {
+    if !apu.channels[2].enabled {
+        Some(usize::from(addr - 0xff10))
+    } else if apu.cgb_mode || apu.channels[2].wave.read_window != 0 {
+        Some(0x20 + usize::from(apu.channels[2].wave.position / 2))
+    } else {
+        None
+    }
+}
+
+fn wave_sample(apu: &mut Apu, pos: u32, volume: u32) -> u8 {
+    let mut sample: u8;
+    sample = apu.audio_mem[(0xff30u32)
+        .wrapping_add(pos.wrapping_div(2))
+        .wrapping_sub(AUDIO_ADDR_COMPENSATION as u32) as usize];
+    if pos & 1 != 0 {
+        sample &= 0xf;
+    } else {
+        sample >>= 4;
+    }
+    (if volume != 0 {
+        i32::from(sample) >> volume.wrapping_sub(1)
+    } else {
+        0
+    }) as u8
+}
+fn update_wave(apu: &mut Apu, samples: &mut [i16]) {
+    let idx = 2;
+    if !apu.channels[idx].powered || !apu.channels[idx].enabled || apu.channels[idx].volume == 0 {
+        return;
+    }
+    set_note_freq(apu, idx);
+    apu.channels[idx].freq_inc = apu.channels[idx].freq_inc.wrapping_mul(2);
+    let mut i: u32 = 0;
+    while i < AUDIO_NSAMPLES {
+        if !apu.channels[idx].enabled {
+            return;
+        }
+        let mut pos: u32 = 0;
+        let mut prev_pos: u32 = 0;
+        let mut sample: i16 = 0;
+        apu.channels[idx].wave.sample = wave_sample(
+            apu,
+            apu.channels[idx].val as u32,
+            u32::from(apu.channels[idx].volume),
+        );
+        while update_freq(apu, idx, &mut pos) {
+            apu.channels[idx].val = (apu.channels[idx].val + 1) & 31;
+            sample = (sample as u32).wrapping_add(
+                pos.wrapping_sub(prev_pos)
+                    .wrapping_div(apu.channels[idx].freq_inc)
+                    .wrapping_mul((i16::from(apu.channels[idx].wave.sample) as i32 - 8) as u32)
+                    .wrapping_mul((AUDIO_SAMPLE_MAX / 64) as u32),
+            ) as i16;
+            apu.channels[idx].wave.sample = wave_sample(
+                apu,
+                apu.channels[idx].val as u32,
+                u32::from(apu.channels[idx].volume),
+            );
+            prev_pos = pos;
+        }
+        sample = (i32::from(sample)
+            + (i16::from(apu.channels[idx].wave.sample) as i32 - 8)
+                * (AUDIO_SAMPLE_MAX / 64) as i16 as i32) as i16;
+        let div: [i16; 4] = [AUDIO_SAMPLE_MAX as i16, 1, 2, 4];
+        sample = (i32::from(sample) / div[usize::from(apu.channels[idx].volume)] as i32) as i16;
+        sample = (i32::from(sample) / 4) as i16;
+        let left_sample = &mut samples[i.wrapping_add(0) as usize];
+        *left_sample = (*left_sample as i32
+            + (i32::from(sample) * i32::from(apu.channels[idx].on_left) * apu.volume_left))
+            as i16;
+        let right_sample = &mut samples[i.wrapping_add(1) as usize];
+        *right_sample = (*right_sample as i32
+            + (i32::from(sample) * i32::from(apu.channels[idx].on_right) * apu.volume_right))
+            as i16;
+        i = i.wrapping_add(2);
+    }
+}
+fn update_noise(apu: &mut Apu, samples: &mut [i16]) {
+    let idx = 3;
+    if i32::from(apu.channels[idx].freq) >= 14 {
+        apu.channels[idx].enabled = false;
+    }
+    if !apu.channels[idx].powered || !apu.channels[idx].enabled {
+        return;
+    }
+    let lfsr_div_lut: [u32; 8] = [8, 16, 32, 48, 64, 80, 96, 112];
+
+    let freq: u32 = DMG_CLOCK_FREQ_U.wrapping_div(
+        lfsr_div_lut[usize::from(apu.channels[idx].noise.lfsr_div)]
+            << i32::from(apu.channels[idx].freq),
+    );
+    apu.channels[idx].freq_inc = freq.wrapping_mul((FREQ_INC_REF / AUDIO_SAMPLE_RATE) as u32);
+    let mut i: u32 = 0;
+    while i < AUDIO_NSAMPLES {
+        if !apu.channels[idx].enabled {
+            return;
+        }
+        update_env(apu, idx);
+        if !(apu.channels[idx].volume == 0) {
+            let mut pos: u32 = 0;
+            let mut prev_pos: u32 = 0;
+            let mut sample: i32 = 0;
+            while update_freq(apu, idx, &mut pos) {
+                apu.channels[idx].noise.lfsr_reg = apu.channels[idx].noise.lfsr_reg << 1
+                    | u16::from(apu.channels[idx].val >= VOL_INIT_MAX / MAX_CHAN_VOLUME);
+                if apu.channels[idx].noise.lfsr_wide {
+                    apu.channels[idx].val = if i32::from(apu.channels[idx].noise.lfsr_reg) >> 14 & 1
+                        ^ i32::from(apu.channels[idx].noise.lfsr_reg) >> 13 & 1
+                        == 0
+                    {
+                        VOL_INIT_MAX / MAX_CHAN_VOLUME
+                    } else {
+                        VOL_INIT_MIN / MAX_CHAN_VOLUME
+                    };
+                } else {
+                    apu.channels[idx].val = if i32::from(apu.channels[idx].noise.lfsr_reg) >> 6 & 1
+                        ^ i32::from(apu.channels[idx].noise.lfsr_reg) >> 5 & 1
+                        == 0
+                    {
+                        VOL_INIT_MAX / MAX_CHAN_VOLUME
+                    } else {
+                        VOL_INIT_MIN / MAX_CHAN_VOLUME
+                    };
+                }
+                sample = (sample as u32).wrapping_add(
+                    pos.wrapping_sub(prev_pos)
+                        .wrapping_div(apu.channels[idx].freq_inc)
+                        .wrapping_mul(apu.channels[idx].val as u32),
+                ) as i32;
+                prev_pos = pos;
+            }
+            sample += apu.channels[idx].val;
+            sample *= i32::from(apu.channels[idx].volume);
+            sample /= 4;
+            let left_sample = &mut samples[i.wrapping_add(0) as usize];
+            *left_sample = (*left_sample as i32
+                + (sample * i32::from(apu.channels[idx].on_left) * apu.volume_left))
+                as i16;
+            let right_sample = &mut samples[i.wrapping_add(1) as usize];
+            *right_sample = (*right_sample as i32
+                + (sample * i32::from(apu.channels[idx].on_right) * apu.volume_right))
+                as i16;
+        }
+        i = i.wrapping_add(2);
+    }
+}
+pub fn mix_audio(apu: &mut Apu, stream: &mut [i16]) {
+    stream.fill(0);
+    update_square(apu, stream, false);
+    update_square(apu, stream, true);
+    update_wave(apu, stream);
+    update_noise(apu, stream);
+}
+fn trigger_channel(apu: &mut Apu, i: u8) {
+    let idx = usize::from(i);
+    // DMG retrigger during the fetch pipeline corrupts the first RAM bytes.
+    // Blargg dmg_sound/10-wave trigger while on checks the hardware pattern.
+    if idx == 2 && !apu.cgb_mode && apu.channels[2].enabled && apu.channels[2].wave.timer == 2 {
+        let source = usize::from(((apu.channels[2].wave.position + 1) & 31) / 2);
+        if source < 4 {
+            apu.audio_mem[0x20] = apu.audio_mem[0x20 + source];
+        } else {
+            let start = 0x20 + (source & !3);
+            apu.audio_mem.copy_within(start..start + 4, 0x20);
+        }
+    }
+    set_channel_enabled(apu, i, 1 != 0);
+    apu.channels[idx].volume = apu.channels[idx].volume_init;
+    let inc_lut: [u32; 8] = [840, 6720, 3360, 2240, 1680, 1344, 1120, 960];
+
+    let val: u8 = apu.audio_mem[(0xff12 + i32::from(i) * 5 - AUDIO_ADDR_COMPENSATION) as usize];
+    apu.channels[idx].env.step = val & 0x7;
+    apu.channels[idx].env.up = val & 0x8 != 0;
+    apu.channels[idx].env.inc = inc_lut[usize::from(apu.channels[idx].env.step)];
+    apu.channels[idx].env.counter = 0;
+    if i == 0 {
+        let val_0: u8 = apu.audio_mem[(0xff10 - AUDIO_ADDR_COMPENSATION) as usize];
+        apu.channels[idx].sweep.freq = apu.channels[idx].freq;
+        apu.channels[idx].sweep.rate = val_0 >> 4 & 0x7;
+        apu.channels[idx].sweep.down = val_0 & 0x8 != 0;
+        apu.channels[idx].sweep.shift = val_0 & 0x7;
+        apu.channels[idx].sweep.counter = if apu.channels[idx].sweep.rate == 0 {
+            8
+        } else {
+            u32::from(apu.channels[idx].sweep.rate)
+        };
+        apu.channels[idx].sweep.enabled =
+            apu.channels[idx].sweep.rate != 0 || apu.channels[idx].sweep.shift != 0;
+        apu.channels[idx].sweep.negate_used = false;
+        if apu.channels[idx].sweep.shift != 0 {
+            sweep_calculate(apu);
+        }
+    }
+    let mut len_max: i32 = 64;
+    if i32::from(i) == 2 {
+        len_max = 256;
+        apu.channels[idx].wave.position = 0;
+        apu.channels[idx].wave.timer = (2048 - apu.channels[idx].freq) * 2 + 6;
+        apu.channels[idx].wave.read_window = 0;
+        apu.channels[idx].val = 0;
+    } else if i32::from(i) == 3 {
+        apu.channels[idx].noise.lfsr_reg = 0xffff;
+        apu.channels[idx].val = VOL_INIT_MIN / MAX_CHAN_VOLUME;
+    }
+    if apu.channels[idx].len.counter == 0 {
+        apu.channels[idx].len.counter = len_max as u32;
+        if apu.channels[idx].len.enabled && apu.frame_step & 1 != 0 {
+            clock_length(apu, idx);
+        }
+    }
+}
+pub fn read_register(apu: &mut Apu, addr: u16) -> u8 {
+    if addr >= 0xff30 {
+        return wave_ram_address(apu, addr).map_or(0xff, |offset| apu.audio_mem[offset]);
+    }
+    static ORTAB: [u8; 48] = [
+        0x80, 0x3f, 0, 0xff, 0xbf, 0xff, 0x3f, 0, 0xff, 0xbf, 0x7f, 0xff, 0x9f, 0xff, 0xbf, 0xff,
+        0xff, 0, 0, 0xbf, 0, 0, 0x70, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    apu.audio_mem[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize]
+        | ORTAB[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize]
+}
+pub fn write_register(apu: &mut Apu, addr: u16, val: u8) {
+
+    if addr >= 0xff30 {
+        if let Some(offset) = wave_ram_address(apu, addr) {
+            apu.audio_mem[offset] = val;
+        }
+        return;
+    }
+    if addr == 0xff26 {
+        let was_on = apu.audio_mem[0x16] & 0x80 != 0;
+        let on = val & 0x80 != 0;
+        if was_on && !on {
+            apu.audio_mem[..0x16].fill(0);
+            for channel in &mut apu.channels {
+                let length = channel.len;
+                *channel = Channel::default();
+                if !apu.cgb_mode {
+                    channel.len.counter = length.counter;
+                }
+            }
+            apu.volume_left = 0;
+            apu.volume_right = 0;
+        }
+        if !was_on && on {
+            apu.frame_step = 0;
+        }
+        apu.audio_mem[0x16] = if on {
+            0x80 | (apu.audio_mem[0x16] & 0x0f)
+        } else {
+            0
+        };
+        return;
+    }
+    if apu.audio_mem[0x16] & 0x80 == 0 {
+        // DMG length registers remain writable while powered off; CGB ignores them.
+        if !apu.cgb_mode {
+            match addr {
+                0xff11 | 0xff16 | 0xff20 => {
+                    let idx = usize::from((addr - 0xff10) / 5);
+                    apu.channels[idx].len.counter = 64 - u32::from(val & 0x3f);
+                }
+                0xff1b => {
+                    apu.channels[2].len.counter = 256 - u32::from(val);
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    apu.audio_mem[(i32::from(addr) - AUDIO_ADDR_COMPENSATION) as usize] = val;
+    let i: u8 = ((i32::from(addr) - AUDIO_ADDR_COMPENSATION) / 5) as u8;
+
+    let current_block_52: u64 = match i32::from(addr) {
+        65296 => {
+            if apu.channels[0].sweep.negate_used && val & 8 == 0 {
+                set_channel_enabled(apu, 0, false);
+            }
+            apu.channels[0].sweep.rate = (val >> 4) & 7;
+            apu.channels[0].sweep.down = val & 8 != 0;
+            apu.channels[0].sweep.shift = val & 7;
+            5891011138178424807
+        }
+        65298 | 65303 | 65313 => {
+            apu.channels[usize::from(i)].volume_init = val >> 4;
+            apu.channels[usize::from(i)].powered = i32::from(val) >> 3 != 0;
+            if !apu.channels[usize::from(i)].powered {
+                set_channel_enabled(apu, i, false);
+            }
+            if apu.channels[usize::from(i)].powered && apu.channels[usize::from(i)].enabled {
+                if apu.channels[usize::from(i)].env.step == 0
+                    && apu.channels[usize::from(i)].env.inc != 0
+                {
+                    if i32::from(val) & 0x8 != 0 {
+                        apu.channels[usize::from(i)].volume =
+                            apu.channels[usize::from(i)].volume.wrapping_add(1);
+                    } else {
+                        apu.channels[usize::from(i)].volume =
+                            apu.channels[usize::from(i)].volume.wrapping_add(2);
+                    }
+                } else {
+                    apu.channels[usize::from(i)].volume =
+                        16u8.wrapping_sub(apu.channels[usize::from(i)].volume);
+                }
+                apu.channels[usize::from(i)].volume = apu.channels[usize::from(i)].volume & 0xf;
+                apu.channels[usize::from(i)].env.step = val & 0x7;
+            }
+            5891011138178424807
+        }
+        65308 => {
+            apu.channels[usize::from(i)].volume_init = val >> 5 & 0x3;
+            apu.channels[usize::from(i)].volume = apu.channels[usize::from(i)].volume_init;
+            5891011138178424807
+        }
+        65297 | 65302 | 65312 => {
+            let duty_lookup: [u8; 4] = [0x10, 0x30, 0x3c, 0xcf];
+            apu.channels[usize::from(i)].len.counter = 64 - u32::from(val & 0x3f);
+            apu.channels[usize::from(i)].square.duty = duty_lookup[usize::from(val >> 6)];
+            5891011138178424807
+        }
+        65307 => {
+            apu.channels[usize::from(i)].len.counter = 256 - u32::from(val);
+            5891011138178424807
+        }
+        65299 | 65304 | 65309 => {
+            apu.channels[usize::from(i)].freq = apu.channels[usize::from(i)].freq & 0xff00;
+            apu.channels[usize::from(i)].freq = apu.channels[usize::from(i)].freq | u16::from(val);
+            5891011138178424807
+        }
+        65306 => {
+            apu.channels[usize::from(i)].powered = i32::from(val) & 0x80 != 0;
+            // Powering the wave DAC on does not trigger the channel.
+            if !apu.channels[usize::from(i)].powered {
+                set_channel_enabled(apu, i, false);
+            }
+            5891011138178424807
+        }
+        65300 | 65305 | 65310 => {
+            apu.channels[usize::from(i)].freq = apu.channels[usize::from(i)].freq & 0xff;
+            apu.channels[usize::from(i)].freq =
+                apu.channels[usize::from(i)].freq | u16::from(val & 0x7) << 8;
+            9196619179599823550
+        }
+        65315 => {
+            9196619179599823550
+        }
+        65314 => {
+            apu.channels[3].freq = u16::from(val >> 4);
+            apu.channels[3].noise.lfsr_wide = i32::from(val) & 0x8 == 0;
+            apu.channels[3].noise.lfsr_div = val & 0x7;
+            5891011138178424807
+        }
+        65316 => {
+            apu.volume_left = i32::from(val) >> 4 & 0x7;
+            apu.volume_right = i32::from(val) & 0x7;
+            5891011138178424807
+        }
+        65317 => {
+            let mut j: u8 = 0;
+            while i32::from(j) < 4 {
+                apu.channels[usize::from(j)].on_left = i32::from(val) >> (4 + i32::from(j)) & 1 != 0;
+                apu.channels[usize::from(j)].on_right = i32::from(val) >> i32::from(j) & 1 != 0;
+                j = j.wrapping_add(1);
+            }
+            5891011138178424807
+        }
+        _ => {
+            5891011138178424807
+        }
+    };
+    if current_block_52 == 9196619179599823550 {
+        let was_enabled = apu.channels[usize::from(i)].len.enabled;
+        apu.channels[usize::from(i)].len.enabled = val & 0x40 != 0;
+        if !was_enabled && val & 0x40 != 0 && apu.frame_step & 1 != 0 {
+            clock_length(apu, usize::from(i));
+        }
+        if i32::from(val) & 0x80 != 0 {
+            trigger_channel(apu, i);
+        }
+    };
+}
+pub fn reset(apu: &mut Apu) {
+    apu.channels = Default::default();
+    apu.channels[1].val = -1_i32;
+    apu.channels[0].val = apu.channels[1].val;
+    let regs_init: [u8; 23] = [
+        0x80, 0xbf, 0xf3, 0xff, 0x3f, 0xff, 0x3f, 0, 0xff, 0x3f, 0x7f, 0xff, 0x9f, 0xff, 0x3f,
+        0xff, 0xff, 0, 0, 0x3f, 0x77, 0xf3, 0xf1,
+    ];
+    let mut i: u8 = 0;
+    while usize::from(i) < ::core::mem::size_of::<[u8; 23]>() {
+        write_register(apu, 0xff10 + u16::from(i), regs_init[usize::from(i)]);
+        i = i.wrapping_add(1);
+    }
+    let wave_init: [u8; 16] = [
+        0xac, 0xdd, 0xda, 0x48, 0x36, 0x2, 0xcf, 0x16, 0x2c, 0x4, 0xe5, 0x2c, 0xac, 0xdd, 0xda,
+        0x48,
+    ];
+    let mut i_0: u8 = 0;
+    while usize::from(i_0) < ::core::mem::size_of::<[u8; 16]>() {
+        write_register(apu, 0xff30 + u16::from(i_0), wave_init[usize::from(i_0)]);
+        i_0 = i_0.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod dac_tests {
+    use super::*;
+
+    // Blargg dmg_sound/cgb_sound source/02-len ctr.s, subtests 13–15:
+    // DAC off disables immediately; DAC on alone does not enable; triggering
+    // with DAC off does not enable. NR52 exposes channel state to the CPU.
+    const CHANNELS: [(u16, u16, u8, u8); 4] = [
+        (0xff12, 0xff14, 0x08, 1),
+        (0xff17, 0xff19, 0x08, 2),
+        (0xff1a, 0xff1e, 0x80, 4),
+        (0xff21, 0xff23, 0x08, 8),
+    ];
+
+    #[test]
+    fn dac_power_and_channel_trigger_are_distinct() {
+        for (dac, trigger, on, mask) in CHANNELS {
+            let mut apu = Apu::default();
+            write_register(&mut apu, 0xff26, 0x80);
+            write_register(&mut apu, dac, on);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, 0);
+            write_register(&mut apu, trigger, 0x80);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, mask);
+            write_register(&mut apu, dac, 0);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, 0);
+            write_register(&mut apu, trigger, 0x80);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, 0);
+            write_register(&mut apu, dac, on);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, 0);
+            write_register(&mut apu, trigger, 0x80);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, mask);
+        }
+    }
+
+    #[test]
+    fn power_cycle_clears_dac_enable_before_next_trigger() {
+        // Blargg sound source/11-regs after power.s: powering off clears
+        // NR12; a later NR14 trigger cannot enable channel 1. Check all DACs.
+        for (dac, trigger, on, mask) in CHANNELS {
+            let mut apu = Apu::default();
+            write_register(&mut apu, 0xff26, 0x80);
+            write_register(&mut apu, dac, on);
+            write_register(&mut apu, trigger, 0x80);
+            write_register(&mut apu, 0xff26, 0);
+            write_register(&mut apu, dac, on);
+            write_register(&mut apu, 0xff26, 0x80);
+            write_register(&mut apu, trigger, 0x80);
+            assert_eq!(read_register(&mut apu, 0xff26) & mask, 0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    #[test]
+    fn length_keeps_counting_when_channel_is_disabled() {
+        let mut apu = Apu::default();
+        write_register(&mut apu, 0xff26, 0x80);
+        write_register(&mut apu, 0xff11, 60);
+        write_register(&mut apu, 0xff14, 0x40);
+        for _ in 0..4 {
+            clock_frame_sequencer(&mut apu);
+        }
+        assert_eq!(apu.channels[0].len.counter, 2);
+        write_register(&mut apu, 0xff12, 8);
+        write_register(&mut apu, 0xff14, 0xc0);
+        assert_eq!(apu.channels[0].len.counter, 2);
+        assert_eq!(read_register(&mut apu, 0xff26) & 1, 1);
+        for _ in 0..4 {
+            clock_frame_sequencer(&mut apu);
+        }
+        assert_eq!(read_register(&mut apu, 0xff26) & 1, 0);
+    }
+
+    #[test]
+    fn trigger_reload_obeys_extra_length_clock() {
+        let mut apu = Apu::default();
+        write_register(&mut apu, 0xff26, 0x80);
+        write_register(&mut apu, 0xff12, 8);
+        apu.frame_step = 1;
+        write_register(&mut apu, 0xff11, 63);
+        write_register(&mut apu, 0xff14, 0xc0);
+        assert_eq!(apu.channels[0].len.counter, 63);
+        assert_eq!(read_register(&mut apu, 0xff26) & 1, 1);
+    }
+
+    #[test]
+    fn sweep_trigger_checks_overflow_without_updating_frequency() {
+        let mut apu = Apu::default();
+        write_register(&mut apu, 0xff26, 0x80);
+        write_register(&mut apu, 0xff12, 8);
+        write_register(&mut apu, 0xff10, 0x11);
+        write_register(&mut apu, 0xff13, 0xff);
+        write_register(&mut apu, 0xff14, 0x87);
+        assert_eq!(apu.channels[0].freq, 2047);
+        assert_eq!(read_register(&mut apu, 0xff26) & 1, 0);
+    }
+
+    #[test]
+    fn wave_timer_runs_at_zero_volume_without_audio_callback() {
+        let mut apu = Apu { cgb_mode: true, ..Apu::default() };
+        write_register(&mut apu, 0xff26, 0x80);
+        write_register(&mut apu, 0xff31, 0x11);
+        write_register(&mut apu, 0xff1a, 0x80);
+        write_register(&mut apu, 0xff1d, 0xff);
+        write_register(&mut apu, 0xff1e, 0x87);
+        advance_wave(&mut apu, 10);
+        assert_eq!(read_register(&mut apu, 0xff30), 0x11);
+    }
+}

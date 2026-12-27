@@ -5,7 +5,7 @@
 # A3: pinned NES source corrections
 
 Card A3, 2026-10-24. The frozen
-PeakRacing tree (`vendor/emulators/nes/`, `72326d82`) is unchanged. A pinned
+PeakRacing tree (`tools/emulators/reference/nes/`, `72326d82`) is unchanged. A pinned
 patch is applied to a copy under `target/` at build time, as GB does with
 `gb-timing.patch`. The unpatched check stays and stays red.
 
@@ -35,10 +35,11 @@ Not patched (left to later cards, as the diagnoses say): mapper 158 K bit, TLSRO
 
 ## How `--corrected` works
 
-`cargo xtask emulator-check|emulator-sanitize --console nes --corrected`
-routes to `tools/emulators/nes-regressions/nes-corrected.py` (xtask
-`emulators.rs`). `check.py` is not modified, so its pin and the unpatched path
-are untouched; the script imports it the way `gb-corrections.py` does.
+Run from repository root. Substitute `emulator-sanitize` for sanitizer checks.
+
+```sh
+python3 tools/emulators/nes/nes-corrected.py emulator-check --console nes --corrected
+```
 
 1. Verify `sources.sha256.json`; copy the frozen tree to
    `target/emulators/nes-corrected-tree/`; check both input hashes;
@@ -52,7 +53,7 @@ are untouched; the script imports it the way `gb-corrections.py` does.
    golden. No corrected golden is stored, same as GB.
 4. Upstream suite: exit 0 and CSV membership/status equal to
    `expected/nes-unit.json`.
-5. Each regression case in `tools/emulators/nes-regressions/` is built with
+5. Each regression case in `tools/emulators/nes/` is built with
    the unit flags against both trees: frozen must exit 1 with a `FAIL` line or a
    sanitizer `runtime error`, corrected must exit 0 with `0 failure(s)`.
 
@@ -87,7 +88,7 @@ Card A4a, 2026-10-24. Same script, two more commands; `check.py`, vendor
 bytes, fixtures and goldens are unchanged. Only the `nes-corrected.py` pin in
 `sources.sha256.json` changed.
 
-`cargo xtask emulator-translate --console nes --corrected` (needs
+`python3 tools/emulators/nes/nes-corrected.py emulator-translate --console nes --corrected` (needs
 `C2RUST` pointing at C2Rust 0.22.1, see [README.md](README.md)):
 
 1. Rebuilds and verifies the corrected tree, writes its compile database
@@ -106,7 +107,7 @@ The generated Rust differs from the frozen translation in exactly the two
 patched files (`nes_cpu.rs`, `nes_mapper158.rs`) plus the crate name in
 `nes_reference.rs`.
 
-`cargo xtask emulator-accept --console nes --corrected [--candidate <runner>]...`:
+`python3 tools/emulators/nes/nes-corrected.py emulator-accept --console nes --corrected [--candidate <runner>]...`:
 
 1. Builds the corrected C runner in `target/emulators/nes-corrected-accept/reference/`
    and records its live trace and serial for all 17 ROMs: each run twice
@@ -138,7 +139,7 @@ Card B1c, 2026-10-24. BRK/PHP/RTI leave bit 4 (B) in the live P, but no
 software path can read it: PHP and BRK push B=1, IRQ and NMI push B=0, and
 nothing else reads the live bit; live U is always 1. Proof and reduced case
 in [nes-6502-vectors.md](nes-6502-vectors.md#b1c-b-flag-in-live-p-2026-10-24).
-So `nes-source.patch`, `nes-source.json`, `nes-regressions/` and every
+So `nes-source.patch`, `nes-source.json`, `tools/emulators/nes/` and every
 corrected trace are unchanged; the vector comparator ignores live P bit 4 for
 00, 08 and 40 only.
 

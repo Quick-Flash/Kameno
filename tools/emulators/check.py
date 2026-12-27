@@ -19,7 +19,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 HERE = ROOT / "tools/emulators"
 OUT = ROOT / "target/emulators"
-VENDOR = ROOT / "vendor/emulators"
+VENDOR = ROOT / "tools/emulators/reference"
 
 
 def run(args, **kwargs):
@@ -232,7 +232,7 @@ def translate(consoles):
             marker = "pub mod nes_mapper {"
             if text.count(marker) != 1:
                 raise RuntimeError("unexpected generated mapper module layout")
-            text = text.replace(marker, marker + '\ninclude!("src/vendor/emulators/nes/src/nes_mapper.rs");', 1)
+            text = text.replace(marker, marker + '\ninclude!("src/tools/emulators/reference/nes/src/nes_mapper.rs");', 1)
             lib.write_text(text)
         for profile in [[], ["--release"]]:
             with (output / ("release-build.log" if profile else "debug-build.log")).open("w") as log:
@@ -243,7 +243,7 @@ def translate(consoles):
 
 def accept(fixtures, consoles):
     for core in consoles:
-        manifest = ROOT / "p4/rust" / ("kameno-" + core) / "Cargo.toml"
+        manifest = ROOT / "firmware/emulators" / core / "Cargo.toml"
         if not manifest.is_file():
             raise RuntimeError(f"Rust library not created yet: {manifest}")
         target = OUT / (core + "-rust")

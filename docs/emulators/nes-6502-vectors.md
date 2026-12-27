@@ -73,14 +73,14 @@ operand or pointer without touching the addressing helpers or the dispatch.
 Then `value = A & X & (base_hi + 1)` (TAS: `S & ...` after `S = A & X`), and a
 cross writes to `(value << 8) | (address & $FF)`. Cycles unchanged. Same
 change in `nes-source.patch` (C) and `kameno-nes` `nes_cpu.rs`. Regression
-case `tools/emulators/nes-regressions/ahx-tas.c` (cross / no cross per
+case `tools/emulators/nes/ahx-tas.c` (cross / no cross per
 opcode, plus a page-`$FF` wrap): frozen exit 1, 4 FAIL (the three crosses
 write `[$0300]=$00`, the wrap writes `[$0000]=$01`); corrected exit 0, normal
 and sanitized.
 
 ### Results
 
-`python3 tools/emulators/nes6502.py test`, identical counts in both profiles:
+`python3 tools/emulators/nes/nes6502.py test`, identical counts in both profiles:
 
 | | Before | After |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ through the rule.
 
 ### Results
 
-`python3 tools/emulators/nes6502.py test`, identical counts in both profiles:
+`python3 tools/emulators/nes/nes6502.py test`, identical counts in both profiles:
 
 | | Before | After |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ restructuring the CPU, which is out of scope.
 
 ### Results
 
-`python3 tools/emulators/nes6502.py test`, exit 1, identical counts in both
+`python3 tools/emulators/nes/nes6502.py test`, exit 1, identical counts in both
 profiles. Test body: 1.50 s optimized debug, 1.19 s release.
 
 | | Run | Passed | Failed | Unreachable |
@@ -328,14 +328,14 @@ non-probe opcodes fail. Nothing in `kameno-nes` emulation code, `vendor/`,
   `4227dd280a1541eb111954c04d6bc459f089c5441b76da5b2c48ce29318050f1`.
 - `nes6502.py` checks revision, tree, file count and manifest before every
   `test`. The test checks the file count and 10,000 cases per file.
-- New `sources.sha256.json` entries: `tools/emulators/nes6502.py`,
-  `supren/crates/kameno-nes/src/cpu_test_bus.rs`, `cpu_vectors.rs`.
+- New `sources.sha256.json` entries: `tools/emulators/nes/nes6502.py`,
+  `supren/crates/emulators/nes/src/cpu_test_bus.rs`, `cpu_vectors.rs`.
 
 ## Setup
 
 ```sh
-python3 tools/emulators/nes6502.py fetch   # once: sparse, blobless clone into target/emulators/nes6502-source
-python3 tools/emulators/nes6502.py test    # optimized debug (opt-level 3 + debug assertions), then release (panic=abort)
+python3 tools/emulators/nes/nes6502.py fetch   # once: sparse, blobless clone into target/emulators/nes6502-source
+python3 tools/emulators/nes/nes6502.py test    # optimized debug (opt-level 3 + debug assertions), then release (panic=abort)
 ```
 
 Downloads stay under `target/`. `kameno-nes` has no JSON dependency and B1
@@ -384,7 +384,7 @@ bus-cycle comparison.
 
 ## Results
 
-`python3 tools/emulators/nes6502.py test`, exit 1 in both profiles. Counts are
+`python3 tools/emulators/nes/nes6502.py test`, exit 1 in both profiles. Counts are
 identical in both profiles:
 
 | | Run | Passed | Failed | Unreachable |
@@ -505,8 +505,8 @@ failures are exactly the crossing cases.
 
 ## Before/after records
 
-- Before: `tools/emulators/nes6502.py` did not exist.
-  `CARGO_PROFILE_RELEASE_PANIC=abort cargo xtask emulator-accept --console nes --corrected`
+- Before: `tools/emulators/nes/nes6502.py` did not exist.
+  `CARGO_PROFILE_RELEASE_PANIC=abort python3 tools/emulators/nes/nes-corrected.py emulator-accept --console nes --corrected`
   gave debug 17/17 and release 17/17 (exit 0, 32 s).
   `cargo test -p kameno-nes --lib` ran 0 tests (0 passed, 0 failed, 0 ignored).
 - After: the accept gate is still 17/17 in debug and release.

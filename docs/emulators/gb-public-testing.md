@@ -8,17 +8,17 @@ that every title, region, revision, scene or peripheral works.
 ## Reproduce
 
 Requires Python 3 and the project's Rust toolchain. Populate Cargo dependencies
-with `cargo fetch` first if needed. No external ROM assembler is required.
+with `cargo fetch --manifest-path firmware/Cargo.toml` first if needed. No external ROM assembler is required.
 From repository root:
 
 ```sh
-cargo xtask gb-public-coverage fetch
-cargo xtask gb-public-coverage build
-cargo xtask gb-public-coverage run --candidate target/emulators/gb-rust/debug/gb_reference --candidate target/emulators/gb-rust/release/gb_reference
+python3 tools/emulators/gb/gb-public-coverage.py fetch
+python3 tools/emulators/gb/gb-public-coverage.py build
+python3 tools/emulators/gb/gb-public-coverage.py run --candidate target/emulators/gb-rust/debug/gb_reference --candidate target/emulators/gb-rust/release/gb_reference
 ```
 
 `fetch` uses the existing SHA-256-pinned v7.0 public-suite bundle and verifies
-all 123 selected ROM hashes. `build` builds debug and release through xtask,
+all 123 selected ROM hashes. `build` builds debug and release through Cargo,
 with the existing host-only `panic=abort` release override. Frozen C sources,
 reference harness and expected outputs remain unchanged.
 
@@ -33,13 +33,13 @@ not accepted replacements for upstream expectations.
 Gate input and failure-handling tests:
 
 ```sh
-python3 -B tools/emulators/test_gb_public_coverage.py
+python3 -B tools/emulators/gb/test_gb_public_coverage.py
 ```
 
 Library tests cover persistence, bank selection and system transitions:
 
 ```sh
-cargo test -p kameno-gb --lib
+cargo test --manifest-path firmware/Cargo.toml -p kameno-gb --lib
 ```
 
 Existing frame-continuation testing additionally uses public fixture ROMs and
@@ -47,8 +47,8 @@ any cached Mooneye ROMs. It checks internal state/battery restore, not an
 in-game save menu or crash-safe filesystem storage:
 
 ```sh
-cargo xtask emulator-fetch --console gb
-python3 -B tools/emulators/gb-state-roundtrip.py --frames 120 --candidate target/emulators/gb-rust/release/gb_reference
+python3 tools/emulators/check.py emulator-fetch --console gb
+python3 -B tools/emulators/gb/gb-state-roundtrip.py --frames 120 --candidate target/emulators/gb-rust/release/gb_reference
 ```
 
 ## Current result after regular MBC1 banking fix

@@ -2,7 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Kameno firmware (p4/rust): host tests and the ESP32-P4 build on every push;
+# Kameno firmware: host tests and the ESP32-P4 build on every push;
 # on main, a signed update file published as a GitHub prerelease.
 name: Firmware checks and releases
 on:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 defaults:
   run:
-    working-directory: p4/rust
+    working-directory: firmware
 env:
   ESPFLASH_VERSION: v4.7.0
 jobs:
@@ -29,17 +29,14 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: p4/rust
+          workspaces: firmware
       - name: Host tests
-        run: >
-          cargo test --locked --target x86_64-unknown-linux-gnu
-          -p app-image -p image-meta -p frame-video -p frame-settings -p frame-ui -p frame-beacon
-          -p hid-gamepad -p kameno-gba -p kameno-snes -p kameno-pico8 -p update-sign -p scaled-jpeg
-          -p kameno-protocol -p kameno-settings-macros -p kameno-math -p kameno-no-panic
-          -p kameno-settings-model -p kameno-gb -p kameno-nes --features kameno-snes/jit
+        working-directory: .
+        run: cargo xtask test-firmware
       - name: Build firmware
-        # The build number the frame reports; matches build.json on Pages.
-        run: KAMENO_BUILD="$(git rev-list --count HEAD)" cargo kameno --locked && cargo rescue --locked
+        working-directory: .
+        # The build number the frame reports matches build.json on Pages.
+        run: KAMENO_BUILD="$(git rev-list --count HEAD)" cargo xtask build && cargo xtask rescue
       - name: Install espflash
         run: |
           set -euo pipefail
@@ -47,17 +44,12 @@ jobs:
           unzip -o "$RUNNER_TEMP/espflash.zip" -d "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: App image
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          espflash save-image --chip esp32p4 --flash-mode qio --flash-freq 80mhz \
-            --flash-size 32mb --partition-table kameno-p4/partitions.csv --target-app-partition ota_0 \
-            target/riscv32imafc-unknown-none-elf/release/kameno-p4 dist/kameno.bin
-          cp target/riscv32imafc-unknown-none-elf/release/kameno-p4 dist/kameno-p4.elf
+        working-directory: .
+        run: cargo xtask image
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: firmware
-          path: p4/rust/dist/*
+          path: firmware/dist/*
           if-no-files-found: error
 
   # The app's code without its interface (`ui` needs the Android build).
@@ -66,7 +58,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: p4/companion
+        working-directory: companion
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Cargo reads the manifests of path dependencies even when unused.
@@ -76,9 +68,13 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: p4/companion
+          workspaces: companion
+      - name: Clippy (xtask, firmware host crates and companion)
+        working-directory: .
+        run: cargo xtask clippy
       - name: Host tests
-        run: cargo test --locked --no-default-features
+        working-directory: .
+        run: cargo xtask test-app
 
   windows:
     needs: companion
@@ -90,7 +86,7 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: p4/companion
+        working-directory: companion
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -104,7 +100,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: p4/companion
+          workspaces: companion
       - name: Build Windows app
         run: cargo build --release --locked --bin kameno-companion
       - name: Publish Windows app
@@ -115,7 +111,7 @@ jobs:
           gh release upload app kameno-windows-x86_64.exe --clobber
 
   # The app for Android and Linux, on the release "app": the files the page
-  # p4/updater/app links to.
+  # web/app links to.
   app:
     needs: companion
     if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
@@ -127,7 +123,7 @@ jobs:
       sha256: ${{ steps.publish.outputs.sha256 }}
     defaults:
       run:
-        working-directory: p4/companion
+        working-directory: companion
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -141,7 +137,7 @@ jobs:
         run: rustup toolchain install && rustup target add aarch64-linux-android x86_64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: p4/companion
+          workspaces: companion
       - name: System packages
         run: |
           sudo apt-get update
@@ -194,12 +190,12 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: p4/rust
+          workspaces: firmware
           key: release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: firmware
-          path: p4/rust/dist
+          path: firmware/dist
       - name: Sign update file
         env:
           UPDATE_KEY: ${{ secrets.KAMENO_UPDATE_KEY }}
@@ -215,7 +211,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: signed-update
-          path: p4/rust/dist/kameno-update.bin
+          path: firmware/dist/kameno-update.bin
           if-no-files-found: error
       - name: Publish prerelease
         id: publish
@@ -231,11 +227,11 @@ jobs:
           if [ "$head" != "$GITHUB_SHA" ]; then echo "Superseded by $head; not released."; exit 0; fi
           build="$(git rev-list --count HEAD)"
           tag="build-${build}"
-          printf 'Automatic ESP32-P4 build %s from %s.\n\nThe phone app: https://quick-flash.github.io/Kameno/app/\n\nkameno-update.bin: signed update file; send it with p4/tools/protocol_ping.py PORT upload kameno-update.bin.\nkameno.bin: app image for espflash (USB, --target-app-partition ota_0).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
+          printf 'Automatic ESP32-P4 build %s from %s.\n\nThe phone app: https://quick-flash.github.io/Kameno/app/\n\nkameno-update.bin: signed update file; send it with tools/protocol/protocol_ping.py PORT upload kameno-update.bin.\nkameno.bin: app image for espflash (USB, --target-app-partition ota_0).\nkameno-p4.elf: symbols for panics and debugging.\n' "$build" "$GITHUB_SHA" > notes.md
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Kameno build ${build}" --notes-file notes.md --prerelease
           echo "released=true" >> "$GITHUB_OUTPUT"
 
-  # The phone updater (p4/updater) and the newest signed build, on GitHub
+  # The phone updater (web) and the newest signed build, on GitHub
   # Pages: one origin, so the page can fetch the file (release downloads
   # send no CORS headers).
   # After the app: build.json tells phones that its update is there too. The
@@ -267,7 +263,7 @@ jobs:
           APP_SHA256: ${{ needs.app.outputs.sha256 }}
         run: |
           set -euo pipefail
-          cp -r p4/updater/index.html p4/updater/app site/
+          cp -r web/index.html web/app site/
           build="$(git rev-list --count HEAD)"
           app=""
           if [ -n "$APP_SHA256" ]; then app=", \"app_build\": $build, \"app_sha256\": \"$APP_SHA256\""; fi

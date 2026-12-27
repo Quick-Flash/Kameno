@@ -14,19 +14,19 @@ Probe score 0/39.
 
 ## Files and commands
 
-- `tools/emulators/nes-suites.json`: ROM manifest. Per ROM: URL, SHA-256,
+- `tools/emulators/nes/nes-suites.json`: ROM manifest. Per ROM: URL, SHA-256,
   iNES mapper, frame limit, pass protocol, `required`/`probe`, probe reason,
   and for screen ROMs the verified pass screen.
 - `tools/emulators/expected/nes-suites.json`: expected status per ROM
   (`pass` for every required ROM; the corrected C status for every probe).
-- `tools/emulators/nes-suites.py`: runner. `fixtures.json` and `check.py`
+- `tools/emulators/nes/nes-suites.py`: runner. `fixtures.json` and `check.py`
   are unchanged.
 
 ```sh
-python3 -B tools/emulators/nes-suites.py fetch      # only network step; cache in target/emulators/nes-suites/cache
+python3 -B tools/emulators/nes/nes-suites.py fetch      # only network step; cache in target/emulators/nes-suites/cache
 cargo build -p kameno-nes --bin nes_reference
 CARGO_PROFILE_RELEASE_PANIC=abort cargo build -p kameno-nes --bin nes_reference --release
-python3 -B tools/emulators/nes-suites.py --candidate target/debug/nes_reference --candidate target/release/nes_reference
+python3 -B tools/emulators/nes/nes-suites.py --candidate target/debug/nes_reference --candidate target/release/nes_reference
 ```
 
 `run` builds the corrected C reference through `nes-corrected.py`'s own

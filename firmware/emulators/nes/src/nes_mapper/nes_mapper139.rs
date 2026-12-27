@@ -1,0 +1,79 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+use crate::mapper_view::{MapperHooks, MapperView};
+
+pub const NES_MIRROR_AUTO: u32 = 7;
+pub const NES_MIRROR_COUNT: u32 = 6;
+pub const NES_MIRROR_MAPPER: u32 = 5;
+pub const NES_MIRROR_ONE_SCREEN1: u32 = 4;
+pub const NES_MIRROR_ONE_SCREEN0: u32 = 3;
+pub const NES_MIRROR_VERTICAL: u32 = 2;
+pub const NES_MIRROR_HORIZONTAL: u32 = 1;
+pub const NES_MIRROR_FOUR_SCREEN: u32 = 0;
+#[derive(Copy, Clone)]
+#[repr(C)]
+pub struct Mapper139 {
+    pub regs: [u8; 8],
+    pub reg_sel: u8,
+    pub prg_bank_count: u8,
+    pub chr_bank_count: u8,
+}
+pub const NES_OK: i32 = 0_i32;
+impl Mapper139 {
+    fn update_banks(&self, v: &mut MapperView<'_>) {
+        let m = *self;
+        if m.prg_bank_count != 0 {
+            let prg = m.regs[5] % m.prg_bank_count;
+            let last: u8 = m.prg_bank_count.wrapping_sub(1);
+            v.load_prgrom_8k(0_u8, prg as u16);
+            v.load_prgrom_8k(1_u8, prg as u16);
+            v.load_prgrom_8k(2_u8, last as u16);
+            v.load_prgrom_8k(3_u8, last as u16);
+        }
+        if m.chr_bank_count != 0 {
+            let lo = u16::from(m.regs[0]).wrapping_mul(8) % u16::from(m.chr_bank_count);
+            let hi = u16::from(m.regs[1]).wrapping_mul(8) % u16::from(m.chr_bank_count);
+            let mut i: u8 = 0_u8;
+            while i < 4 {
+                v.load_chrrom_1k(i, (lo + u16::from(i)) % u16::from(m.chr_bank_count));
+                v.load_chrrom_1k(
+                    i.wrapping_add(4),
+                    (hi + u16::from(i)) % u16::from(m.chr_bank_count),
+                );
+                i = i.wrapping_add(1);
+            }
+        }
+        if v.rom.four_screen == 0 {
+            v.screen_mirrors(
+                if m.regs[4_usize] & 1 != 0 {
+                    NES_MIRROR_HORIZONTAL
+                } else {
+                    NES_MIRROR_VERTICAL
+                },
+            );
+        }
+    }
+}
+impl MapperHooks for Mapper139 {
+    fn init(&mut self, v: &mut MapperView<'_>) {
+        *self = Mapper139 {
+            regs: [0; 8],
+            reg_sel: 0,
+            prg_bank_count: v.rom.prg_rom_size.wrapping_mul(2) as u8,
+            chr_bank_count: v.rom.chr_rom_size.wrapping_mul(8) as u8,
+        };
+        self.update_banks(v);
+    }
+
+    fn apu(&mut self, v: &mut MapperView<'_>, address: u16, data: u8) {
+        if address & 0xff == 0 {
+            self.reg_sel = data & 0x7;
+        } else if address & 0xff == 0x1 {
+            let m = &mut *self;
+            m.regs[m.reg_sel as usize] = data;
+            self.update_banks(v);
+        }
+    }
+}

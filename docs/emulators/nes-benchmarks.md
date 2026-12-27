@@ -37,7 +37,7 @@ Evidence: `target/emulators/nes-run/d2-host-bench.log`,
 `d2-final-tests-release.log` and `d2-final-contract-tests.log`.
 
 ```sh
-python3 -B tools/emulators/nes-bench.py --candidate debug=target/debug/nes_reference --candidate release=target/release/nes_reference
+python3 -B tools/emulators/nes/nes-bench.py --candidate debug=target/debug/nes_reference --candidate release=target/release/nes_reference
 mkdir -p target/emulators/nes-bench-roms
 target/release/nes_reference --export-bench nes-busy-bg target/emulators/nes-bench-roms/nes-busy-bg.nes
 target/release/nes_reference --export-bench nes-busy-spr target/emulators/nes-bench-roms/nes-busy-spr.nes
