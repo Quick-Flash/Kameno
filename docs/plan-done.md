@@ -1510,12 +1510,32 @@ Late pictures in recorded play and demos, on the frame:
 | Zelda | | 1 | 10,200 |
 | Mario World, Mario Kart, Donkey Kong, Contra, Mega Man X3 | | 0 | 44,400 |
 
-- What is left in Kirby are a few seconds of its demo in which both cores are
-  full (frames 5,100 to 5,400: 103 of 300 too long, with 8 gaps in the sound).
-  There the SA-1 has the main processor run a routine 31 times a frame, and
-  both wait for each other.
 - `scan::rounds` for the SA-1 is in internal RAM now (`overlay.x`): 0.8% less
   time for Kirby's game, and 306 long frames instead of 317.
-- Not kept: reading instructions with one check instead of two, and calls
-  within a bank that stay in the loop. They take 3% of the instructions off
-  Kirby, but do not fit into the overlays.
+
+### Kirby's slow scenes, the same day
+
+In its worst frames (5,279 to 5,294 of the demo) the game takes 5.9% fewer
+instructions, with the same pictures and clocks. All 14 games on the frame:
+72 of 132,300 pictures late, 21 of them in Kirby (12,000), and no gap in the
+sound after a game's start (there were 8 in one scene).
+
+- The loops of both processors read an instruction with one check instead of
+  two, and calls within a bank stay in the loop: 4.0%. The overlays have 125
+  and 66 KB for that, which the main stack gives (26.6 KB left, 18.7 used).
+- `scan::rounds` wanted clocks for the longest round there can be, so the last
+  rounds of each turn were single steps: 84 of 131 calls did nothing. Now it
+  works a round out and keeps it if it ends in time: 2.0%.
+- The painter's core takes over the sound when the ring is below three
+  quarters, not half (`EmulatorAudio::is_behind`).
+
+What is left are runs of 5 to 30 frames that take 17 to 19 ms. Tried and not
+kept:
+
+- Longer turns of the SA-1 (`TURN_AHEAD`, `MOST_BEHIND`): nothing.
+- Finding a wait one round earlier: 1.1%, but the main processor's waits then
+  end at other clocks, and Yoshi's Island takes another course.
+- Kirby's loop for sprites ($00ACEF) done at once, as the sort is: 1.7% fewer
+  instructions, but nothing on the frame. The SA-1's turns are too short: most
+  end within a few rounds. The same holds for its other loops, so only
+  translating its code would bring much more.

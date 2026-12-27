@@ -207,13 +207,13 @@ impl EmulatorAudio {
         true
     }
 
-    /// Whether the game is slower than real time: the ring is less than half full, or, muted, a frame came late.
+    /// Whether the game is slower than real time: the ring is less than three quarters full, or, muted, a frame came late.
     pub fn is_behind(&self) -> bool {
         let now = platform::now_us();
         match self.queued_until {
             Some(until) => {
                 let ring_us = u64::from(platform::audio::Audio::RING_FRAMES) * 1_000_000 / u64::from(self.rate);
-                until < now + ring_us / 2
+                until < now + ring_us * 3 / 4
             }
             None => self.frame_deadline.is_some_and(|deadline| deadline + 1_000 < now),
         }

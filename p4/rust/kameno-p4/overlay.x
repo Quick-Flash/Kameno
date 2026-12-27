@@ -125,7 +125,7 @@ SECTIONS
   } > OVERLAY_SNES AT> ROM
   /* The second processor that some cartridges of the SNES have. It is behind the code of the console, where
      other games have video memory, so nothing may be here that they use too. */
-  .overlay.sa1 kameno_overlay_area + 124K : ALIGN(4)
+  .overlay.sa1 kameno_overlay_area + 125K : ALIGN(4)
   {
     *(.text.*kameno_snes3sa1*)
     *(.text.*kameno_snes3cpu7stretch*3sa14chip*)
@@ -146,4 +146,4 @@ kameno_overlay_snes = LOADADDR(.overlay.snes);
 kameno_overlay_snes_end = LOADADDR(.overlay.snes) + SIZEOF(.overlay.snes);
 kameno_overlay_sa1 = LOADADDR(.overlay.sa1);
 kameno_overlay_sa1_end = LOADADDR(.overlay.sa1) + SIZEOF(.overlay.sa1);
-ASSERT(SIZEOF(.overlay.gb) <= 188K && SIZEOF(.overlay.nes) <= 188K && SIZEOF(.overlay.gba) <= 188K && SIZEOF(.overlay.snes) <= 124K && SIZEOF(.overlay.sa1) <= 64K, "An overlay is larger than session.rs has room for");
+ASSERT(SIZEOF(.overlay.gb) <= 191K && SIZEOF(.overlay.nes) <= 191K && SIZEOF(.overlay.gba) <= 191K && SIZEOF(.overlay.snes) <= 125K && SIZEOF(.overlay.sa1) <= 66K, "An overlay is larger than session.rs has room for");

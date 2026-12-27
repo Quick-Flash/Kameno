@@ -56,8 +56,7 @@ pub(super) fn rounds<T: Memory>(
         (56, &[0x90, 0xC6]),                  // BCC to the beginning
     ];
     let idle = T::IDLE as i32;
-    // Less than the longest round takes, as worked out below.
-    if left <= 7 * (3 * fetch + idle) || !CODE.iter().all(|&(at, bytes)| code.get(at..at + bytes.len()) == Some(bytes)) {
+    if !CODE.iter().all(|&(at, bytes)| code.get(at..at + bytes.len()) == Some(bytes)) {
         return None;
     }
     // The same table or place twice.
@@ -91,15 +90,15 @@ pub(super) fn rounds<T: Memory>(
     let (passed, taken) = (2 * fetch, 2 * fetch + idle);
     let next = 2 * (fetch + idle) + 3 * fetch + taken;
     let direct = direct + low;
-    let longest = 7 * read + 4 * direct + 6 * passed + 2 * taken + 2 * (fetch + idle) + next;
 
     let (mut overflow, mut some) = (false, false);
     let mut is_over = false;
     let mut kept = None;
-    while left > longest && !is_over {
+    while !is_over {
         // The clocks up to the end of the round, and the last value that was tested.
         let mut took = read + taken;
         let mut tested = entry(first, x)?;
+        let (mut largest, mut same) = ((a, y), kept);
         'round: {
             if tested & 0x8000 != 0 {
                 break 'round;
@@ -123,7 +122,7 @@ pub(super) fn rounds<T: Memory>(
             let is_larger = if value != a {
                 value > a
             } else {
-                kept = Some((a, y));
+                same = Some((a, y));
                 took += passed + taken + 2 * direct + fetch + idle;
                 // Without a largest one so far, or if that is not as far up in the other table.
                 y & 0x8000 != 0 || {
@@ -133,15 +132,21 @@ pub(super) fn rounds<T: Memory>(
             };
             if is_larger {
                 took += read + fetch + idle;
-                (a, y) = (value, x);
+                largest = (value, x);
             } else {
                 took += 2 * passed + if value == a { 2 * direct - passed } else { 0 };
             }
         }
+        let ends = x + 2 >= end;
+        took += next - if ends { idle } else { 0 };
+        // One that does not end before the clocks do is for single steps.
+        if took >= left {
+            break;
+        }
+        left -= took;
+        ((a, y), kept, is_over) = (largest, same, ends);
         overflow = tested & 0x4000 != 0;
         x += 2;
-        is_over = x >= end;
-        left -= took + next - if is_over { idle } else { 0 };
         some = true;
     }
     if let Some((a, y)) = kept {

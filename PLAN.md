@@ -127,8 +127,9 @@ Ways to keep token use down:
 - [ ] SNES: 60 fps of game logic and at the panel. All 14 games run and
       average 59.7 to 60.0 of both (2026-12-26, recorded play on the frame).
       Left:
-      1. Kirby's demo has a few seconds in which both cores are full, with
-         late pictures and gaps in the sound. Single long frames of other
+      1. Kirby's demo has runs of 5 to 30 frames that take 17 to 19 ms, with
+         1 to 5 late pictures in each scene. Only translating the SA-1's
+         code would bring much more. Single long frames of other
          games are not seen any more: pictures come evenly
          (`kameno-snes/src/cadence.rs`, `docs/plan-done.md`, 2026-12-27).
       2. More play than the recordings have: bosses, RPG battles, Zelda's

@@ -44,9 +44,9 @@ static REGION: Region = Region(UnsafeCell::new(MaybeUninit::uninit()));
 
 /// How much RAM the hot code of an emulator can have. What a game's code leaves is for its data.
 const CODE_BYTES: usize = SNES_CODE_BYTES + SA1_CODE_BYTES;
-const SNES_CODE_BYTES: usize = 124 * 1024;
+const SNES_CODE_BYTES: usize = 125 * 1024;
 /// The second processor of some cartridges. For the others, video memory is there.
-const SA1_CODE_BYTES: usize = 64 * 1024;
+const SA1_CODE_BYTES: usize = 66 * 1024;
 const _: () = assert!(size_of::<VramWords>() <= SA1_CODE_BYTES);
 
 /// Where that code runs: kameno-p4/overlay.x links it for this address.

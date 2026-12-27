@@ -121,6 +121,8 @@ impl Cpu {
         loop {
         let Page { start, code, fetch } = page;
         let fetch = fetch as i32;
+        // Before here, an address has the four bytes of an instruction behind it.
+        let within = code.len().saturating_sub(3);
         // The clocks of an instruction's two bytes, and of another cycle when the direct page is not at the start of
         // a page.
         macro_rules! direct_clocks {
@@ -131,9 +133,11 @@ impl Cpu {
         'stretch: while left > 0 {
             // An instruction that ends the stretch did nothing.
             let begun = (at, left);
-            let from = (at & 0xFFFF) as usize;
-            let bytes = if let Some(bytes) = code.get(from..from + 4).and_then(|bytes| bytes.first_chunk()) {
-                u32::from_le_bytes(*bytes)
+            let bytes = if (at as usize) < within {
+                // SAFETY: `within` leaves room for four bytes. This is where all of the time goes: safe ways to say
+                // it take two or three more instructions for each one of the game.
+                #[allow(unsafe_code)]
+                u32::from_le(unsafe { code.as_ptr().add(at as usize).cast::<u32>().read_unaligned() })
             } else if let Some(bytes) = memory.code(at) {
                 bytes
             } else {
@@ -563,23 +567,30 @@ impl Cpu {
                     at = to.wrapping_sub(start.into()) & 0xFFFF;
                     left -= 3 * fetch + idle;
                 }
-                // These go to another page of the program.
+                // These mostly go to another page of the program. In the same bank, the page is as good as before.
                 0xDC => {
+                    let from = self.pbr;
                     let to = read!(operand!(), true);
                     self.pbr = read!((operand!() + 2) & 0xFFFF, false) as u8;
                     at = to.wrapping_sub(start.into()) & 0xFFFF;
                     left -= 3 * fetch;
-                    left_page = true;
-                    break 'stretch;
+                    if self.pbr != from {
+                        left_page = true;
+                        break 'stretch;
+                    }
                 }
                 0x5C => {
+                    let from = self.pbr;
                     self.pbr = (bytes >> 24) as u8;
                     at = operand!().wrapping_sub(start.into()) & 0xFFFF;
                     left -= 4 * fetch;
-                    left_page = true;
-                    break 'stretch;
+                    if self.pbr != from {
+                        left_page = true;
+                        break 'stretch;
+                    }
                 }
                 0x22 => {
+                    let from = self.pbr;
                     // The program's bank, and then the address of the last byte.
                     let last = at + 3 + u32::from(start);
                     let top = s;
@@ -589,17 +600,22 @@ impl Cpu {
                     self.pbr = (bytes >> 24) as u8;
                     at = operand!().wrapping_sub(start.into()) & 0xFFFF;
                     left -= 4 * fetch + idle;
-                    left_page = true;
-                    break 'stretch;
+                    if self.pbr != from {
+                        left_page = true;
+                        break 'stretch;
+                    }
                 }
                 0x6B => {
+                    let from = self.pbr;
                     let to = read!(low (s + 1) & 0xFFFF, true);
                     self.pbr = read!(low (s + 3) & 0xFFFF, false) as u8;
                     s = (s + 3) & 0xFFFF;
                     at = (to + 1).wrapping_sub(start.into()) & 0xFFFF;
                     left -= fetch + 2 * idle;
-                    left_page = true;
-                    break 'stretch;
+                    if self.pbr != from {
+                        left_page = true;
+                        break 'stretch;
+                    }
                 }
                 0x54 | 0x44 => {
                     let to = first!() << 16;
