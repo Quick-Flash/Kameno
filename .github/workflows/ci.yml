@@ -51,6 +51,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           espflash save-image --chip esp32p4 --flash-mode qio --flash-freq 80mhz \
+            --flash-size 32mb --partition-table kameno-p4/partitions.csv --target-app-partition ota_0 \
             target/riscv32imafc-unknown-none-elf/release/kameno-p4 dist/kameno.bin
           cp target/riscv32imafc-unknown-none-elf/release/kameno-p4 dist/kameno-p4.elf
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
