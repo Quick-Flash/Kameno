@@ -130,6 +130,7 @@ SECTIONS
     *(.text.*kameno_snes3sa1*)
     *(.text.*kameno_snes3cpu7stretch*3sa14chip*)
     *(.text.*kameno_snes3cpu*3Cpu7execute*3sa14chip4Side*)
+    *(.text.*kameno_snes3cpu4scan6rounds*3sa14chip6Shared*)
     . = ALIGN(4);
   } > OVERLAY_SA1 AT> ROM
 }

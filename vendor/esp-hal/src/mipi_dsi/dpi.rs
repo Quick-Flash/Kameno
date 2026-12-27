@@ -608,6 +608,19 @@ impl<'d> DsiDpi<'d> {
         .await
     }
 
+    /// Kameno: waits until [`frames_done`] is at least `count`. As in [`Self::wait_for_commit_async`], bound the wait.
+    pub async fn wait_for_frames_async(&mut self, count: u32) {
+        let is_reached = || frames_done().wrapping_sub(count).cast_signed() >= 0;
+        core::future::poll_fn(|cx| {
+            if is_reached() {
+                return Poll::Ready(());
+            }
+            WAKER.register(cx.waker());
+            if is_reached() { Poll::Ready(()) } else { Poll::Pending }
+        })
+        .await
+    }
+
     /// Kameno: arms all LLIs and tells the DMA to go on, if it stopped at one that was not.
     pub fn resume(&mut self) {
         LLI_STORAGE.with(|storage| {

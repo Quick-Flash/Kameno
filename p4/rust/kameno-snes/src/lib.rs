@@ -17,6 +17,7 @@ extern crate std;
 mod boot;
 mod bus;
 pub mod cartridge;
+mod cadence;
 mod chip;
 mod console;
 pub mod cpu;
@@ -38,6 +39,7 @@ pub mod spc;
 #[cfg(feature = "jit")]
 mod translated;
 
+pub use cadence::Cadence;
 pub use console::Console;
 pub use painter::{Log, Painter};
 pub use ppu::Picture;

@@ -194,6 +194,16 @@ impl Pictures {
         self.0.lock(|slots| slots.borrow_mut().publish(drawing));
     }
 
+    /// [`Self::publish`] the picture of a game's frame. Its generation is that
+    /// frame's number, so frames without a new picture leave a gap.
+    pub fn publish_frame(&self, drawing: Drawing, number: u32) {
+        self.0.lock(|slots| {
+            let mut slots = slots.borrow_mut();
+            slots.generation = number.wrapping_sub(1);
+            slots.publish(drawing);
+        });
+    }
+
     /// Give a picture back that is not worth showing.
     pub fn give_back(&self, drawing: Drawing) {
         self.0.lock(|slots| slots.borrow_mut().pictures[drawing.index] = Some(drawing.image));

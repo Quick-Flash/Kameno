@@ -54,6 +54,8 @@ pub struct Screen {
     rebuilds: (u32, u32),
     blits: (u64, u64, u32),
     pictures: (u32, u32),
+    /// When the SNES's pictures are shown.
+    cadence: kameno_snes::Cadence,
     pico_pictures: (u32, u32),
 }
 
@@ -70,6 +72,7 @@ impl Screen {
             rebuilds: (0, 0),
             blits: (0, 0, 0),
             pictures: (0, 0),
+            cadence: kameno_snes::Cadence::new(),
             pico_pictures: (0, 0),
         }
     }
@@ -400,6 +403,10 @@ impl Screen {
                 // 4x: 640x576, centered, square pixels.
                 let _ = fb.blit_integer(image, (1024 - 640) / 2, (600 - 576) / 2, 4).await;
             }
+        }
+        if system == Some(GameSystem::Snes) && self.last_draw.is_none_or(|(_, last, _)| last != frame_key.1) {
+            let waiting = crate::snes::PICTURES.pending_count();
+            display.wait_until(self.cadence.refresh_for(frame_key.1, platform::board::scanout_frames(), waiting)).await;
         }
         match display.present().await {
             Ok(()) => {

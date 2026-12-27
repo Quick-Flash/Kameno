@@ -178,6 +178,8 @@ async fn painter() {
     unsafe { embassy_executor::raw::release_boot_pin().await };
     let mut running: Option<(FastPainter, SoundSide)> = None;
     let mut screens = Box::new(Shows::new());
+    // Of the last frame, of all games.
+    let mut number = 0u32;
     let mut last = platform::now_us();
     let mut stats = (0u32, 0u32, 0u64);
     loop {
@@ -203,6 +205,7 @@ async fn painter() {
                 DONE.send(None).await;
             }
             Job::Draw(log) => {
+                number = number.wrapping_add(1);
                 let start = platform::now_us();
                 if let Some((painter, sound)) = &mut running {
                     // A frame that took long can be made up for by the next ones, up to one that waits. With
@@ -228,7 +231,7 @@ async fn painter() {
                                 shown = show_other(&mut screens, painter, &mut drawing);
                             }
                             if shown == Shown::New {
-                                PICTURES.publish(drawing);
+                                PICTURES.publish_frame(drawing, number);
                             } else {
                                 // It is shown already, or rows are missing: the first picture of another size.
                                 PICTURES.give_back(drawing);

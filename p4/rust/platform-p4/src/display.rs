@@ -107,7 +107,9 @@ impl Display {
                 v_active: HEIGHT as u32,
                 vsw: 1,
                 vbp: 23,
-                vfp: 12,
+                // 12 in the BSP, which is 60.4 Hz: then games at 60 Hz show a frame twice every few seconds.
+                // This is 52 MHz / (1354 * 640) = 60.007 Hz.
+                vfp: 16,
             },
         };
         let refs: &mut [&'static mut [u8]] = &mut refs;
@@ -159,6 +161,12 @@ impl Display {
             log::warn!("display: scanout stopped after {} frames, resuming", esp_hal::mipi_dsi::dpi::frames_done());
             self.dpi.resume();
         }
+    }
+
+    /// Waits until the scanout has done so many frames, but not much longer than that should take.
+    pub async fn wait_frames(&mut self, count: u32) {
+        const TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_millis(100);
+        let _ = embassy_time::with_timeout(TIMEOUT, self.dpi.wait_for_frames_async(count)).await;
     }
 
     /// Waits for the next vsync.

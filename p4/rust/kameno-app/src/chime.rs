@@ -80,9 +80,9 @@ pub async fn take_audio() -> Option<Audio> {
 }
 
 /// The panel's refresh rate (`board_crowpanel7/display.c`).
-pub const DISPLAY_HZ: f32 = 60.0;
+pub const DISPLAY_HZ: f32 = 60.007;
 /// One refresh, in microseconds: an emulator frame when the audio is silent.
-pub const DISPLAY_FRAME_US: u64 = 16_667;
+pub const DISPLAY_FRAME_US: u64 = 16_665;
 
 /// Emulator output with hardware mute and timed frames while the speaker is off.
 /// Audible gaps: writes that came after the queued audio had run out, and

@@ -185,6 +185,16 @@ impl Display {
         self.panel.back_buffer_in_blocks()
     }
 
+    /// Waits until [`scanout_frames`] is `count` (at most a few frames), and
+    /// the last presented frame is being scanned out.
+    pub async fn wait_until(&mut self, count: u32) {
+        if self.queued {
+            self.panel.wait_committed().await;
+            self.queued = false;
+        }
+        self.panel.wait_frames(count).await;
+    }
+
     /// Queue the buffer last returned by [`Display::back_buffer`] to be
     /// scanned out from the next frame. Returns without waiting; if a
     /// frame is already queued, first waits until it is being scanned out.
