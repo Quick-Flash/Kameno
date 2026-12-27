@@ -12,6 +12,8 @@ mod game;
 mod groups;
 mod home;
 mod music;
+mod nav;
+mod options;
 mod photos;
 mod recipes;
 mod scores;
@@ -96,6 +98,8 @@ pub enum Mode {
     Settings,
     Photo,
     Game,
+    /// The menu of the running game, which waits.
+    Options,
     /// The game library (`library`).
     Library,
     /// The apps (`frame_ui::screens::home`).
@@ -120,7 +124,7 @@ pub enum Mode {
 fn canvas<'a>(fb: &'a mut FrameBuffer<'_>) -> Canvas<'a> {
     let (width, height) = (i32::from(fb.width()), i32::from(fb.height()));
     let (pixels, stride) = fb.pixels_mut();
-    Canvas::with_stride(pixels, width, height, stride).turned()
+    Canvas::with_stride(pixels, width, height, stride).turned().with_stops(nav::stops)
 }
 
 /// Show the back buffer.
@@ -154,7 +158,7 @@ fn stays_for(mode: Mode, recipes: &recipes::Screen) -> Option<u32> {
     let minutes = match mode {
         Mode::Home | Mode::Library | Mode::Groups(_) | Mode::Music | Mode::Settings | Mode::Status => 5,
         // It is saved, and waits.
-        Mode::Game => 15,
+        Mode::Game | Mode::Options => 15,
         Mode::Recipes if recipes.browsing() => 5,
         Mode::Wifi if crate::wifi::link(|l| matches!(l, frame_ui::screens::wifi::Link::Connected { .. })) => 5,
         // Someone cooks, plays a board game, sets the frame up, or watches.
@@ -215,6 +219,9 @@ async fn render(mut display: Display, spawner: Spawner) {
     let photos = alloc::boxed::Box::leak(alloc::boxed::Box::new(photos::Screen::new()));
     let mut video = video::Screen::new();
     let mut game = game::Screen::new();
+    let mut options = options::Screen::default();
+    nav::init();
+    let mut nav = nav::Nav::new();
     let groups = groups::Screen::new();
     // The game library re-reads /ROMS each time it is opened.
     let mut library_stale = true;
@@ -264,7 +271,24 @@ async fn render(mut display: Display, spawner: Spawner) {
             }
         }
 
-        let (points, mut n) = CONTACTS.lock(|c| c.get());
+        let (mut points, mut n) = CONTACTS.lock(|c| c.get());
+        let on = match mode {
+            Mode::Game | Mode::Sleep => nav::On::Other,
+            Mode::Settings if settings.takes_pad() => nav::On::Other,
+            Mode::Photo if photos.controls_up() => nav::On::PhotoControls,
+            Mode::Video if video.controls_up() => nav::On::PhotoControls,
+            Mode::Photo | Mode::Video => nav::On::Photo,
+            _ => nav::On::Screen,
+        };
+        match nav.update(now_ms, on, n > 0, &mut dirty) {
+            nav::Does::Nothing => {}
+            nav::Does::Touch((x, y)) => {
+                points[0] = TouchPoint { x: x as u16, y: y as u16, ..TouchPoint::default() };
+                n = 1;
+            }
+            nav::Does::Turn(by) => crate::photo::step(by),
+            nav::Does::Leave => mode = if mode == Mode::Photo { photos.home() } else { Mode::Home },
+        }
         if swallow {
             swallow = n > 0;
             n = 0;
@@ -296,6 +320,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Status => status.touch(&input),
             Mode::Wifi => wifi.touch(&input, &mut dirty),
             Mode::Game => game.touch(&input, &mut swallow),
+            Mode::Options => options.touch(&input, &mut dirty).await,
             Mode::Library => library_touch(&input, &mut dirty).await,
             Mode::Groups(_) => groups.touch(&input, &mut dirty, &mut recipes).await,
             Mode::Video => video.touch(&input).await,
@@ -317,9 +342,12 @@ async fn render(mut display: Display, spawner: Spawner) {
         }
         mode = next.unwrap_or(mode);
         // Not while the button is being chosen in the settings.
-        if crate::controller::MODE_REQUEST.swap(false, AcqRel) && mode != Mode::Settings {
-            // Out of the game, or back to it.
-            mode = if mode != Mode::Game && crate::games::running_system().is_some() { Mode::Game } else { Mode::Library };
+        if crate::controller::MODE_REQUEST.swap(false, AcqRel) && !settings.takes_pad() {
+            mode = match crate::games::running_system() {
+                Some(_) if mode == Mode::Game => Mode::Options,
+                Some(_) => Mode::Game,
+                None => Mode::Home,
+            };
         }
         if input.held() || swallow || mode != shown || crate::controller::held() {
             used_ms = now_ms;
@@ -337,9 +365,11 @@ async fn render(mut display: Display, spawner: Spawner) {
             let after_video = shown == Mode::Video && mode == Mode::Photo;
             shown = mode;
             info!("render: {:?} mode", mode);
-            crate::games::set_game_visible(mode == Mode::Game);
+            crate::games::set_game_visible(mode == Mode::Game, mode == Mode::Options);
+            nav::forget();
             home = home::Screen::default();
             settings = settings::Screen::default();
+            options = options::Screen::default();
             status = status::Screen::default();
             wifi = wifi::Screen::default();
             scores.reset();
@@ -372,6 +402,7 @@ async fn render(mut display: Display, spawner: Spawner) {
             Mode::Status => status.frame(&mut display).await,
             Mode::Wifi => wifi.frame(&mut display, &mut dirty).await,
             Mode::Game => game.frame(&mut display).await,
+            Mode::Options => options.frame(&mut display, &mut dirty).await,
             Mode::Library => library_frame(&mut display, &mut library_stale, &mut dirty).await,
             Mode::Groups(_) => groups.frame(&mut display, &mut dirty, &mut recipes).await,
             Mode::Video => mode = video.frame(&mut display, now_ms, &mut photos.clock_face).await.unwrap_or(mode),

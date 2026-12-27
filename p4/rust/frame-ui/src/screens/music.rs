@@ -5,6 +5,7 @@
 //! Music: the playlist's songs (tap one to play it), shuffle, the
 //! playlists, and the player along the bottom.
 
+use crate::focus::Stop;
 use crate::fonts::{BODY, LABEL, SMALL};
 use crate::screens::overlay::{Music, skip};
 use crate::widgets::{self, Kind, theme};
@@ -155,7 +156,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     c.round_rect(PLAYER, 24, theme::CARD, 255);
     if m.music == Music::Empty {
         c.text(&LABEL, PLAYER.x + 24, PLAYER_Y + 9, theme::MUTED, "Nothing to play");
-        return;
+        return stops(c, m);
     }
     c.text(&SMALL, PLAYER.x + 24, PLAYER_Y - 8, theme::MUTED, if m.music == Music::Playing { "Playing" } else { "Paused" });
     c.text_fit(&LABEL, PLAYER.x + 24, PLAYER_Y + 22, PREVIOUS_X - 30 - PLAYER.x - 40, theme::TEXT, m.title);
@@ -172,6 +173,15 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         let (x, y) = (PLAY_X as f32, PLAYER_Y as f32);
         c.triangle([(x - 9.0, y - 16.0), (x - 9.0, y + 16.0), (x + 15.0, y)], theme::ON_ACCENT);
     }
+    stops(c, m);
+}
+
+fn stops(c: &mut Canvas<'_>, m: &Model<'_>) {
+    c.stops(targets(m).map(|t| match t {
+        Target::Song(_) => Stop::item(rect(t), 1),
+        Target::Up | Target::Down => Stop::scroll(rect(t), 1, t == Target::Up),
+        _ => Stop::button(rect(t)),
+    }));
 }
 
 pub fn target<'a>(m: &'a Model<'a>, x: i32, y: i32) -> Option<Target> {
@@ -241,9 +251,11 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), &model());
         crate::snapshot::save("music", &px, 1024, 600);
+        crate::focus::reach::all("music", |c| draw(c, &model()));
         let empty = Model { names: &[], total: 0, current: None, music: Music::Empty, shuffle: false, pressed: None, ..model() };
         draw(&mut Canvas::new(&mut px, 1024, 600), &empty);
         crate::snapshot::save("music-empty", &px, 1024, 600);
+        crate::focus::reach::all("music-empty", |c| draw(c, &empty));
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod groups;
 pub mod home;
 pub mod library;
 pub mod music;
+pub mod options;
 pub mod overlay;
 pub mod place;
 pub mod recipes;

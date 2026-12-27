@@ -7,6 +7,7 @@
 
 use crate::fonts::{LABEL, SMALL};
 use crate::widgets::theme;
+use crate::focus::{Kind as FocusKind, Stop};
 use crate::{Canvas, Color, Rect};
 
 /// What the music player is doing.
@@ -200,6 +201,15 @@ pub fn sliders(c: &mut Canvas<'_>, m: &Model<'_>) {
     speaker(c, VOLUME_PANEL.x + VOLUME_PANEL.w / 2, VOLUME_PANEL.bottom() - 34, theme::TEXT, m.volume == 0);
     slider(c, PANEL, m.brightness, m.pressed == Some(Target::Brightness));
     sun(c, PANEL.x + PANEL.w / 2, PANEL.bottom() - 34, theme::TEXT);
+    c.stops(targets(m).map(|t| {
+        let upright = |percent| FocusKind::Slider { track: track(target_rect(t)), percent, upright: true };
+        let kind = match t {
+            Target::Brightness => upright(m.brightness),
+            Target::Volume => upright(m.volume),
+            _ => FocusKind::Button,
+        };
+        Stop { rect: target_rect(t), kind }
+    }));
 }
 
 /// A button for choosing: what it is, the current choice, and an arrow.
@@ -274,12 +284,12 @@ fn sun(c: &mut Canvas<'_>, cx: i32, cy: i32, color: Color) {
     }
 }
 
-/// The control at (x, y); music buttons only when there is music, the
-/// album button only when there is another to switch to.
-pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
+/// The controls; music buttons only when there is music, the album button
+/// only when there is another to switch to.
+fn targets(m: &Model<'_>) -> impl Iterator<Item = Target> {
     [Target::Home, Target::Previous, Target::PlayPause, Target::Next, Target::Brightness, Target::Volume, Target::Songs, Target::Album, Target::Add, Target::Order, Target::Sound]
         .into_iter()
-        .filter(|&t| match t {
+        .filter(move |&t| match t {
             Target::Home | Target::Brightness | Target::Volume => true,
             Target::Album => m.albums > 1,
             Target::Add => m.add,
@@ -288,7 +298,11 @@ pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
             Target::Songs => m.songs && m.music != Music::Empty,
             Target::Previous | Target::PlayPause | Target::Next => m.music != Music::Empty,
         })
-        .find(|&t| target_rect(t).contains(x, y))
+}
+
+/// The control at (x, y).
+pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
+    targets(m).find(|&t| target_rect(t).contains(x, y))
 }
 
 /// What a touch at (x, y) does, for the control it started on (`pressed`):
@@ -342,6 +356,7 @@ mod tests {
         c.gradient(Rect::new(0, 0, 1024, 600), crate::rgb(120, 160, 200), crate::rgb(200, 150, 90));
         draw(&mut c, &model(Music::Playing));
         crate::snapshot::save("overlay", &px, 1024, 600);
+        crate::focus::reach::all("overlay", |c| draw(c, &model(Music::Playing)));
         let mut c = Canvas::new(&mut px, 1024, 600);
         c.gradient(Rect::new(0, 0, 1024, 600), crate::rgb(120, 160, 200), crate::rgb(200, 150, 90));
         draw(&mut c, &model(Music::Empty));

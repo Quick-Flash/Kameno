@@ -139,8 +139,20 @@ Controller, Xbox, or a USB gamepad that describes itself (HID: most others,
 such as PowerA's wired Switch pads and PlayStation 4/5). Settings,
 Controller shows each control of the one used last lit while held, and changes which button it is
 on; the frame remembers this per controller model (the last six). The D-pad
-and left stick always steer. Home on the pad, or Select and Start together,
-leaves the game and returns to it.
+and left stick always steer.
+
+In a game, Home on the pad, or Select and Start together, opens the game's
+menu, and the game waits: brightness, volume, the colors of black and white
+Game Boy games, the size of a GBA picture, and the ways to Games and Home.
+Home again returns to the game, from any screen; without a game it goes to
+the Home screen.
+
+Everywhere else the D-pad or stick moves a ring from control to control, A
+presses the one in it, and B goes back. On a slider, the directions along it
+change it. Over a photo, left and right turn to the next one, A shows the
+controls, and B leaves. The first press after a touch only shows the ring.
+In Settings, Controller, the buttons only light up: hold B for a second to
+go back, and touch the screen to change them.
 
 Pressing anything on the controller clears the screen down to the game. Tap
 the screen for the menu buttons (Home, Games, and Controls for touch

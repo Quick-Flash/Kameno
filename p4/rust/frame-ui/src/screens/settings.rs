@@ -7,6 +7,7 @@
 //! controller's and status screens.
 
 use crate::clock::ZONES;
+use crate::focus::Stop;
 use crate::fonts::LABEL;
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
@@ -214,6 +215,11 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::button(c, target_rect(Target::Wifi), "Wi-Fi", Kind::Quiet, m.pressed == Some(Target::Wifi));
     widgets::button(c, target_rect(Target::Controller), "Controller", Kind::Quiet, m.pressed == Some(Target::Controller));
     widgets::button(c, target_rect(Target::Status), "Status", Kind::Quiet, m.pressed == Some(Target::Status));
+    c.stops(TARGETS.into_iter().map(|t| match t {
+        Target::Brightness => Stop::slider(target_rect(t), m.brightness),
+        Target::Volume => Stop::slider(target_rect(t), m.volume),
+        _ => Stop::button(target_rect(t)),
+    }));
 }
 
 /// The control at (x, y).
@@ -336,6 +342,7 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), &model());
         crate::snapshot::save("settings", &px, 1024, 600);
+        crate::focus::reach::all("settings", |c| draw(c, &model()));
     }
 
     #[test]

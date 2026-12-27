@@ -66,12 +66,20 @@ impl Screen {
         }
     }
 
+    /// The controls are shown.
+    pub fn controls_up(&self) -> bool {
+        self.controls_until.is_some()
+    }
+
     fn controls<R>(&self, f: impl FnOnce(&overlay::Model<'_>) -> R) -> R {
         let volume = self.volume.unwrap_or_else(|| crate::tasks::storage::read_cached(|c| c.global_settings.volume).min(100));
         photos::controls(volume, self.press, false, f)
     }
 
     pub async fn touch(&mut self, input: &Input) -> Option<Mode> {
+        if self.controls_up() && crate::controller::held() {
+            self.controls_until = Some(input.now_ms.wrapping_add(CONTROLS_MS));
+        }
         let (x, y) = input.at();
         let on_controls = self.controls_until.is_some() && overlay::covers(input.start.0, input.start.1);
         if input.held() && !on_controls && input.delta.0.abs() > DRAG {

@@ -5,6 +5,7 @@
 //! Wi-Fi: whether the frame is on a network, and how to put it on one.
 
 use crate::fonts::{BODY, LABEL, SMALL, TITLE};
+use crate::focus::Stop;
 use crate::widgets::{self, theme};
 use crate::{Canvas, Color, Rect, rgb};
 
@@ -96,6 +97,7 @@ pub fn draw(c: &mut Canvas<'_>, link: &Link<'_>, (ssid, password, page): (&str, 
             }
         }
     }
+    c.stops([Stop::button(widgets::BACK)].into_iter());
 }
 
 fn note(c: &mut Canvas<'_>, link: &Link<'_>, small: &str, large: &str, below: &str) {

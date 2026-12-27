@@ -43,8 +43,9 @@ struct Movement {
 }
 
 /// What a frame buffer holds, apart from the sliders: the picture, its
-/// index and generation, the button pressed, and the music's changes.
-type Drawn = (usize, usize, u32, Option<overlay::Target>, u32);
+/// index and generation, the button pressed, the music's changes, and the
+/// controller's ring.
+type Drawn = (usize, usize, u32, Option<overlay::Target>, u32, Option<Rect>);
 
 pub struct Screen {
     /// A recipe's pictures are shown; leaving goes back to it.
@@ -62,7 +63,7 @@ pub struct Screen {
     press: Option<overlay::Target>,
     /// The volume slider under the finger, saved when it lifts.
     volume: Option<u8>,
-    controls_drawn: (bool, Option<overlay::Target>, u8, u32, u8),
+    controls_drawn: (bool, Option<overlay::Target>, u8, u32, u8, Option<Rect>),
     /// The buffers with the controls drawn, by address: dragging a slider
     /// then redraws only the sliders.
     buffers: [Option<(usize, Drawn)>; 3],
@@ -206,7 +207,7 @@ impl Screen {
             controls_touch: false,
             press: None,
             volume: None,
-            controls_drawn: (false, None, 0, 0, 0),
+            controls_drawn: (false, None, 0, 0, 0, None),
             buffers: [None; 3],
             clock_drawn: (None, None),
             // SAFETY: zeros are a face (see `Face::EMPTY`).
@@ -251,8 +252,13 @@ impl Screen {
         }
     }
 
+    /// The controls are shown.
+    pub fn controls_up(&self) -> bool {
+        self.controls_until.is_some()
+    }
+
     /// Where leaving goes.
-    fn home(&self) -> Mode {
+    pub fn home(&self) -> Mode {
         if self.recipe { Mode::Recipes } else { Mode::Home }
     }
 
@@ -261,6 +267,9 @@ impl Screen {
         let now_ms = input.now_ms;
         let mut touch_x = input.held().then(|| input.at().0);
 
+        if self.controls_up() && crate::controller::held() {
+            self.controls_until = Some(now_ms.wrapping_add(CONTROLS_MS));
+        }
         // The controls over the photo: a touch that starts on them is
         // theirs until it lifts, not a swipe.
         if self.controls_until.is_some_and(|until| until.wrapping_sub(now_ms) as i32 <= 0) {
@@ -397,6 +406,7 @@ impl Screen {
             self.volume.unwrap_or_else(|| {
                 crate::tasks::storage::read_cached(|cache| cache.global_settings.volume).min(100)
             }),
+            super::nav::ring().filter(|_| self.controls_up()),
         );
         if overlay_now != self.controls_drawn {
             self.controls_drawn = overlay_now;
@@ -437,7 +447,7 @@ impl Screen {
                 }
                 let ptr = fb.as_mut_ptr();
                 let button = self.press.filter(|t| !matches!(t, overlay::Target::Brightness | overlay::Target::Volume));
-                let content = view.current.filter(|_| overlay_now.0).map(|picture| (ptr as usize, (picture, index, generation, button, overlay_now.3)));
+                let content = view.current.filter(|_| overlay_now.0).map(|picture| (ptr as usize, (picture, index, generation, button, overlay_now.3, overlay_now.5)));
                 let sliders_only = content.is_some() && self.buffers.contains(&content);
                 if !sliders_only {
                     // Forget what this buffer held; take its place, or a free one.

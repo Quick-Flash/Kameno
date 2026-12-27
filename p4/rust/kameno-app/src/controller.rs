@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 //! Game controllers: what is held goes to the running game through the
-//! controller's button map. Menu (or Select+Start) on either leaves the
-//! game and returns to it.
+//! controller's button map, and to the screens (`ui::nav`). Menu (or
+//! Select+Start) on either opens the game's menu and returns to the game.
 
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -27,11 +27,14 @@ pub static USED: AtomicBool = AtomicBool::new(false);
 /// What the second player holds, one bit per control as in `gba::BUTTONS`.
 pub static SECOND: AtomicU16 = AtomicU16::new(0);
 
-static HELD: AtomicBool = AtomicBool::new(false);
+/// What is held on either controller, one bit per control (`map`).
+pub static CONTROLS: AtomicU16 = AtomicU16::new(0);
+/// What went down since the screens last took it.
+pub static PRESSED: AtomicU16 = AtomicU16::new(0);
 
 /// Something is held on the controller.
 pub fn held() -> bool {
-    HELD.load(Ordering::Relaxed)
+    CONTROLS.load(Ordering::Relaxed) != 0
 }
 
 /// The [`MapTable`] in flash, beside `storage::WIFI_KEY`.
@@ -73,9 +76,10 @@ pub async fn run() {
             buttons.store(held | u16::from(x) << map::X | u16::from(y) << map::Y, Ordering::Relaxed);
         }
         SECOND.store(second, Ordering::Relaxed);
-        let any = held != [0; gamepad::PLAYERS];
-        HELD.store(any, Ordering::Relaxed);
-        if any {
+        let any = held.iter().fold(0, |any, held| any | held);
+        let before = CONTROLS.swap(any, Ordering::Relaxed);
+        PRESSED.fetch_or(any & !before, Ordering::Relaxed);
+        if any != 0 {
             USED.store(true, Ordering::Relaxed);
         }
         const LEAVE: u16 = 1 << SELECT | 1 << START;

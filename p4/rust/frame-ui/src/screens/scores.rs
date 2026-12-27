@@ -8,6 +8,7 @@
 //! player), a table of the rounds, undo, and whose turn it is with a turn
 //! timer (counting up, or down from a limit).
 
+use crate::focus::Stop;
 use crate::fonts::{BODY, HUGE, LABEL, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Color, Rect, rgb};
@@ -885,6 +886,11 @@ pub fn draw(c: &mut Canvas<'_>, g: &Game, now_ms: u32, pressed: Option<Target>) 
         Phase::Play => draw_play(c, g, now_ms, pressed),
         Phase::Edit { round, player } => draw_pad(c, g, round, usize::from(player), pressed),
     }
+    c.stops(targets(g).iter().map(|t| match t {
+        Target::Cell { .. } if g.view == View::Rounds => Stop::item(rect(g, t), 1),
+        Target::Earlier | Target::Later => Stop::scroll(rect(g, t), 1, t == Target::Earlier),
+        _ => Stop::button(rect(g, t)),
+    }));
 }
 
 fn draw_pad(c: &mut Canvas<'_>, g: &Game, round: u8, p: usize, pressed: Option<Target>) {
@@ -1407,6 +1413,7 @@ mod tests {
         g.tap(Target::LimitMore, 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Rename(1)));
         crate::snapshot::save("scores-setup", &px, 1024, 600);
+        crate::focus::reach::all("scores-setup", |c| draw(c, &g, 0, Some(Target::Rename(1))));
         g.tap(Target::Rename(1), 0);
         for _ in 0..4 {
             g.tap(Target::Backspace, 0);
@@ -1416,6 +1423,7 @@ mod tests {
         }
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Key(3)));
         crate::snapshot::save("scores-name", &px, 1024, 600);
+        crate::focus::reach::all("scores-name", |c| draw(c, &g, 0, Some(Target::Key(3))));
         g.tap(Target::Done, 0);
         g.tap(Target::Limit(0), 0);
         g.tap(Target::Start, 0);
@@ -1429,6 +1437,7 @@ mod tests {
         g.tap(Target::NextTurn, 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 42_000, Some(Target::Plus(1)));
         crate::snapshot::save("scores", &px, 1024, 600);
+        crate::focus::reach::all("scores", |c| draw(c, &g, 42_000, Some(Target::Plus(1))));
         g.tap(Target::Players, 0);
         g.tap(Target::AddPlayer, 0);
         g.tap(Target::AddPlayer, 0);
@@ -1436,6 +1445,7 @@ mod tests {
         g.tap(Target::Start, 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 34_000, None);
         crate::snapshot::save("scores-six", &px, 1024, 600);
+        crate::focus::reach::all("scores-six", |c| draw(c, &g, 34_000, None));
         for _ in 0..6 {
             g.tap(Target::Plus(2), 0);
             g.tap(Target::NextRound, 0);
@@ -1443,11 +1453,13 @@ mod tests {
         g.tap(Target::View(View::Rounds), 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Cell { round: 5, player: 2 }));
         crate::snapshot::save("scores-rounds", &px, 1024, 600);
+        crate::focus::reach::all("scores-rounds", |c| draw(c, &g, 0, Some(Target::Cell { round: 5, player: 2 })));
         g.tap(Target::Cell { round: 5, player: 2 }, 0);
         g.tap(Target::Digit(1), 0);
         g.tap(Target::Digit(5), 0);
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, Some(Target::Digit(5)));
         crate::snapshot::save("scores-edit", &px, 1024, 600);
+        crate::focus::reach::all("scores-edit", |c| draw(c, &g, 0, Some(Target::Digit(5))));
 
         let mut g = Game::new();
         for _ in 0..10 {
@@ -1455,6 +1467,7 @@ mod tests {
         }
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, None);
         crate::snapshot::save("scores-setup-rounds", &px, 1024, 600);
+        crate::focus::reach::all("scores-setup-rounds", |c| draw(c, &g, 0, None));
         g.tap(Target::Start, 0);
         for (round, a, b) in [(0u8, 12, 8), (1, 5, 9), (2, 0, 3)] {
             for (player, v) in [(0u8, a), (1, b)] {
@@ -1467,5 +1480,6 @@ mod tests {
         }
         draw(&mut Canvas::new(&mut px, 1024, 600), &g, 0, None);
         crate::snapshot::save("scores-sheet", &px, 1024, 600);
+        crate::focus::reach::all("scores-sheet", |c| draw(c, &g, 0, None));
     }
 }

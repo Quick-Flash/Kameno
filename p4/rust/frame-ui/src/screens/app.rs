@@ -6,6 +6,7 @@
 //! computer.
 
 use super::wifi::{CARD, CODE, SIZE, code};
+use crate::focus::Stop;
 use crate::fonts::{BODY, LABEL, SMALL};
 use crate::widgets::{self, theme};
 use crate::{Canvas, Rect};
@@ -42,6 +43,7 @@ pub fn draw(c: &mut Canvas<'_>, pressed: bool) {
     c.fill_rect(Rect::new(x, y - 26, w, 1), theme::LINE);
     c.text(&SMALL, x, y + 10, theme::MUTED, "On a computer");
     c.text_fit(&BODY, x, y + 44, w, theme::TEXT, ADDRESS);
+    c.stops([Stop::button(widgets::BACK)].into_iter());
 }
 
 /// Whether (x, y) is on the back button.
@@ -58,5 +60,6 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), false);
         crate::snapshot::save("app", &px, 1024, 600);
+        crate::focus::reach::all("app", |c| draw(c, false));
     }
 }

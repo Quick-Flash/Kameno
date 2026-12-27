@@ -54,7 +54,7 @@ fn name(control: usize) -> &'static str {
         DOWN => "Down",
         R => "R",
         L => "L",
-        _ => "Leave game",
+        _ => "Game menu",
     }
 }
 
@@ -111,7 +111,10 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::button(c, ALL, all, Kind::Primary, m.pressed == Some(Target::All));
     widgets::button(c, DEFAULTS, defaults, Kind::Normal, m.pressed == Some(Target::Defaults));
     let hint = if m.choosing.is_some() { "Press it on the controller" } else { "Tap one to change it" };
-    c.text(&LABEL, DEFAULTS.right() + 30, DEFAULTS.y + 41, theme::MUTED, hint);
+    c.text(&LABEL, DEFAULTS.right() + 30, DEFAULTS.y + 28, theme::MUTED, hint);
+    if m.choosing.is_none() {
+        c.text(&SMALL, DEFAULTS.right() + 30, DEFAULTS.y + 58, theme::MUTED, "Hold B to go back");
+    }
 }
 
 /// What is at (x, y); without a pad only the way back.

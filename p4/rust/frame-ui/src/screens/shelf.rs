@@ -5,6 +5,7 @@
 //! What games, recipes and photos share: the groups in rows on the left,
 //! and pictures in tiles beside them.
 
+use crate::focus::Stop;
 use crate::fonts::{BODY, SMALL, TITLE};
 use crate::widgets::{self, theme};
 use crate::{Canvas, Font, Rect};
@@ -52,6 +53,14 @@ pub fn rows(count: usize, first: usize) -> impl Iterator<Item = (Row, Rect)> {
         .map(move |i| (Row::At(first + i), Rect::new(ROWS.x, ROWS.y + i as i32 * ROW_H, ROWS.w, ROW_H - 4)))
         .chain((more && first > 0).then_some((Row::Up, half(0))))
         .chain((more && first < last_row(count)).then_some((Row::Down, half(1))))
+}
+
+/// A row for a game controller: list 0 of the screen.
+pub fn stop(row: Row, r: Rect) -> Stop {
+    match row {
+        Row::At(_) => Stop::item(r, 0),
+        Row::Up | Row::Down => Stop::scroll(r, 0, row == Row::Up),
+    }
 }
 
 /// The first row shown a page further down or up.

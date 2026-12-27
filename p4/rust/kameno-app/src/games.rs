@@ -63,6 +63,8 @@ static ROM_REQUEST: embassy_sync::signal::Signal<CriticalSectionRawMutex, RomReq
     embassy_sync::signal::Signal::new();
 
 static GAME_VISIBLE: AtomicBool = AtomicBool::new(false);
+/// Its menu is in front: it waits, and keeps the memory and the speaker.
+static PAUSED: AtomicBool = AtomicBool::new(false);
 /// The emulator task has a game, and it is asked to end it ([`stop`]).
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -71,8 +73,14 @@ pub static START_FAILED: AtomicBool = AtomicBool::new(false);
 static GAME_CHANGED: embassy_sync::signal::Signal<CriticalSectionRawMutex, ()> =
     embassy_sync::signal::Signal::new();
 
-pub fn set_game_visible(visible: bool) {
+/// The game comes to the front or leaves it; `paused`: for its menu.
+pub fn set_game_visible(visible: bool, paused: bool) {
+    // Never neither on the way between the two: that is leaving the game.
+    if paused {
+        PAUSED.store(true, Ordering::Release);
+    }
     GAME_VISIBLE.store(visible, Ordering::Release);
+    PAUSED.store(paused, Ordering::Release);
     GAME_CHANGED.signal(());
 }
 
@@ -91,6 +99,13 @@ pub async fn stop() {
 pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
     let ending = || ROM_REQUEST.signaled() || STOP.load(Ordering::Acquire);
     // Called every frame: nothing to do while the game is on screen.
+    if GAME_VISIBLE.load(Ordering::Acquire) && !ending() {
+        return true;
+    }
+    while PAUSED.load(Ordering::Acquire) && !ending() {
+        audio.pause();
+        GAME_CHANGED.wait().await;
+    }
     if GAME_VISIBLE.load(Ordering::Acquire) && !ending() {
         return true;
     }

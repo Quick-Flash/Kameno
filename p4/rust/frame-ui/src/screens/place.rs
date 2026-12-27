@@ -5,6 +5,7 @@
 //! Typing the place the weather is for.
 
 use super::recipes::edit::{self, Target as Key};
+use crate::focus::Stop;
 use crate::fonts::BODY;
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
@@ -82,15 +83,18 @@ impl Entry {
         for (key, r) in edit::keys() {
             edit::draw_key(c, key, r, self.shift, pressed == Some(Target::Key(key)));
         }
+        c.stops(targets().map(|(_, r)| Stop::button(r)));
     }
 }
 
-pub fn target(x: i32, y: i32) -> Option<Target> {
+fn targets() -> impl Iterator<Item = (Target, Rect)> {
     [(Target::Back, widgets::BACK), (Target::Save, SAVE)]
         .into_iter()
         .chain(edit::keys().map(|(key, r)| (Target::Key(key), r)))
-        .find(|(_, r)| r.contains(x, y))
-        .map(|(t, _)| t)
+}
+
+pub fn target(x: i32, y: i32) -> Option<Target> {
+    targets().find(|(_, r)| r.contains(x, y)).map(|(t, _)| t)
 }
 
 #[cfg(test)]
@@ -113,6 +117,7 @@ mod tests {
         let mut px = std::vec![0u16; 1024 * 600];
         e.draw(&mut Canvas::new(&mut px, 1024, 600), None);
         crate::snapshot::save("place", &px, 1024, 600);
+        crate::focus::reach::all("place", |c| e.draw(c, None));
         e.tap(Key::Backspace);
         assert!(e.padded().starts_with(b"Salt Lake Cit\0"));
         // Full: the rest is dropped.

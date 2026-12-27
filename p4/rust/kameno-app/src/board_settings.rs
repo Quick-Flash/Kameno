@@ -56,6 +56,11 @@ extend_registry! {
         /// What the person calls this frame (empty: Kameno).
         frame_name: [u8; 32] = "",
     }
+    pub struct GameSettings {
+        /// Colors of black and white Game Boy games: green, gray, brown,
+        /// blue (`frame_ui::screens::options::PALETTES`).
+        gb_palette: u8 = 0 in 0..=3,
+    }
     registry {
         hardware_settings: HardwareSettings,
         player_settings: PlayerSettings,
@@ -64,5 +69,6 @@ extend_registry! {
         weather_switch_settings: WeatherSwitchSettings,
         slideshow_settings: SlideshowSettings,
         name_settings: NameSettings,
+        game_settings: GameSettings,
     }
 }

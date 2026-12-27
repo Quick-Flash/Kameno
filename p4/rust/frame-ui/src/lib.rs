@@ -13,6 +13,7 @@
 
 pub mod clock;
 pub mod cover;
+pub mod focus;
 pub mod screens;
 mod sky;
 pub mod weather;
@@ -126,6 +127,9 @@ pub mod fonts {
     include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 }
 
+/// Takes a screen's controls as it is drawn; returns the one to mark.
+pub type Stops = fn(&mut dyn Iterator<Item = focus::Stop>) -> Option<Rect>;
+
 /// A screen-sized RGB565 surface.
 pub struct Canvas<'a> {
     px: &'a mut [u16],
@@ -133,6 +137,7 @@ pub struct Canvas<'a> {
     clip: Rect,
     /// Stored turned 180 degrees (see [`Canvas::turned`]).
     turned: bool,
+    stops: Option<Stops>,
     pub w: i32,
     pub h: i32,
 }
@@ -155,7 +160,7 @@ impl<'a> Canvas<'a> {
     /// callers rasterize screen-space widgets into compact regions without
     /// translating layouts.
     pub fn with_clip_stride(px: &'a mut [u16], w: i32, h: i32, stride: usize, clip: Rect) -> Self {
-        Canvas { px, stride, clip, turned: false, w, h }
+        Canvas { px, stride, clip, turned: false, stops: None, w, h }
     }
 
     /// Draw in the same upright coordinates but store the picture turned
@@ -165,6 +170,21 @@ impl<'a> Canvas<'a> {
     pub fn turned(mut self) -> Self {
         self.turned = true;
         self
+    }
+
+    /// Tell `stops` where the controls are, for a game controller.
+    pub fn with_stops(mut self, stops: Stops) -> Self {
+        self.stops = Some(stops);
+        self
+    }
+
+    /// The controls of the screen just drawn, those on top first (as a
+    /// touch finds them). A ring goes around the one in focus.
+    pub fn stops(&mut self, mut stops: impl Iterator<Item = focus::Stop>) {
+        let Some(r) = self.stops.and_then(|take| take(&mut stops)) else { return };
+        let (x, y) = ((r.x - 5).max(0), (r.y - 5).max(0));
+        let ring = Rect::new(x, y, (r.right() + 5).min(self.w) - x, (r.bottom() + 5).min(self.h) - y);
+        self.round_outline(ring, 22.min(ring.h / 2), 4, widgets::theme::TEXT);
     }
 
     /// Where pixel `(x, y)`, inside the clip, is stored.
@@ -301,8 +321,14 @@ impl<'a> Canvas<'a> {
         let rad = radius as f32;
         let wf = width as f32;
         let (xs, ys) = self.bounds(r.x, r.right(), r.y, r.bottom());
+        // Between the corners only the sides have pixels.
+        let edge = radius.max(width) + 1;
         for y in ys {
+            let sides = y >= r.y + edge && y < r.bottom() - edge;
             for x in xs.clone() {
+                if sides && x > r.x + width && x < r.right() - width - 1 {
+                    continue;
+                }
                 // Signed distance to the rounded rectangle's edge (inside < 0).
                 let hx = (r.w as f32) / 2.0 - rad;
                 let hy = (r.h as f32) / 2.0 - rad;

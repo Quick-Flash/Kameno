@@ -9,6 +9,7 @@
 
 use super::recipes::edit;
 use super::shelf::{self, Look, Row, Tile};
+use crate::focus::Stop;
 use crate::fonts::{BODY, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
@@ -290,6 +291,12 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     if let Some((question, stays)) = m.ask {
         widgets::ask_delete(c, question, stays, m.pressed == Some(Target::Keep), m.pressed == Some(Target::Sure));
     }
+    c.stops(targets(m).map(|(t, r)| match t {
+        Target::Row(row) => shelf::stop(row, r),
+        Target::Item(_) => Stop::item(r, 1),
+        Target::Up | Target::Down => Stop::scroll(r, 1, t == Target::Up),
+        _ => Stop::button(r),
+    }));
 }
 
 fn draw_tile(c: &mut Canvas<'_>, m: &Model<'_>, i: usize, down: bool) {
@@ -367,6 +374,7 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), m);
         crate::snapshot::save(name, &px, 1024, 600);
+        crate::focus::reach::all(name, |c| draw(c, m));
     }
 
     #[test]

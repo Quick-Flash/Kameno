@@ -320,6 +320,7 @@ fn snapshot() {
         };
         draw(&mut Canvas::new(&mut px, 1024, 600), b, &pictures, now, None);
         crate::snapshot::save(name, &px, 1024, 600);
+        crate::focus::reach::all(name, |c| draw(c, b, &pictures, now, None));
     };
     let mut b = book(PANCAKES);
     shot(&b, 0, "recipes");
@@ -665,6 +666,7 @@ fn a_long_step_scrolls() {
     let mut px = std::vec![0u16; 1024 * 600];
     draw(&mut Canvas::new(&mut px, 1024, 600), &b, &Pictures::default(), 0, None);
     crate::snapshot::save("recipes-parts-long", &px, 1024, 600);
+    crate::focus::reach::all("recipes-parts-long", |c| draw(c, &b, &Pictures::default(), 0, None));
     // Dragging down goes back up; sideways to the next step, at its top.
     b.drag(600, 300, 0, 400);
     b.drag_end(600, 300, 0, 400, 0);

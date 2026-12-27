@@ -8,6 +8,7 @@
 use core::sync::atomic::Ordering::Relaxed;
 
 use embassy_time::{Duration, Timer};
+use frame_ui::screens::options::PALETTES;
 use frame_ui::touch::Event;
 use log::{info, warn};
 use platform::board::Display;
@@ -381,8 +382,10 @@ impl Screen {
                 frame_key.1 = generation;
             } else if let Some(image) = self.image.as_mut() {
                 let pixels = image.pixels_mut();
+                let palette = crate::tasks::storage::read_cached(|c| c.game_settings.gb_palette);
+                let shades = PALETTES.get(usize::from(palette)).copied().unwrap_or(PALETTES[0]);
                 crate::gameboy::with_latest_frame(|frame| {
-                    let colors = crate::gameboy::frame_colors(frame);
+                    let colors = crate::gameboy::frame_colors(frame, shades);
                     // Stored turned: `blit_integer` copies it as it is.
                     for (dst, src) in pixels
                         .chunks_exact_mut(crate::gameboy::WIDTH)

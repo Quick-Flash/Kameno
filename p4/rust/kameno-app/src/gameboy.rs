@@ -121,14 +121,18 @@ pub fn with_latest_frame<R>(f: impl FnOnce(&GbFrame) -> R) -> Option<R> {
     result
 }
 
-/// Convert a frame's palette state to 64 RGB565 colors.
-pub fn frame_colors(frame: &GbFrame) -> [u16; 64] {
-    // Light-to-dark greens of the original DMG screen.
-    const DMG: [u16; 4] = [0x9772, 0x6E2C, 0x3446, 0x0A04];
+/// Whether the running game has no colours of its own.
+pub fn takes_palette() -> bool {
+    with_latest_frame(|frame| !frame.cgb).unwrap_or(false)
+}
+
+/// Convert a frame's palette state to 64 RGB565 colors; `shades` are those
+/// of a game without its own, light to dark.
+pub fn frame_colors(frame: &GbFrame, shades: [u16; 4]) -> [u16; 64] {
     let mut colors = [0u16; 64];
     if !frame.cgb {
         for (i, c) in colors.iter_mut().enumerate() {
-            *c = DMG[i & 3];
+            *c = shades[i & 3];
         }
         return colors;
     }

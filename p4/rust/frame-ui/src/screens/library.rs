@@ -5,6 +5,7 @@
 //! The game library: on the left all games, each console's and the groups;
 //! on the right the games of the one picked, two columns.
 
+use crate::focus::Stop;
 use crate::fonts::{BODY, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Color, Rect, rgb};
@@ -190,6 +191,12 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
             Target::Back => {}
         }
     }
+    c.stops(targets(m).map(|(t, r)| match t {
+        Target::Row(row) => shelf::stop(row, r),
+        Target::Game(_) => Stop::item(r, 1),
+        Target::Up | Target::Down => Stop::scroll(r, 1, t == Target::Up),
+        _ => Stop::button(r),
+    }));
 }
 
 fn draw_row(c: &mut Canvas<'_>, m: &Model<'_>, i: usize, r: Rect, down: bool) {
@@ -397,6 +404,7 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), m);
         crate::snapshot::save(name, &px, 1024, 600);
+        crate::focus::reach::all(name, |c| draw(c, m));
     }
 
     #[test]

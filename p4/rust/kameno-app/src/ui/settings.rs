@@ -39,6 +39,11 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// The controller is being set up: its buttons do nothing else.
+    pub fn takes_pad(&self) -> bool {
+        self.controller.is_some()
+    }
+
     pub async fn touch(&mut self, input: &Input, dirty: &mut bool) -> Option<Mode> {
         if self.entry.is_some() {
             self.type_place(input, dirty).await;

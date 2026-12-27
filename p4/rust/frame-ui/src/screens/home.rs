@@ -4,6 +4,7 @@
 
 //! Home: one tile per app, and the music player along the bottom.
 
+use crate::focus::Stop;
 use crate::fonts::{BODY, LABEL, SMALL, TITLE};
 use crate::screens::overlay::Music;
 use crate::widgets::{self, theme};
@@ -171,6 +172,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         let (x, y) = ((r.right() - 26) as f32, (r.y + r.h / 2) as f32);
         c.triangle([(x - 7.0, y - 11.0), (x - 7.0, y + 11.0), (x + 7.0, y)], theme::ACCENT);
     }
+    c.stops(targets(m).map(|t| Stop::button(rect(t))));
 }
 
 /// The app's symbol, drawn from shapes, centred on `(cx, cy)`.
@@ -234,16 +236,21 @@ fn music_note(c: &mut Canvas<'_>, (cx, cy): (i32, i32), color: Color) {
     c.triangle([(x + 1.0, y - 20.0), (x + 18.0, y - 8.0), (x + 1.0, y - 8.0)], color);
 }
 
-/// The control at (x, y); the player's buttons only when there is music.
-/// The card's buttons come before the card itself.
-pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
+/// The controls; the player's buttons only when there is music. The card's
+/// buttons come before the card itself.
+fn targets(m: &Model<'_>) -> impl Iterator<Item = Target> + use<> {
+    let (music, playlists) = (m.music != Music::Empty, m.playlists > 1);
     APPS.into_iter()
         .chain([App::Settings])
         .map(Target::App)
-        .chain([Target::PlayPause, Target::Next].into_iter().filter(|_| m.music != Music::Empty))
-        .chain([Target::Playlist].into_iter().filter(|_| m.playlists > 1))
+        .chain([Target::PlayPause, Target::Next].into_iter().filter(move |_| music))
+        .chain([Target::Playlist].into_iter().filter(move |_| playlists))
         .chain([Target::Music, Target::Wifi, Target::Sleep])
-        .find(|&t| rect(t).contains(x, y))
+}
+
+/// The control at (x, y).
+pub fn target(m: &Model<'_>, x: i32, y: i32) -> Option<Target> {
+    targets(m).find(|&t| rect(t).contains(x, y))
 }
 
 #[cfg(test)]
@@ -268,8 +275,10 @@ mod tests {
         let mut px = [0u16; 1024 * 600];
         draw(&mut Canvas::new(&mut px, 1024, 600), &model(Music::Playing));
         crate::snapshot::save("home", &px, 1024, 600);
+        crate::focus::reach::all("home", |c| draw(c, &model(Music::Playing)));
         draw(&mut Canvas::new(&mut px, 1024, 600), &model(Music::Empty));
         crate::snapshot::save("home-empty", &px, 1024, 600);
+        crate::focus::reach::all("home-empty", |c| draw(c, &model(Music::Empty)));
     }
 
     #[test]

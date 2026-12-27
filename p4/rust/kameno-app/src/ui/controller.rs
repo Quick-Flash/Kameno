@@ -6,7 +6,7 @@
 
 use frame_ui::screens::controller::{self, Model, Target};
 use frame_ui::touch::Event;
-use hid_gamepad::map::{ButtonMap, Pad};
+use hid_gamepad::map::{self, ButtonMap, Pad};
 use hid_gamepad::{Directions, GamepadState};
 use platform::board::Display;
 use platform::gamepad::{Port, port};
@@ -20,11 +20,16 @@ pub struct Screen {
     choosing: Option<(usize, bool)>,
     /// As last looked at; a button counts when it goes down after this.
     port: Port,
+    /// Since when B is held, which goes back.
+    back_ms: Option<u32>,
 }
+
+/// How long that takes: a press only shows which button it is.
+const BACK_MS: u32 = 1000;
 
 impl Screen {
     pub fn new() -> Self {
-        Self { pressed: None, choosing: None, port: port() }
+        Self { pressed: None, choosing: None, port: port(), back_ms: None }
     }
 
     /// Returns whether to stay.
@@ -45,6 +50,12 @@ impl Screen {
                 crate::controller::save_map(pad, map).await;
             }
             self.next();
+        }
+        let back = self.choosing.is_none() && state.controls(&crate::controller::map(pad)) & 1 << map::B != 0;
+        self.back_ms = back.then(|| self.back_ms.unwrap_or(input.now_ms));
+        if self.back_ms.is_some_and(|since| input.now_ms.wrapping_sub(since) > BACK_MS) {
+            *dirty = true;
+            return false;
         }
         self.touch(input, Some(pad), dirty).await
     }

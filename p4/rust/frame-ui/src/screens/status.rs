@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+use crate::focus::Stop;
 use crate::fonts::{LABEL, SMALL, TITLE};
 use crate::widgets::{self, Kind, theme};
 use crate::{Canvas, Rect};
@@ -59,6 +60,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         }
     }
     widgets::button(c, PHOTOS, "Photos", Kind::Primary, false);
+    c.stops([PHOTOS, SETTINGS].into_iter().map(Stop::button));
 }
 
 #[cfg(test)]
@@ -77,6 +79,7 @@ mod tests {
         };
         draw(&mut Canvas::new(&mut pixels, 1024, 600), &model);
         crate::snapshot::save("status", &pixels, 1024, 600);
+        crate::focus::reach::all("status", |c| draw(c, &model));
         assert!(matches!(hit(60, 58), Some(Action::Settings)));
         assert!(matches!(hit(850, 540), Some(Action::Photos)));
         assert!(hit(512, 300).is_none());

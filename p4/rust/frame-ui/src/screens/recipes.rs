@@ -29,6 +29,7 @@
 
 pub(crate) mod edit;
 
+use crate::focus::Stop;
 use crate::fonts::{BODY, LABEL, SMALL, TITLE};
 use super::shelf::{self, Look, Row as Side, Tile};
 use crate::widgets::{self, Kind, theme};
@@ -1683,6 +1684,16 @@ pub fn draw(c: &mut Canvas<'_>, b: &Book, pictures: &Pictures<'_>, now_ms: u32, 
     } else {
         draw_list(c, b, &pictures.tiles, pressed);
     }
+    c.stops(targets(b).map(|(t, r)| match t {
+        Target::Tag(row) => shelf::stop(row, r),
+        Target::Recipe(_) => Stop::item(r, 1),
+        Target::Up | Target::Down => Stop::scroll(r, 1, t == Target::Up),
+        Target::Ingredient(_) => Stop::item(r, 2),
+        Target::MoreUp | Target::MoreDown => Stop::scroll(r, 2, t == Target::MoreUp),
+        Target::Draft(edit::Target::Row(_)) => Stop::item(r, 3),
+        Target::Draft(d @ (edit::Target::Up | edit::Target::Down)) => Stop::scroll(r, 3, d == edit::Target::Up),
+        _ => Stop::button(r),
+    }));
 }
 
 /// What a recipe is, to decide on it: picture, notes, ingredients.

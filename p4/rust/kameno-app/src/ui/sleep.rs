@@ -12,7 +12,7 @@ use super::CONTACTS;
 
 const WARNING: Duration = Duration::from_secs(4);
 
-/// Returns only if the screen is tapped before the frame sleeps.
+/// Returns only if the screen or a controller is touched before the frame sleeps.
 pub async fn run(display: &mut Display) {
     let game = crate::games::running_system().is_some();
     frame_ui::screens::sleep::draw(&mut super::canvas(&mut display.back_buffer()), game);
@@ -21,7 +21,7 @@ pub async fn run(display: &mut Display) {
     // The finger that asked for this lifts first.
     let mut lifted = false;
     while start.elapsed() < WARNING || !lifted {
-        let touched = CONTACTS.lock(|c| c.get().1 > 0);
+        let touched = CONTACTS.lock(|c| c.get().1 > 0) || crate::controller::held();
         if touched && lifted {
             return;
         }
