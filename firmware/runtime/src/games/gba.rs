@@ -91,6 +91,9 @@ static RENDER_DONE: Channel<CriticalSectionRawMutex, (usize, Box<FrameRenderer>)
 /// Lines drawn per poll, so the render tasks share the cores with the
 /// emulator, display and input tasks.
 const LINES_PER_POLL: usize = 16;
+/// While linked: the emulator waits for its partner several times a frame,
+/// and a renderer that took its core meanwhile holds it up.
+const LINES_PER_POLL_LINKED: usize = 4;
 /// Lines enlarged at a time: the DMA writes them out while the next are drawn.
 const LINES_PER_COPY: usize = 4;
 /// The renderer's pictures are this many times the GBA's size, each pixel an
@@ -99,20 +102,20 @@ const LINES_PER_COPY: usize = 4;
 /// picture (720x480) took the PPA 13 ms a frame, not 9.
 pub const ENLARGED: u32 = 2;
 
-/// Draw [`LINES_PER_POLL`] lines from `first` into `picture`, enlarged.
+/// Draw `lines` lines from `first` into `picture`, enlarged.
 #[inline(never)]
-fn draw_lines(job: &mut FrameRenderer, first: usize, picture: &mut platform::gfx::Image) {
+fn draw_lines(job: &mut FrameRenderer, first: usize, lines: usize, picture: &mut platform::gfx::Image) {
     const LINE: usize = WIDTH as usize;
     const ENLARGED_LINE: usize = LINE * (ENLARGED * ENLARGED) as usize;
-    let last = first + LINES_PER_POLL;
+    let last = first + lines;
     let Some(out) = picture.pixels_mut().get_mut(first * ENLARGED_LINE..last * ENLARGED_LINE) else { return };
     let mut doubler = platform::dma::Doubler::new(out);
-    let mut lines = [platform::pie::Pixels([0; 8]); LINE / 8 * LINES_PER_COPY];
+    let mut rows = [platform::pie::Pixels([0; 8]); LINE / 8 * LINES_PER_COPY];
     for first in (first..last).step_by(LINES_PER_COPY) {
-        for (line, row) in (first..).zip(lines.chunks_exact_mut(LINE / 8)) {
+        for (line, row) in (first..).zip(rows.chunks_exact_mut(LINE / 8)) {
             row.copy_from_slice(job.render_row(line));
         }
-        doubler.push(&lines, LINE, LINE);
+        doubler.push(&rows, LINE, LINE);
     }
 }
 
@@ -163,10 +166,11 @@ async fn renderer(id: usize) {
         let start = platform::now_us();
         // Draw straight into a free display picture, in the panel's format.
         if let Some(mut drawing) = PICTURES.take_free() {
-            for first in (0..HEIGHT as usize).step_by(LINES_PER_POLL) {
+            let lines = if crate::games::link::gba_connected() { LINES_PER_POLL_LINKED } else { LINES_PER_POLL };
+            for first in (0..HEIGHT as usize).step_by(lines) {
                 let chunk = platform::now_us();
                 let (cycles, retired) = counters();
-                draw_lines(&mut job, first, &mut drawing.image);
+                draw_lines(&mut job, first, lines, &mut drawing.image);
                 let (cycles_after, retired_after) = counters();
                 work.0 += u64::from(cycles_after.wrapping_sub(cycles));
                 work.1 += u64::from(retired_after.wrapping_sub(retired));
@@ -622,6 +626,7 @@ pub async fn run(
         render_bench(&mut machine, frame);
     }
     let mut paced = None;
+    let mut link = crate::games::link::Gba::new();
     loop {
         if !crate::games::game_visible() {
             paced = None;
@@ -663,7 +668,15 @@ pub async fn run(
         let start = platform::now_us();
         let mut slices = 0;
         let mut emulated = 0;
-        loop {
+        let linked = link.connected(&mut machine);
+        if linked {
+            if !link.run_frame(&mut machine).await {
+                continue;
+            }
+            // With the waits for the partner.
+            emulated = platform::now_us().wrapping_sub(start);
+        }
+        while !linked {
             let slice_start = platform::now_us();
             let (cycles_before, retired_before) = counters();
             let result = machine.run(SLICE_CYCLES);

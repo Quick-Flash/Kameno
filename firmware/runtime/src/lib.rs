@@ -71,7 +71,8 @@ async fn boot(spawner: Spawner) {
     task_stats::spawn(spawner, "load_monitor", load_monitor().unwrap());
     #[cfg(feature = "update-selftest")]
     update::selftest::spawn(spawner);
-    match settings::storage::init_storage().await {
+    // Boxed: this task's future is internal RAM that is never freed.
+    match alloc::boxed::Box::pin(settings::storage::init_storage()).await {
         Ok(()) => info!("settings: registry loaded (schema hash {:08x})", board_settings::SCHEMA_HASH),
         Err(e) => log::warn!("settings: storage unavailable ({:?}); using defaults", e),
     }
@@ -104,11 +105,23 @@ async fn boot(spawner: Spawner) {
     }
 }
 
-/// The USB driver is not `Send`, so this task keeps its boot pin.
+/// The USB port, and the game link, which may use it. The USB driver is not
+/// `Send`, so this task keeps its boot pin.
 #[embassy_executor::task]
 async fn usb_host_task() {
     // Its buffers for every port of a hub would eat into core 0's stack.
-    alloc::boxed::Box::pin(platform::gamepad::run()).await;
+    let mut usb = alloc::boxed::Box::pin(platform::gamepad::run());
+    let mut link = alloc::boxed::Box::pin(games::link::run());
+    // One task, and the port on both sides of the link: a message goes from
+    // one to the other without waiting for its turn among the tasks, which
+    // draw a game's picture then.
+    core::future::poll_fn(|cx| {
+        let _ = usb.as_mut().poll(cx);
+        let _ = link.as_mut().poll(cx);
+        let _ = usb.as_mut().poll(cx);
+        core::task::Poll::<()>::Pending
+    })
+    .await;
 }
 
 #[embassy_executor::task]

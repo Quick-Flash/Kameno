@@ -181,6 +181,9 @@ pub trait Host {
     fn serial_rx(&mut self, _byte: &mut u8) -> GbSerialRxRet {
         GbSerialRxRet::NoConnection
     }
+    /// SB or SC changed, by a write or the end of a transfer.
+    #[inline(always)]
+    fn serial_regs(&mut self, _sb: u8, _sc: u8) {}
     /// Profiling: the core is entering `zone`. Calls nest; time outside any
     /// zone belongs to [`ProfileZone::Cpu`]. The empty defaults compile away.
     #[inline(always)]
@@ -526,6 +529,9 @@ pub struct CoreFlags {
 pub enum GbSerialRxRet {
     Success = 0,
     NoConnection = 1,
+    /// A partner is there but its byte has not arrived: the master's
+    /// transfer stays open and is polled again.
+    Pending = 2,
 }
 
 /// Error kinds reported through the core error callback.
@@ -609,6 +615,9 @@ pub const CRAM_BANK_SIZE: i32 = 0x2000;
 pub const DIV_CYCLES: u32 = 256;
 pub const SERIAL_CYCLES: u32 = 4096;
 pub const SERIAL_CYCLES_1KB: u32 = SERIAL_CYCLES.wrapping_div(1);
+/// Between two looks for the byte of a [`GbSerialRxRet::Pending`] transfer
+/// (or its whole length, if that is less).
+pub const SERIAL_PENDING_POLL_CYCLES: u32 = 512;
 pub const SERIAL_CYCLES_32KB: u32 = SERIAL_CYCLES.wrapping_div(32);
 pub const DMG_CLOCK_FREQ: u32 = 4194304;
 pub const SCREEN_REFRESH_CYCLES: u32 = 70224;

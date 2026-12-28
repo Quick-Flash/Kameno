@@ -6,6 +6,8 @@
 
 [Game Boy](gb.md) · [GBA](gba.md) · [NES](nes.md) · [PICO-8](pico8.md) · [SNES](snes.md)
 
+[Game link](link.md) · [its plan](link-multiplayer-plan.md)
+
 Run host tests from `firmware/`. Change package to select another core.
 
 ```sh

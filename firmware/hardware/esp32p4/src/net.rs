@@ -83,6 +83,8 @@ enum Dhcp {
 /// missing.
 const PING_EVERY: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(20);
 const PINGS_MISSED: u32 = 3;
+/// How often after [`check_router`].
+const PING_SOON: smoltcp::time::Duration = smoltcp::time::Duration::from_millis(500);
 const PING_IDENT: u16 = 0x4b61;
 
 /// Pings the router. The C6 can stop delivering what it is given to send
@@ -95,6 +97,8 @@ struct Watch {
     /// Pings sent since the last answer; `None` until the first one, for
     /// routers that never answer.
     unanswered: Option<u32>,
+    /// Until the next answer, ping every `PING_SOON`.
+    hurry: bool,
 }
 
 impl Watch {
@@ -102,12 +106,13 @@ impl Watch {
         let buffer = || icmp::PacketBuffer::new(vec![icmp::PacketMetadata::EMPTY; 2], vec![0; 64]);
         let mut socket = icmp::Socket::new(buffer(), buffer());
         let _ = socket.bind(icmp::Endpoint::Ident(PING_IDENT));
-        Self { socket: sockets.add(socket), router: None, next: Instant::ZERO, unanswered: None }
+        Self { socket: sockets.add(socket), router: None, next: Instant::ZERO, unanswered: None, hurry: false }
     }
 
     fn start(&mut self, router: Option<Ipv4Address>) {
         self.router = router;
         self.unanswered = None;
+        self.hurry = false;
         self.next = now();
     }
 
@@ -118,11 +123,14 @@ impl Watch {
         let socket = sockets.get_mut::<icmp::Socket>(self.socket);
         while socket.recv().is_ok() {
             self.unanswered = Some(0);
+            if core::mem::take(&mut self.hurry) {
+                self.next = now() + PING_EVERY;
+            }
         }
         if now() < self.next {
             return false;
         }
-        self.next = now() + PING_EVERY;
+        self.next = now() + if self.hurry { PING_SOON } else { PING_EVERY };
         if self.unanswered.is_some_and(|n| n >= PINGS_MISSED) {
             self.router = None;
             return true;
@@ -130,8 +138,10 @@ impl Watch {
         let ping = Icmpv4Repr::EchoRequest { ident: PING_IDENT, seq_no: 0, data: &[] };
         if let Ok(buffer) = socket.send(ping.buffer_len(), router.into()) {
             ping.emit(&mut Icmpv4Packet::new_unchecked(buffer), &ChecksumCapabilities::default());
-            self.unanswered = self.unanswered.map(|n| n + 1);
         }
+        // Also if there was no room: the pings before wait for the router's
+        // address, which it does not answer either.
+        self.unanswered = self.unanswered.map(|n| n + 1);
         false
     }
 }
@@ -203,7 +213,7 @@ pub(crate) fn start(mac: [u8; 6]) {
     let mut tx = VecDeque::with_capacity(MOST_FRAMES);
     let config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
     let iface = Interface::new(config, &mut Queues { rx: &mut rx, tx: &mut tx }, now());
-    let mut sockets = SocketSet::new(Vec::with_capacity(MOST_TCP + 6));
+    let mut sockets = SocketSet::new(Vec::with_capacity(MOST_TCP + 7));
     let dhcp = Dhcp::Client(sockets.add(dhcpv4::Socket::new()));
     let dns = sockets.add(dns::Socket::new(&[], vec![None]));
     let watch = Watch::new(&mut sockets);
@@ -488,6 +498,60 @@ pub async fn network_time(host: &str) -> Result<i64, NetError> {
     // The count wraps in 2036: small values belong to the next era.
     let era = if seconds < 1 << 31 { 1i64 << 32 } else { 0 };
     Ok(i64::from(seconds) + era - NTP_UNIX)
+}
+
+/// Find out soon whether the router still hears this frame; if not, the C6
+/// is reset. For when something that should answer does not.
+pub fn check_router() {
+    with(|n| {
+        if !core::mem::replace(&mut n.watch.hurry, true) {
+            n.watch.unanswered = n.watch.unanswered.map(|_| 0);
+            n.watch.next = now();
+        }
+    });
+    WAKE.signal(());
+}
+
+/// A UDP socket for small datagrams. It lives as long as the stack.
+pub struct UdpSocket(SocketHandle);
+
+impl UdpSocket {
+    pub fn bind(port: u16) -> Result<Self, NetError> {
+        with(|n| {
+            let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 8], vec![0; 512]);
+            let mut socket = udp::Socket::new(buffer(), buffer());
+            socket.bind(port).map_err(|_| NetError(22))?;
+            Ok(Self(n.sockets.add(socket)))
+        })
+        .ok_or(NOT_SUPPORTED)?
+    }
+
+    /// Queue a datagram; dropped if there is no room, as the network may.
+    pub fn send(&self, bytes: &[u8], to: [u8; 4], port: u16) {
+        with(|n| {
+            let _ = n.sockets.get_mut::<udp::Socket>(self.0).send_slice(bytes, IpEndpoint::new(Ipv4Address::from(to).into(), port));
+        });
+        WAKE.signal(());
+    }
+
+    /// The next datagram that fits `buf`: its length and sender.
+    pub async fn receive(&self, buf: &mut [u8]) -> (usize, [u8; 4]) {
+        poll_fn(|cx| {
+            with(|n| {
+                let s = n.sockets.get_mut::<udp::Socket>(self.0);
+                while s.can_recv() {
+                    if let Ok((len, from)) = s.recv_slice(buf) {
+                        let IpAddress::Ipv4(address) = from.endpoint.addr;
+                        return Poll::Ready((len, address.octets()));
+                    }
+                }
+                s.register_recv_waker(cx.waker());
+                Poll::Pending
+            })
+            .unwrap_or(Poll::Pending)
+        })
+        .await
+    }
 }
 
 /// A listening TCP socket.

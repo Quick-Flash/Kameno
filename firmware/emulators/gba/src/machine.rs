@@ -18,6 +18,7 @@ use crate::dma::{Channel, Transfer, Trigger};
 use crate::ram::{Ram, Words, word_bytes, zeroed_words};
 use crate::rtc::{self, Rtc};
 use crate::save::{Save, SaveType};
+use crate::serial::{self, Serial};
 use crate::timer::Timer;
 use crate::video::{FrameRenderer, Gpu, GpuMemoryMappedIO, RenderMode};
 
@@ -135,6 +136,9 @@ pub enum LoadError {
 pub enum RunResult {
     BudgetReached,
     FrameReady,
+    /// Only with a partner on the link port: carry its messages (see
+    /// `take_link_message`), and if there are none, wait for one.
+    Link,
 }
 
 /// Snapshot for the headless debugger and hardware test logs.
@@ -269,6 +273,25 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
     /// Whether the cartridge has a real-time clock.
     pub fn has_rtc(&self) -> bool {
         self.cpu.bus.rtc.is_some()
+    }
+
+    /// Another GBA is on the link port, and whether this one is the parent;
+    /// `None` without one.
+    pub fn connect_link(&mut self, parent: Option<bool>) {
+        self.cpu.bus.serial.connect(parent);
+        self.cpu.bus.effects = self.cpu.bus.effects.wrapping_add(1);
+    }
+
+    /// The next message for the other GBA. Carry them in order.
+    pub fn take_link_message(&mut self) -> Option<serial::Message> {
+        self.cpu.bus.serial.take_message(self.cpu.bus.now())
+    }
+
+    pub fn receive_link_message(&mut self, message: serial::Message) {
+        let now = self.cpu.bus.now();
+        self.cpu.bus.serial.receive(message, now);
+        // Loops that poll the port are no longer idle.
+        self.cpu.bus.effects = self.cpu.bus.effects.wrapping_add(1);
     }
 
     /// Wall-clock time for the cartridge RTC, in Unix seconds. Call it at
@@ -446,6 +469,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             && !self.cpu.bus.batch_break
             && !(self.cpu.bus.irq_waiting() && !self.cpu.cpsr.irq_disabled())
         {
+            if self.cpu.bus.stall != 0 && self.stalled() {
+                break;
+            }
             #[cfg(feature = "jit")]
             if self.jit.is_some() && self.jit_try(budget) {
                 continue;
@@ -474,6 +500,12 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         }
     }
 
+    /// Whether the CPU is at the end of a BIOS call that still takes time,
+    /// not in an interrupt handler meanwhile.
+    fn stalled(&self) -> bool {
+        self.cpu.bus.stall_at == Some((self.cpu.get_next_pc(), self.cpu.gpr[13]))
+    }
+
     /// The end of the interrupt stub, natively, if the CPU is there and no
     /// event is due inside it.
     fn leave_irq_stub(&mut self, budget: u32) -> bool {
@@ -493,15 +525,22 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
     /// Run until the start of VBlank or the caller's cycle budget. One CPU
     /// instruction or DMA unit may finish past the budget.
     pub fn run(&mut self, cycle_budget: u32) -> RunResult {
-        let end = self.cycles().saturating_add(u64::from(cycle_budget));
-        while self.cycles() < end {
+        let end = self.cycles().saturating_add(u64::from(cycle_budget)).min(self.cpu.bus.serial.limit);
+        // Once more at the limit, to say so.
+        while self.cycles() < end || end == self.cpu.bus.serial.limit {
             if self.cpu.bus.advance_timing() {
                 #[cfg(feature = "jit")]
                 self.jit_new_frame();
                 return RunResult::FrameReady;
             }
+            if self.cpu.bus.serial.needs_host() || self.cycles() >= self.cpu.bus.serial.limit {
+                return RunResult::Link;
+            }
             if self.cpu.bus.dma_step() {
                 continue;
+            }
+            if self.cpu.bus.stall != 0 && self.cpu.bus.stall_at.is_none() {
+                self.cpu.bus.stall_at = Some((self.cpu.get_next_pc(), self.cpu.gpr[13]));
             }
             let pending = self.cpu.bus.enabled_irq & self.cpu.bus.irq_flags != 0;
             if pending {
@@ -524,6 +563,12 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
             if self.cpu.bus.halted {
                 self.cpu.bus.sync_clock();
                 self.cpu.bus.cycles = self.cpu.bus.next_event().min(end);
+            } else if self.cpu.bus.stall != 0 && self.stalled() {
+                let bus = &mut self.cpu.bus;
+                bus.sync_clock();
+                let passes = bus.next_event().min(end).saturating_sub(bus.cycles).min(u64::from(bus.stall));
+                bus.cycles += passes;
+                bus.stall -= passes as u32;
             } else if !self.advance_idle_branch(end) {
                 self.run_batch(end);
                 if self.cpu.bus.loop_branch {
@@ -541,6 +586,9 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         }
     }
 }
+
+/// Cycles from which a BIOS call is long.
+const LONG_CALL: u32 = 1024;
 
 struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     rom: R,
@@ -566,6 +614,7 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     keyinput: u16,
     key_control: u16,
     key_irq_match: bool,
+    serial: Serial,
     timers: [Timer; 4],
     timers_at: u64,
     /// The next timer event: an overflow that raises an interrupt, makes a
@@ -601,6 +650,10 @@ struct SystemBus<R, I: Words<IWRAM_WORDS>> {
     /// Idle loops may be skipped only up to here: when a timer counter read
     /// twice with the same value next changes.
     skip_limit: u64,
+    /// Cycles a long BIOS call still takes, while linked, and where the game
+    /// goes on then: its address and stack pointer, once known.
+    stall: u32,
+    stall_at: Option<(u32, u32)>,
     /// The interrupts a BIOS call waits for; the CPU is halted until then.
     bios_wait: u16,
     /// The handler of another interrupt interrupted that wait and returns to
@@ -636,6 +689,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             keyinput: 0x03ff,
             key_control: 0,
             key_irq_match: false,
+            serial: Serial::new(),
             timers: core::array::from_fn(|_| Timer::default()),
             timers_at: 0,
             next_timer: u64::MAX,
@@ -657,6 +711,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
             last_branch: (0, 0),
             last_timer_read: u32::MAX,
             skip_limit: u64::MAX,
+            stall: 0,
+            stall_at: None,
             bios_wait: 0,
             wait_again: false,
             unhandled_bios_call: None,
@@ -678,7 +734,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
     }
 
     fn next_event(&self) -> u64 {
-        self.next_video.min(self.next_timer)
+        self.next_video.min(self.next_timer).min(self.serial.due)
     }
 
     fn update_next_timer(&mut self) {
@@ -795,6 +851,12 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
         self.sync_clock();
         if self.cycles >= self.next_timer {
             self.advance_timers();
+        }
+        if self.cycles >= self.serial.due {
+            if self.serial.advance() {
+                self.irq_flags |= 1 << 7;
+            }
+            self.effects = self.effects.wrapping_add(1);
         }
         while self.cycles >= self.next_video {
             self.catch_up_line_end(self.cycles);
@@ -1183,7 +1245,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
         }
         self.work.bios_calls = self.work.bios_calls.wrapping_add(1);
         self.work.last_bios_call = number;
-        let effects_before = self.effects;
+        let (effects_before, ticks_before) = (self.effects, self.ticks);
         match number {
             1 => {
                 let flags = registers[0];
@@ -1249,6 +1311,13 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> MemoryInterface for SystemBus<R, I>
             }
         }
         self.work.bios_accesses = self.work.bios_accesses.wrapping_add(self.effects.wrapping_sub(effects_before));
+        // The real BIOS takes interrupts during a long call. A linked game
+        // loses count of the words if two of them come as one.
+        let took = self.ticks.wrapping_sub(ticks_before);
+        if took > LONG_CALL && self.stall == 0 && self.serial.connected() {
+            self.ticks = ticks_before;
+            (self.stall, self.stall_at) = (took, None);
+        }
         // A service may halt or change interrupt state.
         self.batch_break = true;
         self.idle_cycle();

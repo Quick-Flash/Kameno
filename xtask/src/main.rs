@@ -259,6 +259,8 @@ fn task(name: &str, args: &[String]) -> Result {
                 "-p",
                 "kameno-gb",
                 "-p",
+                "kameno-link",
+                "-p",
                 "kameno-nes",
                 "-p",
                 "kameno-gba",

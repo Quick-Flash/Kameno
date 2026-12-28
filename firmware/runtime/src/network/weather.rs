@@ -148,6 +148,11 @@ async fn ask(spot: &Spot, buf: &mut [u8]) -> Result<Weather, Failed> {
 pub async fn keep() {
     // SAFETY: the future holds only plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
+    // Boxed: this task's future is internal RAM.
+    Box::pin(update()).await;
+}
+
+async fn update() {
     // SAFETY: zeros are bytes.
     let mut buf = unsafe { Box::<[u8; ANSWER_MAX]>::new_zeroed().assume_init() };
     let mut name: Option<[u8; PLACE_MAX]> = None;

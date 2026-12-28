@@ -221,7 +221,7 @@ impl<H: Host> Gb<H> {
             }
             if self.io.serial.sc & SERIAL_SC_TX_START != 0 {
                 let mut serial_cycles_0: u32 = SERIAL_CYCLES_1KB;
-                if self.counter.serial_count == 0 {
+                if self.counter.serial_count == 0 && self.io.serial.sc & SERIAL_SC_CLOCK_SRC != 0 {
                     let byte = self.io.serial.sb;
                     self.host.serial_tx(byte);
                 }
@@ -230,17 +230,26 @@ impl<H: Host> Gb<H> {
                 }
                 self.counter.serial_count = self.counter.serial_count.wrapping_add(inst_cycles);
                 if self.counter.serial_count >= serial_cycles_0 {
+                    let master = self.io.serial.sc & SERIAL_SC_CLOCK_SRC != 0;
                     let mut rx: u8 = 0;
-                    if self.host.serial_rx(&mut rx) == GbSerialRxRet::Success {
+                    let done = match self.host.serial_rx(&mut rx) {
+                        GbSerialRxRet::Success => Some(rx),
+                        GbSerialRxRet::NoConnection if master => Some(0xff),
+                        GbSerialRxRet::NoConnection | GbSerialRxRet::Pending => None,
+                    };
+                    if let Some(rx) = done {
                         self.io.serial.sb = rx;
                         self.io.serial.sc &= 0x1;
                         self.io.interrupt.flag |= Interrupt::Serial.mask();
-                    } else if self.io.serial.sc & SERIAL_SC_CLOCK_SRC != 0 {
-                        self.io.serial.sb = 0xff;
-                        self.io.serial.sc &= 0x1;
-                        self.io.interrupt.flag |= Interrupt::Serial.mask();
+                        self.host.serial_regs(rx, self.io.serial.sc);
                     }
-                    self.counter.serial_count = 0;
+                    // A pending master looks again soon, but never from 0,
+                    // which would send its byte again.
+                    self.counter.serial_count = if done.is_none() && master {
+                        serial_cycles_0.saturating_sub(SERIAL_PENDING_POLL_CYCLES).max(1)
+                    } else {
+                        0
+                    };
                 }
             }
 

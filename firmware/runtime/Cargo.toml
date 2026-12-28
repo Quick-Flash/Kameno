@@ -52,6 +52,7 @@ kameno-gba = { path = "../emulators/gba" }
 kameno-pico8 = { path = "../emulators/pico8" }
 kameno-snes = { path = "../emulators/snes" }
 kameno-gb = { path = "../emulators/gb" }
+kameno-link = { path = "../emulators/link" }
 kameno-protocol = { path = "../../shared/protocol" }
 frame-settings = { path = "../settings" }
 kameno-settings-macros = { path = "../support/settings-macros" }

@@ -11,6 +11,7 @@ pub(crate) mod gameboy;
 pub(crate) mod gba;
 #[cfg(all(feature = "gba-jit", target_arch = "riscv32"))]
 pub(crate) mod jit_code;
+pub(crate) mod link;
 pub(crate) mod nes;
 pub(crate) mod pico8;
 pub(crate) mod snes;
@@ -104,6 +105,12 @@ pub async fn stop() {
         embassy_time::Timer::after_millis(5).await;
     }
     STOP.store(false, Ordering::Release);
+}
+
+/// Whether [`wait_for_game`] has something to do: a game that waits for its
+/// link partner goes on to there.
+pub fn interrupted() -> bool {
+    !GAME_VISIBLE.load(Ordering::Acquire) || ROM_REQUEST.signaled() || STOP.load(Ordering::Acquire)
 }
 
 pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {

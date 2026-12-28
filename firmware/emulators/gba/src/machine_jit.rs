@@ -540,8 +540,8 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
         bus.ticks += bus.bus_cycles(pc + 4, MemoryAccess::Seq, false);
         let registers = (&mut ctx.r[..15]).try_into().ok()?;
         bus.firmware_call(call as u8, registers);
-        bus.batch_break = false;
-        if bus.ticks >= ctx.budget {
+        bus.batch_break = bus.stall != 0;
+        if bus.batch_break || bus.ticks >= ctx.budget {
             sync_out(bus, ctx);
             return Some((pc + 2, true, false));
         }
@@ -673,6 +673,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> GameBoyAdvance<R, I> {
                     if target == IRQ_STUB_RETURN && !target_thumb && self.returns_natively(&jit.ctx) {
                         let (pc, thumb, irq) = self.return_from_irq(&mut jit.ctx);
                         if !irq
+                            && self.cpu.bus.stall == 0
                             && jit.ctx.cycles_left > 0
                             && let Some(next) = self.jit_block(&mut jit, key(pc, thumb))
                         {

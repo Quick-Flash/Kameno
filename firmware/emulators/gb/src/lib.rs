@@ -15,6 +15,7 @@ pub mod cartridge;
 pub mod core;
 pub mod cpu;
 pub mod lcd;
+pub mod link;
 pub mod machine;
 pub mod peripherals;
 #[cfg(test)]

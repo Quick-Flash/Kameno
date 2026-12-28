@@ -20,6 +20,7 @@ members = [
     "support/settings-macros",
     "emulators/gb",
     "emulators/gba",
+    "emulators/link",
     "emulators/nes",
     "emulators/snes",
     "emulators/pico8",

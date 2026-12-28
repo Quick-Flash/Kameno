@@ -42,6 +42,48 @@ fn copies_to_nowhere_only_take_time() {
     }
 }
 
+/// Timer interrupts taken in 200,000 cycles, half of them in one BIOS call.
+fn interrupts_in_a_long_call(linked: bool) -> u32 {
+    let mut rom = [0; 0x100 / 4];
+    rom[..2].copy_from_slice(&[
+        0xef0b_0000, // svc CpuSet
+        0xeaff_fffe, // b .
+    ]);
+    rom[0x20 / 4..][..6].copy_from_slice(&[
+        0xe3a0_0301, // mov r0, #0x04000000
+        0xe3a0_1008, // mov r1, #8
+        0xe280_2c02, // add r2, r0, #0x200
+        0xe1c2_10b2, // strh r1, [r2, #2]
+        0xe288_8001, // add r8, r8, #1
+        0xe12f_ff1e, // bx lr
+    ]);
+    let mut machine = GameBoyAdvance::new(rom, Boot::Cartridge).unwrap();
+    let bus = &mut machine.cpu.bus;
+    bus.write_32(0x0300_7ffc, GAMEPAK + 0x20);
+    bus.write_32(0x0400_0100, 0x00c0_0000 | (0x1_0000 - 1000));
+    bus.write_16(0x0400_0200, 8);
+    bus.write_16(0x0400_0208, 1);
+    machine.cpu.cpsr.set(0x5f);
+    machine.cpu.gpr[..3].copy_from_slice(&[0x0200_0000, 0x0200_0000, 0x0500_4000]);
+    machine.cpu.pc = GAMEPAK;
+    machine.cpu.reload_pipeline32();
+    machine.connect_link(linked.then_some(false));
+    machine.cpu.bus.serial.limit = u64::MAX;
+    let end = machine.cycles() + 200_000;
+    while machine.cycles() < end {
+        machine.run((end - machine.cycles()) as u32);
+        while machine.take_link_message().is_some() {}
+    }
+    assert_eq!(machine.cpu.bus.stall, 0);
+    machine.cpu.gpr[8]
+}
+
+#[test]
+fn a_linked_game_takes_interrupts_in_a_long_call() {
+    assert!((190..=200).contains(&interrupts_in_a_long_call(true)));
+    assert!(interrupts_in_a_long_call(false) < 120);
+}
+
 #[test]
 fn runs_unpack_to_both_kinds_of_memory() {
     let mut machine = GameBoyAdvance::new([0u32; 0xc0 / 4], Boot::Cartridge).unwrap();

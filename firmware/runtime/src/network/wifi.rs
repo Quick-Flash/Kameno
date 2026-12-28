@@ -489,5 +489,6 @@ async fn controller_task() {
 async fn upload_task() {
     // SAFETY: the future holds only Send data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    crate::network::upload::run().await;
+    // Large, and seldom in use: not in internal RAM.
+    alloc::boxed::Box::pin(crate::network::upload::run()).await;
 }

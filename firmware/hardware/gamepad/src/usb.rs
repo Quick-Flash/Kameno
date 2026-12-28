@@ -57,6 +57,22 @@ pub fn interfaces(config: &[u8], vendor: u16, product: u16) -> impl Iterator<Ite
     })
 }
 
+/// Class, subclass and protocol of the interface that frames link through.
+pub const LINK_CABLE: (u8, u8, u8) = (0xff, 0x4c, 1);
+
+/// The endpoints of another frame's link interface: to read, to write.
+pub fn link_cable(config: &[u8]) -> Option<(Endpoint, Endpoint)> {
+    let mut rest = config;
+    loop {
+        if let [_, 4, number, 0, _, class, subclass, protocol, ..] = *take(&mut rest)?
+            && (class, subclass, protocol) == LINK_CABLE
+        {
+            let found = endpoints(rest, number, Kind::Hid)?;
+            return Some((found.input, found.output?));
+        }
+    }
+}
+
 fn kind(class: u8, subclass: u8, protocol: u8, vendor: u16, product: u16) -> Option<Kind> {
     match (class, subclass, protocol) {
         (3, ..) if (vendor, product) == (0x057e, 0x2009) => Some(Kind::SwitchPro),
@@ -260,5 +276,19 @@ mod tests {
         assert_eq!(decode(Kind::XboxOne, &r).unwrap(), s);
         assert_eq!(decode(Kind::XboxOne, &[7, 0x20, 1, 2, 1, 0x5b]), None);
         assert_eq!(decode(Kind::Xbox360, &r[..5]), None);
+    }
+
+    #[test]
+    fn another_frame() {
+        let config = [
+            9, 2, 32, 0, 1, 1, 0, 0xc0, 50, // configuration
+            9, 4, 0, 0, 2, 0xff, 0x4c, 1, 0, // the link
+            7, 5, 0x81, 3, 64, 0, 1, // in
+            7, 5, 0x01, 3, 64, 0, 1, // out
+        ];
+        let (input, output) = link_cable(&config).unwrap();
+        assert_eq!((input.address, output.address, input.max_packet), (0x81, 1, 64));
+        assert_eq!(interfaces(&config, 0x1209, 1).count(), 0, "no controller");
+        assert_eq!(link_cable(&config[..27]), None);
     }
 }

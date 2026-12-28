@@ -31,8 +31,20 @@ pub struct Model<'a> {
     /// GBA games: the picture between the controls (smaller) instead of
     /// under them.
     pub gba_fit: Option<bool>,
+    /// The link cable to another frame, for games that have one.
+    pub link: Option<Link>,
     /// The control under the finger.
     pub pressed: Option<Target>,
+}
+
+/// The link cable's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Off,
+    /// The frame is on no Wi-Fi network.
+    NoNetwork,
+    Looking,
+    Linked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,9 +57,10 @@ pub enum Target {
     Volume,
     Palette(u8),
     GbaFit(bool),
+    Link(bool),
 }
 
-const ROW_H: i32 = 96;
+const ROW_H: i32 = 88;
 const RESUME: Rect = Rect::new(40, 500, 400, 72);
 const GAMES: Rect = Rect::new(460, 500, 252, 72);
 const HOME: Rect = Rect::new(732, 500, 252, 72);
@@ -62,7 +75,16 @@ fn slider(i: i32) -> Rect {
 }
 
 /// The third row's control.
-const CHOICE: Rect = Rect::new(500, 132 + 2 * ROW_H + 16, 460, ROW_H - 32);
+const CHOICE: Rect = choice(2);
+
+const fn choice(i: i32) -> Rect {
+    Rect::new(500, 132 + i * ROW_H + 14, 460, ROW_H - 28)
+}
+
+/// The link cable's row: the last.
+fn link_row(m: &Model<'_>) -> i32 {
+    if m.palette.is_some() || m.gba_fit.is_some() { 3 } else { 2 }
+}
 
 fn palette(i: usize) -> Rect {
     Rect::new(CHOICE.x + i as i32 * 118, CHOICE.y, 106, CHOICE.h)
@@ -70,6 +92,7 @@ fn palette(i: usize) -> Rect {
 
 fn targets(m: &Model<'_>) -> impl Iterator<Item = (Target, Rect)> + use<> {
     let (palettes, fit) = (m.palette.is_some(), m.gba_fit.is_some());
+    let link = m.link.map(|_| choice(link_row(m)));
     [
         (Target::Back, widgets::BACK),
         (Target::Resume, RESUME),
@@ -81,12 +104,13 @@ fn targets(m: &Model<'_>) -> impl Iterator<Item = (Target, Rect)> + use<> {
     .into_iter()
     .chain((0..PALETTES.len()).filter(move |_| palettes).map(|i| (Target::Palette(i as u8), palette(i))))
     .chain([false, true].into_iter().filter(move |_| fit).map(|on| (Target::GbaFit(on), widgets::segment(CHOICE, 2, i32::from(on)))))
+    .chain(link.into_iter().flat_map(|r| [false, true].map(|on| (Target::Link(on), widgets::segment(r, 2, i32::from(on))))))
 }
 
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::top_bar(c, "", "The game waits", m.pressed == Some(Target::Back));
     c.text_fit(&TITLE, 116, 62, 868, theme::TEXT, m.game);
-    let rows = if m.palette.is_some() || m.gba_fit.is_some() { 3 } else { 2 };
+    let rows = link_row(m) + i32::from(m.link.is_some());
     widgets::card(c, Rect::new(row(0).x, row(0).y, row(0).w, rows * ROW_H));
     for i in 1..rows {
         c.fill_rect(Rect::new(row(i).x + 24, row(i).y, row(i).w - 48, 1), theme::LINE);
@@ -116,6 +140,16 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     if let Some(fit) = m.gba_fit {
         widgets::setting_label(c, row(2), "Picture", "Under the controls, or between");
         widgets::segments(c, CHOICE, &["Large", "Fit"], usize::from(fit));
+    }
+    if let Some(link) = m.link {
+        let i = link_row(m);
+        widgets::setting_label(c, row(i), "Link cable", match link {
+            Link::Off => "To a game on another frame",
+            Link::NoNetwork => "Needs a USB cable or the same Wi-Fi",
+            Link::Looking => "Looking for the other frame...",
+            Link::Linked => "Linked to the other frame",
+        });
+        widgets::segments(c, choice(i), &["Off", "On"], usize::from(link != Link::Off));
     }
     for (r, t, label, kind) in [
         (RESUME, Target::Resume, "Resume", Kind::Primary),
@@ -157,7 +191,7 @@ pub fn slid(t: Target, x: i32) -> Option<u8> {
 mod tests {
     use super::*;
 
-    const PLAIN: Model<'static> = Model { game: "The Legend of Zelda", brightness: 70, volume: 25, palette: None, gba_fit: None, pressed: None };
+    const PLAIN: Model<'static> = Model { game: "The Legend of Zelda", brightness: 70, volume: 25, palette: None, gba_fit: None, link: None, pressed: None };
 
     #[test]
     fn snapshot() {
@@ -169,7 +203,8 @@ mod tests {
             crate::focus::reach::all(name, |c| draw(c, m));
         };
         save("options", &PLAIN);
-        save("options-gb", &Model { palette: Some(0), ..PLAIN });
+        save("options-gb", &Model { palette: Some(0), link: Some(Link::Looking), ..PLAIN });
+        save("options-gbc", &Model { link: Some(Link::Linked), ..PLAIN });
         save("options-gba", &Model { gba_fit: Some(false), volume: 0, ..PLAIN });
     }
 
@@ -181,6 +216,10 @@ mod tests {
         assert_eq!(target(&PLAIN, x, y), None, "not for this game");
         let gba = Model { gba_fit: Some(false), ..PLAIN };
         assert_eq!(target(&gba, CHOICE.right() - 20, y), Some(Target::GbaFit(true)));
+        for (m, i) in [(Model { link: Some(Link::Off), ..PLAIN }, 2), (Model { link: Some(Link::Off), ..gb }, 3)] {
+            let (x, y) = widgets::segment(choice(i), 2, 1).center();
+            assert_eq!(target(&m, x, y), Some(Target::Link(true)));
+        }
         let r = slider(0);
         assert_eq!(target(&PLAIN, r.x - 10, r.y + 5), Some(Target::Brightness));
         assert_eq!(slid(Target::Brightness, 0), Some(5), "never dark");

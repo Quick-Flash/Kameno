@@ -21,7 +21,8 @@ use embassy_sync::blocking_mutex::Mutex;
 use log::{info, warn};
 use crate::chime::EmulatorAudio;
 use platform::gfx::PsramBuf;
-use kameno_gb::core::{CgbState, Gb, GbInitError, Host};
+use kameno_gb::core::{CgbState, Gb, GbInitError, GbSerialRxRet, Host};
+use kameno_gb::link::Endpoint;
 
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 144;
@@ -153,6 +154,7 @@ struct P4Host {
     slot: usize,
     /// Cartridge RAM was written since the last check (save tracking).
     ram_written: bool,
+    link: Endpoint,
 }
 
 impl Host for P4Host {
@@ -177,6 +179,18 @@ impl Host for P4Host {
 
     fn draws_lines(&self) -> bool {
         true
+    }
+
+    fn serial_tx(&mut self, byte: u8) {
+        self.link.tx(byte);
+    }
+
+    fn serial_rx(&mut self, byte: &mut u8) -> GbSerialRxRet {
+        self.link.rx(byte)
+    }
+
+    fn serial_regs(&mut self, sb: u8, sc: u8) {
+        self.link.regs(sb, sc);
     }
 
     fn draw_line(&mut self, cgb: &CgbState, pixels: &[u8; 160], line: u8) {
@@ -331,6 +345,33 @@ impl Save {
     }
 }
 
+/// Run a frame spread over most of the time it lasts, so that the other
+/// frame's bytes are taken and answered within about 1 ms, not at the next
+/// frame. Waits while the partner is behind. Returns the time emulation took,
+/// microseconds.
+async fn run_linked_frame(gb: &mut Gb<P4Host>, start: u64) -> u32 {
+    /// Lines run at a time, of a frame's 154.
+    const LINES: u32 = 9;
+    /// Real time for them: a frame takes 15.3 ms, and the sound paces it.
+    const LINES_US: u64 = 850;
+    gb.flags.gb_frame = false;
+    let (mut due, mut busy) = (start, 0);
+    loop {
+        while !crate::games::link::GB.ready() && !crate::games::interrupted() {
+            embassy_time::Timer::after_micros(300).await;
+        }
+        let slice = platform::now_us();
+        let done = gb.run_lines(LINES);
+        busy += platform::now_us().wrapping_sub(slice) as u32;
+        if done {
+            return busy;
+        }
+        // Time lost waiting is not made up.
+        due = (due + LINES_US).max(slice);
+        embassy_time::Timer::at(embassy_time::Instant::from_micros(due)).await;
+    }
+}
+
 /// Why a ROM could not start.
 #[derive(Debug)]
 pub enum StartError {
@@ -347,7 +388,7 @@ pub async fn run(
 ) -> Result<(), StartError> {
     let rom_len = rom.as_slice().len();
     let ram = PsramBuf::new(CART_RAM).ok_or(StartError::NoMemory)?;
-    let host = P4Host { rom, ram, slot: SLOTS.writer_slot(), ram_written: false };
+    let host = P4Host { rom, ram, slot: SLOTS.writer_slot(), ram_written: false, link: Endpoint::on(&crate::games::link::GB) };
     // SAFETY: this is called only by the emulator task, which runs one
     // machine at a time. The previous machine was dropped before returning.
     let gb = Gb::init_in_place(unsafe { &mut *crate::session::slot::<Gb<P4Host>>() }, host);
@@ -407,8 +448,13 @@ pub async fn run(
         gb.direct.joypad = JOYPAD.load(Ordering::Relaxed) & !crate::games::controls::pressed();
         gb.host.slot = SLOTS.writer_slot();
         let start = platform::now_us();
-        gb.run_frame();
-        let frame_time_us = platform::now_us().wrapping_sub(start) as u32;
+        let frame_time_us = if crate::games::link::GB.connected() {
+            run_linked_frame(gb, start).await
+        } else {
+            gb.run_frame();
+            platform::now_us().wrapping_sub(start) as u32
+        };
+        crate::games::link::GB.frame();
         worst = worst.max(frame_time_us);
         #[cfg(feature = "bench")]
         if frame_time_us > 16_700 {

@@ -680,3 +680,33 @@ fn mbc1_cgb_dma_uses_selected_bank_in_each_rom_window() {
         assert_eq!(&gb.vram[..16], &[expected; 16]);
     }
 }
+
+#[test]
+fn a_frame_run_in_slices_equals_a_whole_one() {
+    // Counts in work RAM forever, with the timer's interrupt on.
+    let mut image = std::vec![0u8; 0x8000];
+    image[0x50] = 0xd9; // reti
+    image[0x100..0x111].copy_from_slice(&[
+        0x3e, 0x05, 0xe0, 0x07, 0x3e, 0x04, 0xe0, 0xff, 0xfb, // TAC = 5, IE = timer, EI
+        0x21, 0x00, 0xc0, 0x34, 0x2c, 0x18, 0xfc, 0x00, // inc (hl); inc l; jr
+    ]);
+    let machine = || {
+        let mut gb = Gb::new(TestRom::image(&image, 0x8000));
+        gb.reset();
+        gb
+    };
+    let (mut whole, mut sliced) = (machine(), machine());
+    for _ in 0..10 {
+        whole.run_frame();
+        sliced.flags.gb_frame = false;
+        let mut slices = 1;
+        while !sliced.run_lines(9) {
+            slices += 1;
+        }
+        assert!((15..=19).contains(&slices), "{slices}");
+        assert_eq!(whole.wram[..256], sliced.wram[..256]);
+        assert_eq!(whole.cpu_reg.pc, sliced.cpu_reg.pc);
+        assert_eq!((whole.io.timer.tima, whole.io.timer.div), (sliced.io.timer.tima, sliced.io.timer.div));
+    }
+    assert_ne!(whole.wram[0], 0);
+}

@@ -56,6 +56,7 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 self.last_timer_read = read;
                 value
             }
+            offset @ (0x120..=0x12a | 0x134) => self.serial.read(offset),
             0x130 => self.keyinput,
             0x132 => self.key_control,
             0x200 => self.enabled_irq,
@@ -181,6 +182,12 @@ impl<R: AsRef<[u32]>, I: Words<IWRAM_WORDS>> SystemBus<R, I> {
                 }
                 self.update_next_timer();
                 if self.next_timer < next_timer || self.dma_active != 0 {
+                    self.batch_break = true;
+                }
+            }
+            0x120..=0x12a | 0x134 => {
+                // A partner hears of a change at once.
+                if self.serial.write(offset, value, self.now()) || self.serial.needs_host() {
                     self.batch_break = true;
                 }
             }

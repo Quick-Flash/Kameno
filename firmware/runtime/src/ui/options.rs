@@ -24,6 +24,8 @@ pub struct Screen {
     preview: Option<u8>,
     /// The registry's update last drawn.
     seen: usize,
+    /// The link cable's state last drawn.
+    link: Option<options::Link>,
 }
 
 impl Screen {
@@ -55,10 +57,12 @@ impl Screen {
 
     pub async fn frame(&mut self, display: &mut Display, dirty: &mut bool) {
         let updates = crate::settings::storage::CACHE_UPDATE_COUNT.load(Acquire);
-        if !core::mem::take(dirty) && updates == self.seen {
+        let link = link();
+        if !core::mem::take(dirty) && updates == self.seen && link == self.link {
             return super::tick().await;
         }
         self.seen = updates;
+        self.link = link;
         let file = crate::games::running_file();
         let mut buf = [0u8; 64];
         let game = file.as_ref().map_or("Game", |f| library::title(f.as_str().as_bytes(), &mut buf));
@@ -76,9 +80,15 @@ impl Screen {
             volume: set(Target::Volume, cache.global_settings.volume),
             palette: (system == Some(GameSystem::GameBoy) && crate::games::gameboy::takes_palette()).then_some(cache.game_settings.gb_palette),
             gba_fit: (system == Some(GameSystem::Gba)).then_some(cache.hardware_settings.gba_fit == 1),
+            link: link(),
             pressed: self.press,
         })
     }
+}
+
+/// The link cable, for a game that can have one.
+fn link() -> Option<options::Link> {
+    matches!(crate::games::running_system(), Some(GameSystem::GameBoy | GameSystem::Gba)).then(crate::games::link::shown)
 }
 
 /// Carry out a tap, or a slider let go at `value`; returns the screen it
@@ -92,6 +102,10 @@ async fn apply(target: Target, value: Option<u8>) -> Option<Mode> {
         (Target::Volume, Some(value)) => update_and_queue_global_settings(|s| s.volume = value).await,
         (Target::Palette(i), _) => update_and_queue_game_settings(|s| s.gb_palette = i).await,
         (Target::GbaFit(on), _) => update_and_queue_hardware_settings(|s| s.gba_fit = u8::from(on)).await,
+        (Target::Link(on), _) => {
+            crate::games::link::set_wanted(on);
+            return None;
+        }
         (Target::Brightness | Target::Volume, None) => return None,
     };
     if result.is_err() {

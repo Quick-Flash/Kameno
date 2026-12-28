@@ -17,6 +17,7 @@ pub mod display;
 pub mod dma;
 pub mod executor;
 pub mod ffi;
+pub mod cable;
 pub mod gamepad;
 pub mod gfx;
 pub mod heap;

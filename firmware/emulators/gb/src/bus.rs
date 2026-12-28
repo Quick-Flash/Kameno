@@ -586,9 +586,17 @@ impl<H: Host> Gb<H> {
                     }
                     1 => {
                         self.io.serial.sb = val;
+                        self.host.serial_regs(val, self.io.serial.sc);
                     }
                     2 => {
+                        // Starting a master transfer begins it afresh, even
+                        // over one that waited for a partner's clock.
+                        let master = SERIAL_SC_TX_START | SERIAL_SC_CLOCK_SRC;
+                        if val & master == master {
+                            self.counter.serial_count = 0;
+                        }
                         self.io.serial.sc = val;
+                        self.host.serial_regs(self.io.serial.sb, val);
                     }
                     4 => {
                         let tac = self.io.timer.tac;

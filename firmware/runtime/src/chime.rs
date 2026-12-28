@@ -40,7 +40,8 @@ async fn chime(mut audio: Audio) {
 async fn play_chime(audio: &mut Audio, volume: u8) {
     let notes_hz = [523.25f32, 659.25, 783.99, 1046.5];
     let note_ms = 140u32;
-    let mut buf = [0i16; CHUNK];
+    // Not in the future: a task's is internal RAM that is never freed.
+    let mut buf = alloc::vec![0i16; CHUNK];
     let start = platform::now_us();
     for hz in notes_hz {
         let samples = RATE * note_ms / 1000;

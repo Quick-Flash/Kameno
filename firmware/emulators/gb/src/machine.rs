@@ -31,6 +31,32 @@ impl<H: Host> Gb<H> {
         }
         self.flush_quiet();
     }
+    /// Runs about `lines` lines of the frame, or to its end: true. Clear
+    /// `flags.gb_frame` before the first call of a frame.
+    pub fn run_lines(&mut self, lines: u32) -> bool {
+        let place = |gb: &Self| (gb.io.lcd.ly, gb.counter.lcd_off_count / LCD_LINE_CYCLES);
+        let (mut last, mut left) = (place(self), lines);
+        while !self.flags.gb_frame && left > 0 {
+            match self.step_stopped() {
+                Some(crate::system::Step::Stopped) => {
+                    self.flags.gb_frame = true;
+                    break;
+                }
+                Some(_) => {}
+                None => {
+                    self.step_cpu::<true>();
+                    if self.counter.stop_requested {
+                        self.finish_stop();
+                    }
+                }
+            }
+            let now = place(self);
+            left -= u32::from(now != last);
+            last = now;
+        }
+        self.flush_quiet();
+        self.flags.gb_frame
+    }
     pub fn colour_hash(&mut self) -> u8 {
         let mut x: u8 = 0;
         let mut i: u16;

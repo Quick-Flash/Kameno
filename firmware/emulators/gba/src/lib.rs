@@ -22,6 +22,7 @@ pub mod packed;
 mod ram;
 mod rtc;
 mod save;
+mod serial;
 mod timer;
 
 pub use machine::{
@@ -30,4 +31,5 @@ pub use machine::{
 };
 pub use ram::Words;
 pub use save::SaveType;
+pub use serial::Message as LinkMessage;
 pub use video::{FrameRenderer, RenderMode};

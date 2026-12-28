@@ -27,6 +27,7 @@ use hid_gamepad::{GamepadLayout, GamepadState};
 use log::{info, warn};
 
 use crate::board::EspError;
+use crate::cable;
 
 /// What is plugged into the port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,32 +130,55 @@ impl Drop for Player {
 }
 
 /// Run the USB port. Large: box it.
-pub async fn run() {
-    let Some(usb) = USB.lock(Cell::take) else { return };
-    let mut host = Driver::new(Usb::new_hs(usb));
-    limit_to_full_speed().await;
-    let devices = host.allocator();
-    let mut event = host.wait_for_device_event().await;
+pub async fn run() -> ! {
+    let Some(mut usb) = USB.lock(Cell::take) else { core::future::pending().await };
+    let mut buffers = cable::Buffers::new();
     loop {
-        info!("usb host: {:?}", event);
+        serve_port(usb.reborrow()).await;
+        cable::device(usb.reborrow(), &mut buffers).await;
+    }
+}
+
+/// Be the host, until it is time to be another frame's device.
+async fn serve_port(usb: USB_HS<'_>) {
+    let mut host = Driver::new(Usb::new_hs(usb));
+    if !cable::wanted() {
+        limit_to_full_speed().await;
+    }
+    let devices = host.allocator();
+    let mut event = None;
+    loop {
+        let now = match event.take() {
+            Some(event) => event,
+            None => match select(host.wait_for_device_event(), turn_over()).await {
+                Either::First(event) => event,
+                Either::Second(()) => return,
+            },
+        };
+        info!("usb host: {:?}", now);
         update(|p| p.unknown = None);
-        let DeviceEvent::Connected(speed) = event else {
-            event = host.wait_for_device_event().await;
-            continue;
-        };
-        event = match select(host.wait_for_device_event(), root(&devices, speed)).await {
-            Either::First(event) => event,
-            Either::Second(error) => {
-                warn!("usb host: device given up: {:?}", error);
-                host.wait_for_device_event().await
-            }
-        };
+        let DeviceEvent::Connected(speed) = now else { continue };
+        match select(host.wait_for_device_event(), root(&devices, speed)).await {
+            Either::First(next) => event = Some(next),
+            Either::Second(error) => warn!("usb host: device given up: {:?}", error),
+        }
+    }
+}
+
+/// Until a link is wanted, or for a [`cable::turn`] if it is already.
+async fn turn_over() {
+    if cable::wanted() {
+        Timer::after(cable::turn()).await;
+    }
+    while !cable::wanted() {
+        Timer::after_millis(200).await;
     }
 }
 
 /// Have the port, and so a hub on it, run at 12 Mbit/s. Controllers run at
 /// that; behind a hub at 480 Mbit/s they need split transactions, which the
-/// host driver doesn't have.
+/// host driver doesn't have. Not while looking for another frame, which is
+/// polled eight times as often at 480 Mbit/s.
 async fn limit_to_full_speed() {
     let register = |offset: usize| (USB_HS::PTR as usize + offset) as *mut u32;
     let (gusbcfg, gintsts, hcfg) = (register(0x0c), register(0x14), register(0x400));
@@ -367,6 +391,12 @@ async fn serve<'d, A: UsbHostAllocator<'d>>(devices: &A, device: Device, mut ep0
     let mut config = vec![0u8; usize::from(u16::from_le_bytes([header[2], header[3]])).min(DESCRIPTOR_MAX)];
     read(&mut ep0, setup(0x80, GET_DESCRIPTOR, 0x200, 0, config.len()), &mut config).await?;
     ep0.control_out(&setup(0, 9, u16::from(header[5]), 0, 0), &[]).await?;
+
+    if let Some((input, output)) = usb::link_cable(&config) {
+        drop((ep0, config));
+        let input = interrupt::<A, pipe::In>(devices, device, input)?;
+        return cable::host(input, interrupt::<A, pipe::Out>(devices, device, output)?).await;
+    }
 
     let mut found = None;
     for interface in usb::interfaces(&config, vendor, product) {
