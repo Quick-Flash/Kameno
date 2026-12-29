@@ -491,13 +491,21 @@ impl GameMargins {
     pub(super) const HEIGHT: i32 = 600;
 
     fn widgets(layout: Layout) -> &'static [(u16, Rect)] {
-        use frame_ui::screens::gamepad::{A, B, DIAMOND_AREA, X, Y};
+        use frame_ui::screens::gamepad::{A, B, DIAMOND_AREA, L2, R2, X, Y};
         const SNES: [(u16, Rect); 6] = {
             let [dpad, _, _, select, start, l, r] = ControlsOverlay::WIDGETS;
             // Six, with the four buttons as one.
             [dpad, ((A | B) as u16 | X | Y, DIAMOND_AREA), select, start, l, r]
         };
-        if layout == Layout::Snes { &SNES } else { &ControlsOverlay::WIDGETS }
+        const PS1: [(u16, Rect); 6] = {
+            let [dpad, diamond, select, start, (lm, lr), (rm, rr)] = SNES;
+            [dpad, diamond, select, start, (lm | L2, lr), (rm | R2, rr)]
+        };
+        match layout {
+            Layout::Snes => &SNES,
+            Layout::Ps1 => &PS1,
+            _ => &ControlsOverlay::WIDGETS,
+        }
     }
 
     pub(super) fn update(&mut self, show: Show, held: u16, layout: Layout) {

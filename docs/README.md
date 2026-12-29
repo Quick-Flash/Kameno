@@ -8,4 +8,5 @@
 - [Architecture](architecture.md) · [Protocol](protocol.md) · [Firmware updates](updates.md)
 - [Waveshare 7B pins and panel](hardware/waveshare7b.md) · [Board sources](hardware/reference/SOURCES.md) · [HAL support](hardware/esp-hal.md) · [Recovery](hardware/recovery.md)
 - [Emulators](emulators/README.md) · [ESP32-P4 tuning](performance/esp32p4.md) · [Math](performance/math.md) · [Recipe scanning](performance/recipe-scan.md)
+- [PS1 emulation plan](emulators/ps1.md)
 - [Open work and device checks](../ROADMAP.md)

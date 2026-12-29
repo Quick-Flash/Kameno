@@ -376,6 +376,14 @@ async fn handle(stream: &mut TcpStream) {
                 if ok { "stored" } else { "failed" }
             );
             let firmware = kind == Some(crate::storage::files::Kind::Firmware);
+            if kind == Some(crate::storage::files::Kind::Radio) {
+                if ok {
+                    respond(stream, "200 OK", "text/plain", b"updating the radio: Wi-Fi drops for about a minute").await;
+                } else {
+                    respond(stream, "422 Unprocessable Content", "text/plain", b"not stored: send the signed radio firmware (kameno-radio.bin)").await;
+                }
+                return;
+            }
             match (ok, firmware) {
                 (true, false) => respond(stream, "200 OK", "text/plain", b"stored").await,
                 (true, true) => respond(stream, "200 OK", "text/plain", b"installing").await,
@@ -662,12 +670,15 @@ pub fn size_limit(kind: Option<crate::storage::files::Kind>) -> usize {
     match kind {
         Some(crate::storage::files::Kind::Photo) => BODY_MAX,
         Some(crate::storage::files::Kind::Firmware) => platform::ota::update_capacity() as usize,
+        Some(crate::storage::files::Kind::Radio) => crate::update::RADIO_MAX as usize,
         Some(crate::storage::files::Kind::Music) => 64 * 1024 * 1024,
         Some(crate::storage::files::Kind::Video) => 2 * 1024 * 1024 * 1024 - 1,
         Some(crate::storage::files::Kind::Recipe) => frame_ui::screens::recipes::TEXT_MAX,
         Some(crate::storage::files::Kind::Playlist | crate::storage::files::Kind::Album) => 64 * 1024,
         // Read in one block (`library`).
         Some(crate::storage::files::Kind::Group) => 32 * 1024,
+        // A CD holds no more.
+        Some(crate::storage::files::Kind::Ps1Disc) => 850 * 1024 * 1024,
         Some(kind) => kind.game().map_or(0, |game| game.rom_limit() as usize),
         None => 0,
     }

@@ -14,6 +14,8 @@ pub(crate) mod jit_code;
 pub(crate) mod link;
 pub(crate) mod nes;
 pub(crate) mod pico8;
+#[cfg(feature = "ps1")]
+pub(crate) mod ps1;
 pub(crate) mod snes;
 
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -155,6 +157,10 @@ pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
 
 /// Act on an upload that is not a photo: start a ROM, or install firmware.
 pub async fn start_uploaded_rom(fs: &'static FatFs, name: &[u8], len: u32, kind: crate::storage::files::Kind) {
+    if kind == crate::storage::files::Kind::Radio {
+        crate::update::radio_staged();
+        return;
+    }
     if kind == crate::storage::files::Kind::Firmware {
         crate::update::install_staged().await;
         return;
@@ -310,9 +316,18 @@ pub fn running_system() -> Option<GameSystem> {
         Some(GameSystem::Pico8)
     } else if crate::games::snes::RUNNING.load(Ordering::Acquire) {
         Some(GameSystem::Snes)
+    } else if ps1_running() {
+        Some(GameSystem::Ps1)
     } else {
         None
     }
+}
+
+fn ps1_running() -> bool {
+    #[cfg(feature = "ps1")]
+    return ps1::RUNNING.load(Ordering::Acquire);
+    #[cfg(not(feature = "ps1"))]
+    false
 }
 
 /// The file last started, by its full name.
@@ -356,6 +371,10 @@ async fn emulator() {
     // SAFETY: this is the sole owner of emulator state. The driver and
     // framebuffer handles may move with the task.
     unsafe { embassy_executor::raw::release_boot_pin().await };
+    alloc::boxed::Box::pin(emulator_body()).await;
+}
+
+async fn emulator_body() {
     let mut audio = crate::chime::EmulatorAudio::new(crate::chime::take_audio().await);
     #[cfg(feature = "gba-probe")]
     {
@@ -400,7 +419,21 @@ async fn emulator() {
                 crate::games::gba::StartError::NoMemory => warn!("gba: not started: out of memory"),
                 crate::games::gba::StartError::InvalidRom(reason) => warn!("gba: cartridge rejected: {:?}", reason),
             }),
+            #[cfg(feature = "ps1")]
+            GameSystem::Ps1 => {
+                // Its translated code runs on the core that wrote it, and the
+                // other one draws: it stays on core 0 while it runs.
+                embassy_executor::raw::restore_boot_pin().await;
+                let result = apart!(crate::games::ps1::run(rom, &mut audio, show, save));
+                // SAFETY: as at the start of the task.
+                unsafe { embassy_executor::raw::release_boot_pin().await };
+                result.map_err(|e| warn!("ps1: not started: {:?}", e))
+            }
+            #[cfg(not(feature = "ps1"))]
+            GameSystem::Ps1 => Err(()),
         };
+        #[cfg(feature = "ps1")]
+        crate::games::ps1::PICTURES.release().await;
         crate::games::gba::PICTURES.release().await;
         crate::games::pico8::PICTURES.release().await;
         crate::games::snes::PICTURES.release().await;

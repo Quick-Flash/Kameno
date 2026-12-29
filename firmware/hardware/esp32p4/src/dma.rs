@@ -629,7 +629,7 @@ impl Drop for Channel0 {
 /// `crop` is the source columns to use, `(first, count)`: the DMA reads that
 /// block of each `src_size.0`-wide row.
 fn srm_start(
-    src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8, mirror: bool,
+    src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: (u32, u32), turns_cw: u8, mirror: bool,
 ) -> Option<SrmJob> {
     let (sw, sh) = src_size;
     let (cx, cw) = crop;
@@ -640,10 +640,11 @@ fn srm_start(
     if sw == 0 || sh == 0 || dw == 0 || dh == 0 || sw > 0x3fff || sh > 0x3fff || dw > 0x3fff || dh > 0x3fff {
         return None;
     }
-    if !(1..256 * 16).contains(&scale16) || src.len() < (sw * sh) as usize || dst.len() < (dw * dh) as usize {
+    let (sx, sy) = scale16;
+    if !(1..256 * 16).contains(&sx) || !(1..256 * 16).contains(&sy) || src.len() < (sw * sh) as usize || dst.len() < (dw * dh) as usize {
         return None;
     }
-    let (uw, uh) = (cw * scale16 / 16, sh * scale16 / 16);
+    let (uw, uh) = (cw * sx / 16, sh * sy / 16);
     let (ow, oh) = if turns_cw % 2 == 1 { (uh, uw) } else { (uw, uh) };
     // The PPA writes 2x2 blocks: an odd size or offset could spill a pixel
     // past the region. Output sizes are 13 bits.
@@ -708,10 +709,10 @@ fn srm_start(
         ppa.srm_fix_alpha().reset();
         ppa.rgb2gray().reset();
         ppa.srm_scal_rotate().write(|w| {
-            w.srm_scal_x_int().bits((scale16 >> 4) as u8);
-            w.srm_scal_x_frag().bits((scale16 & 15) as u8);
-            w.srm_scal_y_int().bits((scale16 >> 4) as u8);
-            w.srm_scal_y_frag().bits((scale16 & 15) as u8);
+            w.srm_scal_x_int().bits((sx >> 4) as u8);
+            w.srm_scal_x_frag().bits((sx & 15) as u8);
+            w.srm_scal_y_int().bits((sy >> 4) as u8);
+            w.srm_scal_y_frag().bits((sy & 15) as u8);
             w.srm_rotate_angle().bits(angle);
             w.srm_mirror_x().bit(mirror);
             w.srm_mirror_y().bit(false)
@@ -766,7 +767,7 @@ pub(crate) fn srm_scale(
     src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
     mirror: bool,
 ) -> bool {
-    let ok = srm_start(src, src_size, crop, dst, dst_size, x, y, scale16, turns_cw, mirror).is_some_and(SrmJob::wait_blocking);
+    let ok = srm_start(src, src_size, crop, dst, dst_size, x, y, (scale16, scale16), turns_cw, mirror).is_some_and(SrmJob::wait_blocking);
     count(if ok { SRM_OK } else { SRM_FAIL });
     ok
 }
@@ -776,12 +777,25 @@ pub(crate) async fn srm_scale_async(
     src: &[u16], src_size: (u32, u32), crop: (u32, u32), dst: &mut [u16], dst_size: (u32, u32), x: u32, y: u32, scale16: u32, turns_cw: u8,
     mirror: bool,
 ) -> bool {
-    let ok = match srm_start(src, src_size, crop, dst, dst_size, x, y, scale16, turns_cw, mirror) {
+    let ok = match srm_start(src, src_size, crop, dst, dst_size, x, y, (scale16, scale16), turns_cw, mirror) {
         Some(job) => job.wait().await,
         None => false,
     };
     count(if ok { SRM_OK } else { SRM_FAIL });
     ok
+}
+
+/// Scale a picture with non-square source pixels.
+pub(crate) async fn srm_stretch(
+    src: &crate::gfx::Image, dst: &mut [u16], dst_size: (u32, u32),
+    x: u32, y: u32, scale: (u32, u32),
+) -> bool {
+    let rows = &src.pixels()[..(src.pic_w * src.height) as usize];
+    let job = srm_start(rows, (src.pic_w, src.height), (0, src.width), dst, dst_size, x, y, scale, 2, false);
+    match job {
+        Some(job) => job.wait().await,
+        None => false,
+    }
 }
 
 /// Take the DMA and PPA peripherals; call once from `platform::init`.

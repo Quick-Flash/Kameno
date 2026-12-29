@@ -78,7 +78,8 @@ fn host(command: &str, extra: &[&str]) -> Result {
     }
     if !extra.contains(&"-p") {
         args.push("--workspace");
-        for package in ["kameno-p4", "kameno-rescue", "kameno-app", "platform-p4"] {
+        // kameno-ps1: GPL, needs clang, work in progress.
+        for package in ["kameno-p4", "kameno-rescue", "kameno-app", "platform-p4", "kameno-ps1"] {
             args.extend(["--exclude", package]);
         }
     }

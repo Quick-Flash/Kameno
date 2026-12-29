@@ -102,6 +102,15 @@ impl Upload {
     }
 }
 
+/// The one name a firmware file is staged under, whatever it was sent as.
+fn stored_name(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Firmware => Some(crate::update::IMAGE),
+        Kind::Radio => Some(crate::update::RADIO_IMAGE),
+        _ => None,
+    }
+}
+
 /// A file being uploaded: the owner writes it piece by piece, between its
 /// other work.
 pub struct Writing {
@@ -123,8 +132,12 @@ pub(super) async fn begin_upload(fs: &'static FatFs, name: [u8; UPLOAD_NAME_MAX]
     let text = core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("");
     let kind = Kind::of(text.as_bytes()).unwrap_or(Kind::Photo);
     // Firmware is checked as it is written and always staged under one name.
-    let image = (kind == Kind::Firmware).then(|| app_image::Verifier::new(platform::ota::update_capacity()));
-    let text = if image.is_some() { crate::update::IMAGE } else { text };
+    let image = match kind {
+        Kind::Firmware => Some(app_image::Verifier::new(platform::ota::update_capacity())),
+        Kind::Radio => Some(app_image::Verifier::new(crate::update::RADIO_MAX)),
+        _ => None,
+    };
+    let text = stored_name(kind).unwrap_or(text);
     // Albums, playlists and the carts that a PICO-8 game loads: other
     // kinds go to their folder.
     let folder = if matches!(kind, Kind::Photo | Kind::Video | Kind::Music | Kind::Pico8) && !recipe { folder } else { Folder::TOP };
@@ -189,19 +202,25 @@ impl Writing {
         use embedded_io_async::Write;
         let Self { name, name_len, folder, kind, recipe, size, .. } = *self;
         let (dir, image, mut ok) = (self.dir.take(), self.image.take(), self.ok);
-        let text = if image.is_some() { crate::update::IMAGE } else { core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or("") };
+        let text = stored_name(kind).unwrap_or_else(|| core::str::from_utf8(name.get(..name_len).unwrap_or(&[])).unwrap_or(""));
         if let Some(mut f) = self.file.take() {
             ok &= f.flush().await.is_ok();
         }
         if let (Some(image), false, true) = (image, aborted, ok) {
-            match image.finish(platform::ota::chip_revision(), &app_image::UPDATE_KEY) {
-                Ok(_) => {
-                    // The rescue app installs only what this marker announces.
+            let checked = if kind == Kind::Radio {
+                image.finish_radio(&app_image::UPDATE_KEY)
+            } else {
+                image.finish(platform::ota::chip_revision(), &app_image::UPDATE_KEY)
+            };
+            match checked {
+                // The rescue app installs only what this marker announces.
+                Ok(_) if kind == Kind::Firmware => {
                     ok = match dir.as_ref() {
                         Some(dir) => dir.create_file(crate::update::PENDING).await.is_ok(),
                         None => false,
                     };
                 }
+                Ok(_) => {}
                 Err(e) => {
                     log::warn!("update: rejected uploaded image: {:?}", e);
                     ok = false;

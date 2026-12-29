@@ -211,7 +211,7 @@ fn install(s: State) {
     s.status.set(format!("Sending build {}...", build.number));
     let ui = ui();
     std::thread::spawn(move || {
-        let result = upload_firmware(s, frame, &build.bytes).and_then(|()| {
+        let result = upload_firmware(s, frame, "kameno-update.bin", &build.bytes).and_then(|()| {
             ui.post(move || {
                 s.progress.set(None);
                 s.status.set("Installing. The frame restarts...".into());
@@ -233,11 +233,11 @@ fn install(s: State) {
 }
 
 /// Upload a signed build, showing progress; call on a worker thread.
-fn upload_firmware(s: State, frame: Frame, bytes: &[u8]) -> Result<(), String> {
+fn upload_firmware(s: State, frame: Frame, name: &str, bytes: &[u8]) -> Result<(), String> {
     let ui = ui();
     let total = bytes.len().max(1) as f64;
     let mut shown = 0.0;
-    let reply = http::upload(frame.http(), "", "kameno-update.bin", bytes, move |done| {
+    let reply = http::upload(frame.http(), "", name, bytes, move |done| {
         let part = done as f64 / total;
         if part >= shown + 0.02 || part >= 1.0 {
             shown = part;
@@ -260,17 +260,19 @@ fn install_file(s: State) {
                     None => return,
                 },
             };
-            if let Err(e) = firmware::check(&file.bytes) {
-                return s.status.set(format!("{}: {e}", file.name));
-            }
+            let info = match firmware::check(&file.bytes) {
+                Ok(info) => info,
+                Err(e) => return s.status.set(format!("{}: {e}", file.name)),
+            };
             s.sending.set(true);
             s.status.set(format!("Sending {}...", file.name));
             in_background(
-                move || upload_firmware(s, frame, &file.bytes),
+                move || upload_firmware(s, frame, info.send_as(), &file.bytes),
                 move |result| {
                     s.sending.set(false);
                     s.progress.set(None);
                     s.status.set(match result {
+                        Ok(()) if info.radio => "Updating the radio. Wi-Fi drops for about a minute; keep the frame on for three.".into(),
                         Ok(()) => "Installing. The frame restarts, and the app connects again by itself.".into(),
                         Err(e) => e,
                     });

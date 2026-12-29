@@ -67,6 +67,7 @@ impl Write for Buffer {
     }
 }
 
+#[unsafe(link_section = ".bss.psram")]
 static OUTPUT: Mutex<RefCell<Buffer>> = Mutex::new(RefCell::new(Buffer { bytes: [0; BUFFER], written: 0, sent: 0 }));
 
 struct P4Logger;

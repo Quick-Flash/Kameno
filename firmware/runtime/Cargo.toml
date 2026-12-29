@@ -22,6 +22,8 @@ jit-check = ["gba-jit"]
 sched-probe = []
 # Boot a local test ROM for serial performance tests.
 gba-probe = []
+# Work in progress: boot into a PS1 game (kameno-ps1, GPL-3.0-or-later).
+ps1 = ["dep:kameno-ps1", "frame-ui/ps1"]
 # Development: on the first boot with this build, stage the running image
 # through the upload path and install it with the rescue app (update.rs).
 update-selftest = []
@@ -49,6 +51,7 @@ platform = { package = "platform-p4", path = "../hardware/esp32p4" }
 hid-gamepad = { path = "../hardware/gamepad" }
 kameno-math = { path = "../support/math" }
 kameno-gba = { path = "../emulators/gba" }
+kameno-ps1 = { path = "../emulators/ps1", optional = true }
 kameno-pico8 = { path = "../emulators/pico8" }
 kameno-snes = { path = "../emulators/snes" }
 kameno-gb = { path = "../emulators/gb" }

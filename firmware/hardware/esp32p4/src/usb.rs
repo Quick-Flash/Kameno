@@ -87,6 +87,27 @@ pub async fn read(buf: &mut [u8]) -> usize {
     }
 }
 
+/// As [`read`], for a stream of megabytes: takes all that has arrived, and
+/// while nothing has, yields to other tasks instead of sleeping (the FIFO
+/// holds 64 bytes, which a sleep of [`POLL`] would limit to 256 KB/s).
+pub async fn read_bulk(buf: &mut [u8]) -> usize {
+    let mut guard = RX.lock().await;
+    let Some(Half(rx)) = guard.as_mut() else { return core::future::pending().await };
+    loop {
+        let mut n = 0;
+        while let Some(rest) = buf.get_mut(n..).filter(|rest| !rest.is_empty()) {
+            match fifo(|| rx.read_buffered(rest).unwrap_or(0)) {
+                0 => break,
+                got => n += got,
+            }
+        }
+        if n > 0 || buf.is_empty() {
+            return n;
+        }
+        embassy_futures::yield_now().await;
+    }
+}
+
 /// Send `data` to the host. Drops it if the host is not reading.
 pub async fn write_all(mut data: &[u8]) {
     if STALLED.load(Ordering::Relaxed) {

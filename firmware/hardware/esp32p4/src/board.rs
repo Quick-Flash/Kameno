@@ -494,6 +494,39 @@ impl FrameBuffer<'_> {
         }
     }
 
+    /// Centre a 4:3 console picture using separate PPA scales in sixteenths.
+    pub async fn blit_console(&mut self, image: &crate::gfx::Image, max_width: u32) -> bool {
+        if self.stride != usize::from(self.width) || image.width == 0 || image.height == 0 {
+            return false;
+        }
+        let (dw, dh) = (u32::from(self.width), u32::from(self.height));
+        let target = max_width.min(dw).min(dh * 4 / 3);
+        let mut sx = target * 16 / image.width;
+        let mut sy = target * 12 / image.height;
+        // The PPA writes complete 2×2 blocks.
+        while image.width * sx / 16 % 2 != 0 {
+            sx -= 1;
+        }
+        while image.height * sy / 16 % 2 != 0 {
+            sy -= 1;
+        }
+        let (w, h) = (image.width * sx / 16, image.height * sy / 16);
+        let (x, y) = (((dw - w) / 2) & !1, ((dh - h) / 2) & !1);
+        if crate::dma::srm_stretch(image, self.pixels, (dw, dh), x, y, (sx, sy)).await {
+            return true;
+        }
+        // The PPA can be busy. Match its 180-degree panel orientation.
+        let pixels = image.pixels();
+        for row in 0..h {
+            let src = (row * 16 / sy * image.pic_w) as usize;
+            let dest = ((dh - 1 - y - row) * dw + dw - x - w) as usize;
+            for (i, out) in self.pixels[dest..dest + w as usize].iter_mut().rev().enumerate() {
+                *out = pixels[src + i * 16 / sx as usize];
+            }
+        }
+        true
+    }
+
     /// Where `region` of `image` scaled by `scale` goes when drawn upright
     /// at `x, y`: `None` if it does not fit.
     fn turned_scaled(&self, image: &crate::gfx::Image, region: crate::gfx::Region, x: u32, y: u32, scale: f32) -> Option<(u32, u32)> {

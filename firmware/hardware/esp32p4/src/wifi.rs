@@ -54,6 +54,14 @@ const EVENT_STA_CONNECTED: u32 = 775;
 const EVENT_STA_DISCONNECTED: u32 = 776;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
+const REQ_OTA_ACTIVATE: u32 = 266;
+const REQ_OTA_BEGIN: u32 = 272;
+const REQ_OTA_WRITE: u32 = 273;
+const REQ_OTA_END: u32 = 274;
+const REQ_CUSTOM: u32 = 388;
+/// Our custom message telling new radio firmware to stay (`tools/radio`).
+const KEEP_MESSAGE: u64 = 0x4B4D_0001;
+const TRIAL: Duration = Duration::from_secs(120);
 /// A pump that takes longer is stuck on the link.
 const PUMP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the pump waits for something to move.
@@ -192,6 +200,8 @@ pub struct Wifi {
     events: VecDeque<LinkEvent>,
     /// Credentials `connect` asked for, applied by the pump.
     join: Option<(String, String)>,
+    /// New radio firmware not yet kept, and since when it has had a network.
+    trial: Option<Option<Instant>>,
     /// Interface the data frames use: station, or access point.
     data_if: u8,
     /// The station's MAC address.
@@ -224,6 +234,7 @@ impl Wifi {
                 response: None,
                 events: VecDeque::new(),
                 join: None,
+            trial: None,
                 data_if: IF_STA,
                 mac: [0; 6],
                 access_point: None,
@@ -278,16 +289,26 @@ impl Wifi {
     /// Reset the C6 and bring back what it was doing. The station reports
     /// `Disconnected` (its owner connects again); an access point comes back
     /// with the same name, address and sockets.
-    async fn recover(&mut self) {
+    ///
+    /// Without `reset`, the C6 is restarting itself into new firmware: only
+    /// connect. True if it came up that way, without a reset.
+    async fn recover(&mut self, reset: bool) -> bool {
+        let mut pulse = reset;
         loop {
-            log::warn!("wifi: resetting the C6");
+            if pulse {
+                log::warn!("wifi: resetting the C6");
+                // New firmware not yet kept gives way to the one before it.
+                if self.trial.take().is_some() {
+                    log::warn!("c6: the new firmware was not kept; the old one returns");
+                }
+            }
             IP.store(0, Ordering::Relaxed);
             net::link_down();
             self.serial.clear();
             self.response = None;
             self.join = None;
             let result = async {
-                self.link.restart().await.map_err(|_| FAIL)?;
+                self.link.restart(pulse).await.map_err(|_| FAIL)?;
                 self.start_radio().await?;
                 if let Some((ssid, password)) = self.access_point.clone() {
                     self.configure_access_point(&ssid, &password).await?;
@@ -302,6 +323,7 @@ impl Wifi {
                     Timer::after_secs(2).await;
                 }
             }
+            pulse = true;
         }
         self.errors = 0;
         if self.data_if == IF_AP {
@@ -309,6 +331,63 @@ impl Wifi {
             log::info!("wifi: access point back");
         }
         self.events.push_back(LinkEvent::Disconnected { reason: 0 });
+        !pulse
+    }
+
+    /// Write radio firmware (an ESP32-C6 ESP-Hosted image with Kameno's
+    /// one-start patch, `tools/radio`) and start it on trial: it stays once it
+    /// has been on a network for [`TRIAL`], else a reset brings the old back.
+    pub async fn update_radio(&mut self, image: &[u8]) {
+        if self.trial.is_some() {
+            // Writing now would erase the firmware to fall back to.
+            log::warn!("c6: the last update is still on trial; send this again later");
+            return;
+        }
+        log::info!("c6: sending {} bytes", image.len());
+        if let Err(e) = self.send_radio(image).await {
+            log::error!("c6: update failed: {e:?}; nothing changed");
+            return;
+        }
+        // Factory firmware restarts 5 s after the image, ESP-Hosted 2 s after
+        // being told to.
+        Timer::after_secs(8).await;
+        if self.recover(false).await {
+            self.trial = Some(None);
+            log::info!("c6: new firmware on trial");
+        } else {
+            log::error!("c6: the new firmware did not start");
+        }
+    }
+
+    async fn send_radio(&mut self, image: &[u8]) -> Result<(), EspError> {
+        self.call(REQ_OTA_BEGIN, &[]).await?;
+        for chunk in image.chunks(1400) {
+            let mut req = Vec::new();
+            pb::bytes(&mut req, 1, chunk);
+            self.call(REQ_OTA_WRITE, &req).await?;
+        }
+        self.call(REQ_OTA_END, &[]).await?;
+        // Factory firmware has no such request and restarts by itself.
+        let _ = self.call(REQ_OTA_ACTIVATE, &[]).await;
+        Ok(())
+    }
+
+    /// Keep firmware on trial once it has held a network for [`TRIAL`].
+    async fn judge_trial(&mut self) {
+        let Some(since) = self.trial else { return };
+        if IP.load(Ordering::Relaxed) == 0 {
+            self.trial = Some(None);
+        } else if since.is_none() {
+            self.trial = Some(Some(Instant::now()));
+        } else if since.is_some_and(|at| at.elapsed() >= TRIAL) {
+            self.trial = None;
+            let mut req = Vec::new();
+            pb::uint(&mut req, 1, KEEP_MESSAGE);
+            match self.call(REQ_CUSTOM, &req).await {
+                Ok(_) => log::info!("c6: new firmware kept"),
+                Err(e) => log::warn!("c6: could not keep it: {e:?}"),
+            }
+        }
     }
 
     /// MAC address of interface `iface` (0 station, 1 access point).
@@ -436,28 +515,29 @@ impl Wifi {
                 log::warn!("wifi: connect failed: {e:?}");
                 return Some(LinkEvent::Disconnected { reason: 0 });
             }
+            self.judge_trial().await;
             match embassy_time::with_timeout(PUMP_TIMEOUT, self.pump()).await {
                 Ok(Ok(())) => self.errors = 0,
                 Ok(Err(C6_RESTARTED)) => {
                     log::warn!("wifi: the C6 restarted");
-                    self.recover().await;
+                    self.recover(true).await;
                 }
                 Ok(Err(UNHEARD)) => {
                     log::warn!("wifi: the router stopped answering");
-                    self.recover().await;
+                    self.recover(true).await;
                 }
                 Ok(Err(e)) => {
                     self.errors += 1;
                     log::warn!("wifi: link error {e:?} ({} in a row)", self.errors);
                     if self.errors >= MAX_ERRORS {
-                        self.recover().await;
+                        self.recover(true).await;
                     } else {
                         Timer::after_millis(100).await;
                     }
                 }
                 Err(_) => {
                     log::warn!("wifi: link stuck");
-                    self.recover().await;
+                    self.recover(true).await;
                 }
             }
         }

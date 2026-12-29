@@ -11,6 +11,10 @@ target = "riscv32imafc-unknown-none-elf"
 # the normal prebuilt std.
 
 [env]
+# Run `.text` and `.rodata` from 250 MHz Hex PSRAM instead of 80 MHz QIO flash.
+ESP_HAL_CONFIG_CODE_IN_PSRAM = "true"
+# 512 KB L2 cache (matches our 512 KB ESP32-P4 bootloader); leaves 184 KB HP SRAM + 60 KB DRAM2.
+ESP_HAL_CONFIG_L2_CACHE_SIZE = "512KB"
 # Put the emulator hot paths in RAM: see main/rwtext_hook.x.
 ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
 # Core 0's stack is what the statics leave over, and it uses up to 19 KB:

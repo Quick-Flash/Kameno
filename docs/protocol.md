@@ -18,6 +18,11 @@ serves Hello, telemetry, settings (schema, get/set, instances, defaults,
 sync, reset), subscriptions, and SD file list, create-directory, rename and
 delete requests.
 
+Over USB, a `FileUploadReq` with offset 0 and no data opens a bare upload:
+after the `FileUploadResp`, the host sends the file's `total` bytes as they are,
+and a second `FileUploadResp` reports whether it was stored.
+`tools/protocol/ps1_upload.py` sends PS1 games this way.
+
 ## Wire format
 
 Transport over USB and TCP uses one frame per COBS block, zero delimiter.

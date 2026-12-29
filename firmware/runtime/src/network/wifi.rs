@@ -263,6 +263,10 @@ pub fn spawn(spawner: Spawner) {
 async fn wifi_task() {
     // SAFETY: the future holds only Send driver handles and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
+    alloc::boxed::Box::pin(wifi_task_body()).await;
+}
+
+async fn wifi_task_body() {
     set_status(format_args!("Wi-Fi: starting C6 link..."));
     let start = platform::now_us();
     let mut wifi = match Wifi::init().await {
@@ -349,7 +353,9 @@ async fn station(wifi: &mut Wifi, spawner: Spawner, started: &mut Started, ssid:
     }
     let mut give_up = Some(Instant::now() + JOIN_TIMEOUT);
     loop {
-        match wifi.next_event(give_up.unwrap_or(Instant::MAX)).await {
+        radio_update(wifi).await;
+        let tick = Instant::now() + Duration::from_secs(1);
+        match wifi.next_event(give_up.map_or(tick, |end| end.min(tick))).await {
             Some(LinkEvent::GotIp(ip)) => {
                 info!("Wi-Fi: connected to {} as {}.{}.{}.{}", ssid, ip[0], ip[1], ip[2], ip[3]);
                 give_up = None;
@@ -372,6 +378,7 @@ async fn station(wifi: &mut Wifi, spawner: Spawner, started: &mut Started, ssid:
                 let _ = wifi.connect(ssid, pass);
             }
             Some(LinkEvent::Connected) => {}
+            None if give_up.is_none_or(|end| Instant::now() < end) => {}
             None => {
                 // Wrong password, or the network is out of reach.
                 warn!("Wi-Fi: no address from {} in {} s; access point meanwhile", ssid, JOIN_TIMEOUT.as_secs());
@@ -425,6 +432,7 @@ async fn access_point(wifi: &mut Wifi, spawner: Spawner, started: &mut Started, 
                 let _ = wifi.connect(ssid, pass);
             }
         }
+        radio_update(wifi).await;
         match wifi.next_event(Instant::now() + Duration::from_millis(250)).await {
             Some(LinkEvent::Connected) => {
                 if let Some(item) = trying.take() {
@@ -455,6 +463,19 @@ async fn access_point(wifi: &mut Wifi, spawner: Spawner, started: &mut Started, 
     ACCESS_POINT.store(false, Relaxed);
     wifi.become_station().await?;
     Ok(joined)
+}
+
+/// Install radio firmware that was sent to the frame.
+async fn radio_update(wifi: &mut Wifi) {
+    if let Some(image) = crate::update::take_radio().await {
+        // Let the reply to the upload leave first.
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            let _ = wifi.next_event(end).await;
+        }
+        set_status(format_args!("Updating the Wi-Fi radio: about a minute..."));
+        wifi.update_radio(&image).await;
+    }
 }
 
 /// Look for the networks around ([`AROUND`]).

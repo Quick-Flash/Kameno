@@ -97,7 +97,12 @@ fn sign(input: &str, output: &str) -> Result<(), String> {
     let header = app_image::Header::parse(file.first_chunk().ok_or("short")?).map_err(|e| format!("{e:?}"))?;
     let mut check = app_image::Verifier::new(u32::MAX);
     check.update(&file);
-    check.finish(header.min_rev, &app_image::UPDATE_KEY).map_err(|e| format!("self-check failed: {e:?}"))?;
+    if header.chip_id == app_image::CHIP_ID_ESP32C6 {
+        check.finish_radio(&app_image::UPDATE_KEY)
+    } else {
+        check.finish(header.min_rev, &app_image::UPDATE_KEY)
+    }
+    .map_err(|e| format!("self-check failed: {e:?}"))?;
     std::fs::write(output, &file).map_err(|e| format!("{output}: {e}"))?;
     println!("signed {output} ({} bytes)", file.len());
     Ok(())

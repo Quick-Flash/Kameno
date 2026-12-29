@@ -24,6 +24,7 @@ members = [
     "emulators/nes",
     "emulators/snes",
     "emulators/pico8",
+    "emulators/ps1",
     "../shared/protocol",
     "../shared/settings-model",
     "../shared/beacon",

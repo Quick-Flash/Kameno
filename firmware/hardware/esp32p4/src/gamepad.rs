@@ -28,6 +28,7 @@ use log::{info, warn};
 
 use crate::board::EspError;
 use crate::cable;
+use crate::usb_hs;
 
 /// What is plugged into the port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,9 +134,14 @@ impl Drop for Player {
 pub async fn run() -> ! {
     let Some(mut usb) = USB.lock(Cell::take) else { core::future::pending().await };
     let mut buffers = cable::Buffers::new();
+    let mut hs_buffers = usb_hs::Buffers::new();
     loop {
         serve_port(usb.reborrow()).await;
-        cable::device(usb.reborrow(), &mut buffers).await;
+        if cable::wanted() {
+            cable::device(usb.reborrow(), &mut buffers).await;
+        } else {
+            usb_hs::device(usb.reborrow(), &mut hs_buffers).await;
+        }
     }
 }
 
@@ -165,13 +171,13 @@ async fn serve_port(usb: USB_HS<'_>) {
     }
 }
 
-/// Until a link is wanted, or for a [`cable::turn`] if it is already.
+/// Until a link is wanted, or for a brief idle turn before checking for a
+/// PC host on the high-speed USB-A CDC-ACM device interface.
 async fn turn_over() {
     if cable::wanted() {
         Timer::after(cable::turn()).await;
-    }
-    while !cable::wanted() {
-        Timer::after_millis(200).await;
+    } else {
+        Timer::after_millis(1500).await;
     }
 }
 

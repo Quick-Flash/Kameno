@@ -42,14 +42,11 @@ unsafe impl Sync for Region {}
 #[unsafe(link_section = ".dram2_uninit")]
 static REGION: Region = Region(UnsafeCell::new(MaybeUninit::uninit()));
 
-/// How much RAM the hot code of an emulator can have. What a game's code leaves is for its data.
-const CODE_BYTES: usize = SNES_CODE_BYTES + SA1_CODE_BYTES;
-const SNES_CODE_BYTES: usize = 125 * 1024;
-/// The second processor of some cartridges. For the others, video memory is there.
-const SA1_CODE_BYTES: usize = 66 * 1024;
-const _: () = assert!(size_of::<VramWords>() <= SA1_CODE_BYTES);
+/// How much internal RAM is reserved for PS1 initialized C statics (reloaded on each launch).
+/// With `CODE_IN_PSRAM` + 512 KB L2 cache, emulator code runs directly from 250 MHz PSRAM.
+const CODE_BYTES: usize = 4 * 1024;
 
-/// Where that code runs: main/overlay.x links it for this address.
+/// Where PS1 initialized statics live: main/overlay.x links `.overlay.ps1` for this address.
 #[repr(C, align(64))]
 struct Code(UnsafeCell<[u8; CODE_BYTES]>);
 
@@ -59,38 +56,23 @@ unsafe impl Sync for Code {}
 #[unsafe(export_name = "kameno_overlay_area")]
 static CODE: Code = Code(UnsafeCell::new([0; CODE_BYTES]));
 
-unsafe extern "C" {
-    static kameno_overlay_gb: u8;
-    static kameno_overlay_gb_end: u8;
-    static kameno_overlay_nes: u8;
-    static kameno_overlay_nes_end: u8;
-    static kameno_overlay_gba: u8;
-    static kameno_overlay_gba_end: u8;
-    static kameno_overlay_snes: u8;
-    static kameno_overlay_snes_end: u8;
-    static kameno_overlay_sa1: u8;
-    static kameno_overlay_sa1_end: u8;
-}
-
-/// Gets the hot code of a system's emulator into internal RAM. Without this, it must not run.
+/// Reloads per-game initialized statics (PS1 C `.data`). Other emulators run
+/// directly from 250 MHz PSRAM cached by the 512 KB L2 cache.
 ///
 /// # Safety
 /// The caller is the emulator task, and has no machine.
 pub unsafe fn load_code(system: GameSystem) {
-    // The linker script puts each code between its two symbols, in flash.
-    let (start, end) = match system {
-        GameSystem::GameBoy => (&raw const kameno_overlay_gb, &raw const kameno_overlay_gb_end),
-        GameSystem::Nes => (&raw const kameno_overlay_nes, &raw const kameno_overlay_nes_end),
-        GameSystem::Gba => (&raw const kameno_overlay_gba, &raw const kameno_overlay_gba_end),
-        GameSystem::Snes => (&raw const kameno_overlay_snes, &raw const kameno_overlay_snes_end),
-        GameSystem::Pico8 => return,
-    };
-    // SAFETY: per the caller, nothing runs from there.
-    unsafe { load_at(0, start, end) };
-    if system == GameSystem::Snes {
-        // SAFETY: as above.
-        unsafe { load_at(SNES_CODE_BYTES, &raw const kameno_overlay_sa1, &raw const kameno_overlay_sa1_end) };
+    #[cfg(feature = "ps1")]
+    if system == GameSystem::Ps1 {
+        unsafe extern "C" {
+            static kameno_overlay_ps1: u8;
+            static kameno_overlay_ps1_end: u8;
+        }
+        // SAFETY: per the caller, no PS1 machine runs.
+        unsafe { load_at(0, &raw const kameno_overlay_ps1, &raw const kameno_overlay_ps1_end) };
     }
+    #[cfg(not(feature = "ps1"))]
+    let _ = system;
 }
 
 /// Copies code that is in flash from `start` to `end`.
@@ -119,22 +101,15 @@ impl FastPainter {
     /// # Safety
     /// As for [`slot`], with the code of the SNES loaded; this must be dropped before another machine is
     /// placed or the code of another emulator is loaded. With `move_vram`, the cartridge has no SA-1.
-    pub unsafe fn new(mut painter: Box<Painter>, move_vram: bool) -> Self {
-        // SAFETY: per the caller, nothing else uses the two places. The video memory is inside `CODE`, aligned
-        // to 64 bytes and initialized, and `drop` takes it away from the heap's box again. The painter is
-        // moved: its old memory is given back without dropping it.
+    pub unsafe fn new(painter: Box<Painter>, _move_vram: bool) -> Self {
+        // SAFETY: per the caller, nothing else uses the session region. The painter is
+        // moved into internal SRAM; its VRAM stays in PSRAM cached by the 512 KB L2 cache.
         unsafe {
-            let vram = CODE.0.get().cast::<u8>().add(SNES_CODE_BYTES).cast::<VramWords>();
-            let slow = move_vram.then(|| {
-                // It can have had code.
-                vram.write_bytes(0, 1);
-                painter.move_vram(Box::from_raw(vram))
-            });
             let place = slot::<Painter>().cast::<Painter>();
             let old = Box::into_raw(painter);
             place.copy_from_nonoverlapping(old, 1);
             drop(Box::from_raw(old.cast::<MaybeUninit<Painter>>()));
-            Self { painter: &mut *place, slow }
+            Self { painter: &mut *place, slow: None }
         }
     }
 }

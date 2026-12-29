@@ -14,6 +14,15 @@ pub struct Info {
     pub min_rev: u16,
     pub max_rev: u16,
     pub image_len: u32,
+    /// Firmware for the frame's Wi-Fi radio, not Kameno itself.
+    pub radio: bool,
+}
+
+impl Info {
+    /// The name the frame expects the file under.
+    pub fn send_as(&self) -> &'static str {
+        if self.radio { app_image::RADIO_FILE } else { "kameno-update.bin" }
+    }
 }
 
 impl Info {
@@ -30,13 +39,19 @@ pub fn check(bytes: &[u8]) -> Result<Info, String> {
         .and_then(|h| Header::parse(h).map_err(|_| "not a Kameno firmware file"))?;
     let mut verifier = Verifier::new(u32::MAX);
     verifier.update(bytes);
-    let checked = verifier.finish(header.min_rev, &UPDATE_KEY).map_err(|e| match e {
+    let radio = header.chip_id == app_image::CHIP_ID_ESP32C6;
+    let checked = if radio {
+        verifier.finish_radio(&UPDATE_KEY)
+    } else {
+        verifier.finish(header.min_rev, &UPDATE_KEY)
+    }
+    .map_err(|e| match e {
         app_image::Error::Unsigned => "this image is not signed: send kameno-update.bin".to_string(),
         app_image::Error::BadSignature => "signed with another key than this app's frames use".to_string(),
         app_image::Error::Digest => "the file is damaged (checksum mismatch)".to_string(),
         other => format!("not a Kameno firmware file ({other:?})"),
     })?;
-    Ok(Info { min_rev: checked.header.min_rev, max_rev: checked.header.max_rev, image_len: checked.image_len })
+    Ok(Info { min_rev: checked.header.min_rev, max_rev: checked.header.max_rev, image_len: checked.image_len, radio })
 }
 
 #[cfg(test)]

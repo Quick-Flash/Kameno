@@ -26,6 +26,9 @@ pub const R: u16 = 1 << 8;
 /// The other two buttons of the SNES.
 pub const X: u16 = 1 << 10;
 pub const Y: u16 = 1 << 11;
+/// The second shoulder buttons of the PS1.
+pub const L2: u16 = 1 << 12;
+pub const R2: u16 = 1 << 13;
 
 /// The buttons that a system has beside the D-pad, Select and Start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,9 @@ pub enum Layout {
     Gba,
     /// A, B, X, Y, L and R.
     Snes,
+    /// The PS1: its four symbols, where the SNES has A, B, X and Y, and two
+    /// shoulder buttons on each side.
+    Ps1,
 }
 
 /// Width of each margin reserved for controls.
@@ -55,6 +61,9 @@ pub const MENU: [Rect; 2] = [Rect::new(16, 20, 160, 116), HIDE];
 const SHOULDER_L: (i32, i32) = (94, 180);
 const SHOULDER_R: (i32, i32) = (930, 180);
 const SHOULDER_RADIUS: i32 = 34;
+/// The PS1's two on each side, the second ones outside.
+const PS1_SHOULDERS: [(u16, (i32, i32), &str); 4] =
+    [(L2, (50, 180), "L2"), (L, (138, 180), "L1"), (R, (886, 180), "R1"), (R2, (974, 180), "R2")];
 /// The SNES's four buttons, as on its own controller: A right, B below, X above and Y left.
 const DIAMOND: (i32, i32) = (928, 374);
 const DIAMOND_STEP: i32 = 58;
@@ -109,9 +118,11 @@ pub fn pressed_with(
     layout: Layout,
 ) -> u16 {
     touches.into_iter().fold(0u16, |bits, (x, y)| {
-        let on_diamond = if layout == Layout::Snes { diamond_at(x, y) } else { None };
+        let on_diamond = if matches!(layout, Layout::Snes | Layout::Ps1) { diamond_at(x, y) } else { None };
         let mut next = bits | on_diamond.unwrap_or_else(|| u16::from(at(x, y)));
-        if layout != Layout::Two {
+        if layout == Layout::Ps1 {
+            next = PS1_SHOULDERS.iter().filter(|(_, at, _)| shoulder_at(x, y, *at)).fold(next, |held, (bit, ..)| held | bit);
+        } else if layout != Layout::Two {
             if shoulder_at(x, y, SHOULDER_L) {
                 next |= L;
             }
@@ -211,7 +222,11 @@ pub fn draw_with(c: &mut Canvas<'_>, show: Show, held: u16, layout: Layout) {
     if !visible {
         return;
     }
-    if layout != Layout::Two {
+    if layout == Layout::Ps1 {
+        for (bit, at, label) in PS1_SHOULDERS {
+            shoulder(c, at, label, held & bit != 0);
+        }
+    } else if layout != Layout::Two {
         shoulder(c, SHOULDER_L, "L", held & L != 0);
         shoulder(c, SHOULDER_R, "R", held & R != 0);
     }
@@ -298,6 +313,11 @@ pub fn draw_with(c: &mut Canvas<'_>, show: Show, held: u16, layout: Layout) {
         for (bit, at, label) in DIAMOND_BUTTONS {
             button(c, at, DIAMOND_R, label, held & bit != 0);
         }
+    } else if layout == Layout::Ps1 {
+        for (bit, at, _) in DIAMOND_BUTTONS {
+            button(c, at, DIAMOND_R, "", held & bit != 0);
+            symbol(c, at, bit, if held & bit != 0 { theme::ON_ACCENT } else { theme::TEXT });
+        }
     } else {
         // A and B: big round buttons, set diagonally.
         button(c, BTN_A, BTN_R, "A", held & u16::from(A) != 0);
@@ -305,6 +325,36 @@ pub fn draw_with(c: &mut Canvas<'_>, show: Show, held: u16, layout: Layout) {
     }
     pill(c, SELECT_R, "Select", held & u16::from(SELECT) != 0);
     pill(c, START_R, "Start", held & u16::from(START) != 0);
+}
+
+/// The PS1's mark on the button that the SNES calls `bit`: circle, cross,
+/// triangle or square.
+fn symbol(c: &mut Canvas<'_>, (x, y): (i32, i32), bit: u16, color: crate::Color) {
+    const S: i32 = 12;
+    let (fx, fy, s) = (x as f32, y as f32, S as f32);
+    if bit == u16::from(A) {
+        c.ring(x, y, S + 1, 3, color);
+    } else if bit == u16::from(B) {
+        // Two bars across each other, each as two triangles.
+        for side in [-1.0, 1.0] {
+            let (from, to) = ((fx - s, fy - s * side), (fx + s, fy + s * side));
+            let w = 2.2 * side;
+            c.triangle([(from.0 - 1.1, from.1 + w / 2.0), (from.0 + 1.1, from.1 - w / 2.0), (to.0 + 1.1, to.1 - w / 2.0)], color);
+            c.triangle([(from.0 - 1.1, from.1 + w / 2.0), (to.0 + 1.1, to.1 - w / 2.0), (to.0 - 1.1, to.1 + w / 2.0)], color);
+        }
+    } else if bit == X {
+        let corners = [(fx, fy - s - 3.0), (fx + s + 2.0, fy + s - 1.0), (fx - s - 2.0, fy + s - 1.0)];
+        let middle = (fx, fy + 2.0);
+        // Three sides, each a band from the outline towards the middle.
+        for i in 0..3 {
+            let (a, b) = (corners[i], corners[(i + 1) % 3]);
+            let inner = |p: (f32, f32)| (p.0 + (middle.0 - p.0) * 0.28, p.1 + (middle.1 - p.1) * 0.28);
+            c.triangle([a, b, inner(b)], color);
+            c.triangle([a, inner(b), inner(a)], color);
+        }
+    } else {
+        c.round_outline(Rect::new(x - S, y - S, 2 * S, 2 * S), 2, 3, color);
+    }
 }
 
 fn button(c: &mut Canvas<'_>, (x, y): (i32, i32), radius: i32, label: &str, on: bool) {
@@ -467,6 +517,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ps1_shoulders_and_buttons() {
+        let at = |x, y| pressed_with([(x, y)], Layout::Ps1);
+        for (bit, (x, y), _) in PS1_SHOULDERS {
+            assert_eq!(at(x, y), bit);
+        }
+        for (bit, (x, y), _) in DIAMOND_BUTTONS {
+            assert_eq!(at(x, y), bit);
+        }
+        let mut px = [0u16; 1024 * 600];
+        draw_with(&mut Canvas::new(&mut px, 1024, 600), Show::Controls, X, Layout::Ps1);
+        crate::snapshot::save("gamepad-ps1", &px, 1024, 600);
     }
 
     #[test]

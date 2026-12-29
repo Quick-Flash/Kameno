@@ -36,6 +36,10 @@ const SLOTS: usize = 8192;
 const TOP: usize = 40;
 
 fn frames() -> u32 {
+    #[cfg(feature = "ps1")]
+    if crate::games::ps1::FRAMES.load(Relaxed) > 0 {
+        return crate::games::ps1::FRAMES.load(Relaxed);
+    }
     crate::games::gameboy::FRAMES
         .load(Relaxed)
         .max(crate::games::nes::FRAMES.load(Relaxed))

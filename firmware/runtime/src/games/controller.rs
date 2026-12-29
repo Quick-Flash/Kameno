@@ -76,6 +76,8 @@ pub async fn run() {
             buttons.store(held | u16::from(x) << map::X | u16::from(y) << map::Y, Ordering::Relaxed);
         }
         SECOND.store(second, Ordering::Relaxed);
+        #[cfg(feature = "ps1")]
+        ps1_pad(gamepad::pads()[0]);
         let any = held.iter().fold(0, |any, held| any | held);
         let before = CONTROLS.swap(any, Ordering::Relaxed);
         PRESSED.fetch_or(any & !before, Ordering::Relaxed);
@@ -89,6 +91,32 @@ pub async fn run() {
         }
         was_menu = menu;
     }
+}
+
+/// The first controller as a PS1 pad.
+#[cfg(feature = "ps1")]
+fn ps1_pad(pad: Option<(Pad, hid_gamepad::GamepadState)>) {
+    use crate::games::ps1::{PAD, STICKS};
+    use hid_gamepad::usb::Kind;
+    let Some((pad, state)) = pad else {
+        PAD.store(0, Ordering::Relaxed);
+        STICKS.store(0, Ordering::Relaxed);
+        return;
+    };
+    // The console sees sticks once one has moved; from then on only the D-pad
+    // presses directions.
+    let moved = state.axes.iter().any(|axis| axis.unsigned_abs() > 16_000);
+    let analog = moved || STICKS.load(Ordering::Relaxed) != 0;
+    if analog {
+        STICKS.store(u32::from_le_bytes(state.axes.map(|axis| ((axis >> 8) + 128) as u8)), Ordering::Relaxed);
+    }
+    let buttons = if analog { hid_gamepad::GamepadState { axes: [0; 4], ..state } } else { state };
+    // L2 and R2 are buttons 7 and 8 on the pads known; the sticks' own differ.
+    let [l3, r3] = if matches!(pad.kind, Kind::SwitchPro | Kind::Xbox360 | Kind::XboxOne) { [13, 14] } else { [11, 12] };
+    let [x, y] = pad.x_and_y();
+    let extra = [(x, map::X), (y, map::Y), (7, 12), (8, 13), (l3, 14), (r3, 15)];
+    let held = extra.iter().fold(buttons.controls(&map(pad)) & !(1 << MENU), |held, &(button, bit)| held | u16::from(state.button(button)) << bit);
+    PAD.store(u32::from(held), Ordering::Relaxed);
 }
 
 /// The controls held, as the NES has them for its first player.

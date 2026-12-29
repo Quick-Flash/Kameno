@@ -34,6 +34,7 @@ impl SaveName {
                 Self::from_stem(if png { rom.get(..rom.len() - 4).unwrap_or(rom) } else { rom }, b".sav")
             }
             GameSystem::Nes | GameSystem::GameBoy => Self::for_rom(rom),
+            GameSystem::Ps1 => Self::with_suffix(rom, b".ps1.sav"),
         }
     }
 
@@ -161,7 +162,7 @@ async fn write_plain_save(dir: &SaveDir<'_>, name: &str, data: &[u8]) -> bool {
 }
 
 fn is_recoverable_save(name: &str) -> bool {
-    name.ends_with(".gba.sav") || name.ends_with(".gba.rtc")
+    name.ends_with(".gba.sav") || name.ends_with(".gba.rtc") || name.ends_with(".ps1.sav")
 }
 
 struct SiblingSaveName {
@@ -212,7 +213,7 @@ async fn remove_save_if_present(dir: &SaveDir<'_>, name: &str) -> bool {
 }
 
 fn recovery_names(name: &str) -> Option<(SiblingSaveName, SiblingSaveName)> {
-    let (temp_ext, backup_ext) = if name.ends_with(".gba.sav") {
+    let (temp_ext, backup_ext) = if name.ends_with(".gba.sav") || name.ends_with(".ps1.sav") {
         (b".tmp" as &[u8], b".bak" as &[u8])
     } else if name.ends_with(".gba.rtc") {
         (b".rtm" as &[u8], b".rbk" as &[u8])

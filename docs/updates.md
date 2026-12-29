@@ -28,3 +28,22 @@ signature, not Secure Boot (which would burn eFuses).
 Run signing commands from `firmware/`. Preserve signature domain
 `supren-p4 update v1` for compatibility with installed frames.
 See [factory recovery](hardware/recovery.md).
+
+## Wi-Fi radio (ESP32-C6)
+
+The radio has its own firmware. Send a signed `kameno-radio.bin` like any
+update: the app's button for installing a file (phone or PC), the upload page,
+or `curl --data-binary @kameno-radio.bin
+'http://<frame>/upload?name=kameno-radio.bin'`. It is stored as
+`/UPDATE/RADIO.BIN` on the SD card, not in the frame's flash, and Kameno writes
+it to the radio. Wi-Fi drops for about a minute.
+
+New radio firmware is on trial: Kameno tells it to stay after two minutes on a
+network. Switching the frame off before then, or a stalled link, brings the old
+firmware back; send the file again. An image that dies before it can fall back
+needs the radio flashed by wire (header H4 inside the frame), so sign only
+images built with `tools/radio/build.sh` and tried on a frame.
+
+Factory radio firmware (reports 0.0.0) stops transmitting after a few
+megabytes of upload. The radio file is about 1.2 MB; send it soon after
+switching the frame on.

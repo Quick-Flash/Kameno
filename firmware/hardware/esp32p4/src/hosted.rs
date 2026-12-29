@@ -156,19 +156,23 @@ impl Link {
             tx: Box::new(Aligned([0; MAX_PACKET])),
             reset,
         };
-        let boot = link.restart().await?;
+        let boot = link.restart(true).await?;
         Ok((link, boot))
     }
 
     /// Reset the C6 and bring the link up again (it doesn't reset with the
     /// P4); returns what it reported at boot.
-    pub async fn restart(&mut self) -> Result<Boot, MmcError> {
-        // CHIP_PU pulse.
-        self.reset.set_high();
-        Timer::after_millis(10).await;
-        self.reset.set_low();
-        Timer::after_millis(10).await;
-        self.reset.set_high();
+    ///
+    /// Without `reset`, the chip has just restarted itself: only connect.
+    pub async fn restart(&mut self, reset: bool) -> Result<Boot, MmcError> {
+        if reset {
+            // CHIP_PU pulse.
+            self.reset.set_high();
+            Timer::after_millis(10).await;
+            self.reset.set_low();
+            Timer::after_millis(10).await;
+            self.reset.set_high();
+        }
         Timer::after_millis(1500).await;
 
         self.rx_bytes = 0;

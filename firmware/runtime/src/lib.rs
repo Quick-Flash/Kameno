@@ -56,6 +56,8 @@ pub fn core_entry(core: u32) -> ! {
         EXECUTOR1.init(Executor::new_for_core(1)).run(|_spawner| {
             // Pinned to core 1: a long poll on core 0 must not hide itself
             // by starving its own profiler.
+            #[cfg(feature = "ps1")]
+            task_stats::spawn(_spawner, "ps1_draw", games::ps1::draw().unwrap());
             #[cfg(feature = "pc-profile")]
             task_stats::spawn(_spawner, "pc_profile", diagnostics::pc_profile::run().unwrap());
         })
@@ -97,6 +99,7 @@ async fn boot(spawner: Spawner) {
         games::spawn(spawner);
         chime::spawn(spawner);
         task_stats::spawn(spawner, "protocol_task", protocol_task().unwrap());
+        task_stats::spawn(spawner, "protocol_usb_hs_task", protocol_usb_hs_task().unwrap());
         task_stats::spawn(spawner, "usb_host", usb_host_task().unwrap());
         task_stats::spawn(spawner, "controller", controller_task().unwrap());
         network::wifi::spawn(spawner);
@@ -135,14 +138,21 @@ async fn controller_task() {
 async fn protocol_task() {
     // SAFETY: the future holds only Send data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    protocol::run_usb().await;
+    alloc::boxed::Box::pin(protocol::run_usb()).await;
+}
+
+#[embassy_executor::task]
+async fn protocol_usb_hs_task() {
+    // SAFETY: the future holds only Send data.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    alloc::boxed::Box::pin(protocol::run_usb_hs()).await;
 }
 
 #[embassy_executor::task]
 async fn protocol_tcp_task() {
     // SAFETY: the future holds only Send data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
-    protocol::run_tcp().await;
+    alloc::boxed::Box::pin(protocol::run_tcp()).await;
 }
 
 /// Start the TCP protocol listener (once Wi-Fi has an address).

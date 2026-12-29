@@ -10,6 +10,10 @@ pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32
     let name = path.as_str().ok_or(ErrorCode::PathTooLong)?;
     let mut kept = OPEN_VIDEO.lock().await;
     let video = Kind::of(name.as_bytes()) == Some(Kind::Video);
+    // A PS1 disc image is read the same way, block by block as the game asks.
+    let disc = name.trim_start_matches('/').starts_with("ROMS/")
+        && [".bin", ".img"].iter().any(|end| name.len() > 4 && name.as_bytes().get(name.len() - 4..).is_some_and(|e| e.eq_ignore_ascii_case(end.as_bytes())));
+    let video = video || (cfg!(feature = "ps1") && disc);
     let open = if video { kept.take().filter(|open| open.path.as_str() == Some(name)) } else { None };
     let (mut file, total, at) = match open {
         Some(open) => (open.file, open.total, open.at),

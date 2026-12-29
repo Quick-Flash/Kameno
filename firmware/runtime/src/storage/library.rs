@@ -86,6 +86,11 @@ pub fn tab_for(system: GameSystem) -> Tab {
         GameSystem::Gba => Tab::Gba,
         GameSystem::Pico8 => Tab::Pico8,
         GameSystem::Snes => Tab::Snes,
+        #[cfg(feature = "ps1")]
+        GameSystem::Ps1 => Tab::Ps1,
+        // No sheet is listed without the feature.
+        #[cfg(not(feature = "ps1"))]
+        GameSystem::Ps1 => Tab::Snes,
     }
 }
 

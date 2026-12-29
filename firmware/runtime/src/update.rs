@@ -10,6 +10,9 @@
 //! slot and boots it. Once the new Kameno mounts the card it removes the
 //! staged image ([`after_boot`]), which is how it reports a good boot.
 
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use embassy_time::{Duration, Timer};
 use log::{info, warn};
 
@@ -20,10 +23,49 @@ use crate::storage::card::FatFs;
 pub const DIR: &str = "UPDATE";
 pub const IMAGE: &str = "KAMENO.BIN";
 pub const PENDING: &str = "PENDING";
+/// Radio firmware, sent as `kameno-radio.bin`; Kameno's Wi-Fi task installs it.
+pub const RADIO_IMAGE: &str = "RADIO.BIN";
+/// No more than the radio's flash slot.
+pub const RADIO_MAX: u32 = 2 * 1024 * 1024;
+static RADIO_STAGED: AtomicBool = AtomicBool::new(false);
 const DONE: &str = "DONE";
 const FAILED: &str = "FAILED";
 /// Marks that the `update-selftest` build already staged itself once.
 const SELFTEST: &str = "SELFTEST";
+
+/// A verified radio firmware file is on the card.
+pub fn radio_staged() {
+    RADIO_STAGED.store(true, Ordering::Release);
+}
+
+/// The staged radio image, once after each upload, checked again as read
+/// back from the card.
+pub async fn take_radio() -> Option<Vec<u8>> {
+    if !RADIO_STAGED.swap(false, Ordering::AcqRel) {
+        return None;
+    }
+    let path = crate::storage::files::Path::join(&[DIR, "", RADIO_IMAGE])?;
+    let mut file = Vec::new();
+    let (size, _) = crate::storage::files::read_part(&path, 0, &mut []).await.ok()?;
+    if size > RADIO_MAX || file.try_reserve_exact(size as usize).is_err() {
+        warn!("update: no room for the radio image ({size} bytes)");
+        return None;
+    }
+    file.resize(size as usize, 0);
+    let (_, read) = crate::storage::files::read_part(&path, 0, &mut file).await.ok()?;
+    let mut check = app_image::Verifier::new(RADIO_MAX);
+    check.update(file.get(..read)?);
+    match check.finish_radio(&app_image::UPDATE_KEY) {
+        Ok(checked) => {
+            file.truncate(checked.image_len as usize);
+            Some(file)
+        }
+        Err(e) => {
+            warn!("update: the staged radio image is bad: {e:?}");
+            None
+        }
+    }
+}
 
 /// Called once the card is mounted: finish a completed install.
 pub async fn after_boot(fs: &'static FatFs) {

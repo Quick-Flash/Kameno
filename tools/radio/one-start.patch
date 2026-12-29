@@ -1,0 +1,80 @@
+diff --git a/slave/main/esp_hosted_coprocessor.c b/slave/main/esp_hosted_coprocessor.c
+index 850f7f9..b0c107b 100644
+--- a/slave/main/esp_hosted_coprocessor.c
++++ b/slave/main/esp_hosted_coprocessor.c
+@@ -11,6 +11,10 @@
+ #include "sys/queue.h"
+ #include "soc/soc.h"
+ #include "nvs_flash.h"
++#include "nvs.h"
++#include "esp_ota_ops.h"
++#include "esp_app_desc.h"
++#include "esp_hosted_peer_data.h"
+ #include "sdkconfig.h"
+ #include <unistd.h>
+ #include <inttypes.h>
+@@ -1327,11 +1331,56 @@ esp_err_t esp_hosted_coprocessor_init(void)
+ }
+ 
+ #ifdef CONFIG_ESP_HOSTED_COPROCESSOR_APP_MAIN
++/* Kameno: a new image gets one start, unless the host keeps it. The frame
++ * cannot flash this chip by wire without being opened: an image that cannot
++ * talk to the host must give way to the one before it by itself. */
++#define KAMENO_KEEP_MSG 0x4B4D0001
++
++static bool kameno_kept(void)
++{
++	uint8_t sha[32];
++	size_t len = sizeof(sha);
++	nvs_handle_t nvs;
++	if (nvs_open("kameno", NVS_READONLY, &nvs) != ESP_OK)
++		return false;
++	bool kept = nvs_get_blob(nvs, "kept", sha, &len) == ESP_OK && len == sizeof(sha)
++		&& !memcmp(sha, esp_app_get_description()->app_elf_sha256, sizeof(sha));
++	nvs_close(nvs);
++	return kept;
++}
++
++/* Start the image before this one next time. */
++static void kameno_point_back(void)
++{
++	const esp_partition_t *before = esp_ota_get_next_update_partition(NULL);
++	if (!before || before == esp_ota_get_running_partition())
++		before = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, NULL);
++	if (before)
++		ESP_ERROR_CHECK_WITHOUT_ABORT(esp_ota_set_boot_partition(before));
++}
++
++static void kameno_keep(uint32_t id, const uint8_t *data, size_t len, void *context)
++{
++	nvs_handle_t nvs;
++	if (esp_ota_set_boot_partition(esp_ota_get_running_partition()) != ESP_OK
++			|| nvs_open("kameno", NVS_READWRITE, &nvs) != ESP_OK)
++		return;
++	if (nvs_set_blob(nvs, "kept", esp_app_get_description()->app_elf_sha256, 32) == ESP_OK)
++		nvs_commit(nvs);
++	nvs_close(nvs);
++	/* The answer the host waits for. */
++	esp_hosted_send_custom_data(KAMENO_KEEP_MSG, data, len);
++}
++
+ void app_main(void)
+ {
+ 	/* Initialize NVS */
+ 	esp_err_t ret = nvs_flash_init();
+ 
++	/* Before anything that can fail. */
++	if (ret != ESP_OK || !kameno_kept())
++		kameno_point_back();
++
+ 	if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
+ 	    ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+ 		ESP_ERROR_CHECK(nvs_flash_erase());
+@@ -1340,6 +1389,7 @@ void app_main(void)
+ 	ESP_ERROR_CHECK( ret );
+ 
+ 	esp_hosted_coprocessor_init();
++	ESP_ERROR_CHECK_WITHOUT_ABORT(esp_hosted_register_custom_callback(KAMENO_KEEP_MSG, kameno_keep, NULL));
+ 
+ #ifdef CONFIG_ESP_HOSTED_NETWORK_SPLIT_ENABLED
+ #ifdef ESP_HOSTED_COPROCESSOR_EXAMPLE_HTTP_CLIENT

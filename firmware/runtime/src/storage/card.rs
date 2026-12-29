@@ -23,7 +23,9 @@ pub type FatFs = embedded_fatfs::FileSystem<
     embedded_fatfs::LossyOemCpConverter,
 >;
 
+#[unsafe(link_section = ".bss.psram")]
 static SD_STREAM: StaticCell<SdStream> = StaticCell::new();
+#[unsafe(link_section = ".bss.psram")]
 static FILESYSTEM: StaticCell<FatFs> = StaticCell::new();
 
 
@@ -78,6 +80,10 @@ pub fn spawn(spawner: Spawner) {
 
 #[embassy_executor::task]
 async fn card_task() {
+    alloc::boxed::Box::pin(card_task_body()).await;
+}
+
+async fn card_task_body() {
     set_summary(format_args!("SD: looking for a card..."));
     let mut card = match SdCard::slot() {
         Ok(slot) => slot,

@@ -27,13 +27,34 @@ def main():
         programs, sections = struct.unpack_from("<II", elf, 28)
         program_size, program_count, section_size, section_count, names = struct.unpack_from("<5H", elf, 42)
         names_at = struct.unpack_from("<I", elf, sections + names * section_size + 16)[0]
+        previous = None
         for at in range(sections, sections + section_count * section_size, section_size):
-            name, _, _, _, offset, size = struct.unpack_from("<6I", elf, at)
+            name, _, _, address, offset, size = struct.unpack_from("<6I", elf, at)
+            if elf.startswith((b".rodata\0", b".text\0", b".psram.data\0", b".ps1.text\0"), names_at + name):
+                # `code_in_psram` requires every copied segment's length to be a multiple of 4;
+                # compressed RISC-V instructions can leave `.text` 2-byte aligned before `.psram.data`.
+                if elf.startswith(b".text\0", names_at + name) and size % 4 != 0:
+                    size = (size + 3) & ~3
+                    file.seek(at + 20)
+                    file.write(struct.pack("<I", size))
+                previous = (at, address, offset, size)
             if not elf.startswith(b".overlay.", names_at + name) or size == 0:
                 continue
             for program in range(programs, programs + program_count * program_size, program_size):
                 kind, start, _, physical, length = struct.unpack_from("<5I", elf, program)
                 if kind == 1 and start <= offset < start + length:
+                    # Include flash alignment padding in the preceding section.
+                    # espflash otherwise emits a third mapped segment.
+                    if previous is not None:
+                        header, addr, pos, count = previous
+                        if start <= pos < start + length:
+                            gap = physical + offset - start - addr - count
+                            if gap:
+                                if not 0 < gap < 64 or pos + count + gap > offset:
+                                    sys.exit(f"overlay-ld: unexpected flash gap ({gap})")
+                                file.seek(header + 20)
+                                file.write(struct.pack("<I", count + gap))
+                        previous = None
                     file.seek(at + 12)
                     file.write(struct.pack("<I", physical + offset - start))
                     break

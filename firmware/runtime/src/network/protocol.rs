@@ -149,6 +149,7 @@ use platform::usb::cdc_init;
 /// Where replies go.
 enum Out<'a> {
     Usb,
+    UsbHs,
     Tcp(&'a mut TcpStream),
 }
 
@@ -156,6 +157,7 @@ impl Out<'_> {
     async fn write_all(&mut self, bytes: &[u8]) {
         match self {
             Out::Usb => platform::usb::write_all(bytes).await,
+            Out::UsbHs => platform::usb_hs::write_all(bytes).await,
             Out::Tcp(stream) => {
                 // A failed send means the client went away; its reader
                 // notices and drops the connection.
@@ -290,6 +292,32 @@ async fn receive_upload(state: &mut Option<PendingUpload>, payload: &[u8]) -> Re
     if done.file.finish().await { Ok(()) } else { Err(ErrorCode::StorageFailed) }
 }
 
+/// The rest of a USB upload that was opened with no data: the file's bytes
+/// as they are. Frames of 256 bytes would take an hour for a CD image.
+async fn receive_bare(high_speed: bool, state: &mut Option<PendingUpload>) -> Result<(), ErrorCode> {
+    let Some(mut pending) = state.take() else { return Err(ErrorCode::OffsetMismatch) };
+    while pending.next < pending.total {
+        let spare = pending.file.spare();
+        let want = spare.len().min((pending.total - pending.next) as usize);
+        let dst = spare.get_mut(..want).unwrap_or(&mut []);
+        let read = async {
+            if high_speed {
+                platform::usb_hs::read_bulk(dst).await
+            } else {
+                platform::usb::read_bulk(dst).await
+            }
+        };
+        let Ok(n) = embassy_time::with_timeout(UPLOAD_IDLE, read).await else {
+            warn!("protocol: upload abandoned after {} of {} bytes", pending.next, pending.total);
+            pending.file.abort().await;
+            return Err(ErrorCode::OffsetMismatch);
+        };
+        pending.file.commit(n).await;
+        pending.next += n as u32;
+    }
+    if pending.file.finish().await { Ok(()) } else { Err(ErrorCode::StorageFailed) }
+}
+
 /// Start the `/ROMS` file whose long name is `name`, or show the photo or
 /// video at that path in `/PHOTOS`.
 async fn start_rom(name: &[u8]) -> Result<(), ()> {
@@ -325,7 +353,13 @@ async fn expire_upload(state: &mut Option<PendingUpload>) {
 async fn handle(link: &mut Out<'_>, session: &mut Session, msg_type: u8, seq: u8, payload: &[u8]) {
     if msg_type == MessageType::FileUploadReq as u8 {
         let result = receive_upload(&mut session.upload, payload).await;
+        let opened = result.is_ok();
         file_status(link, MessageType::FileUploadResp, seq, result).await;
+        // The host waits for that answer before it sends bare bytes.
+        if opened && matches!(link, Out::Usb | Out::UsbHs) && session.upload.as_ref().is_some_and(|p| p.next == 0) {
+            let result = receive_bare(matches!(link, Out::UsbHs), &mut session.upload).await;
+            file_status(link, MessageType::FileUploadResp, seq, result).await;
+        }
         return;
     }
     if msg_type == MessageType::FileReadReq as u8 {
@@ -634,6 +668,19 @@ pub async fn run_usb() {
         match select(platform::usb::read(&mut buf), Timer::after(EVENT_TICK)).await {
             Either::First(n) => feed(&mut decoder, &mut Out::Usb, &mut session, buf.get(..n).unwrap_or(&[])).await,
             Either::Second(()) => session.tick(&mut Out::Usb).await,
+        }
+    }
+}
+
+/// Serve the protocol over the high-speed USB-A CDC-ACM device port.
+pub async fn run_usb_hs() {
+    let mut decoder = CobsDecoder::new();
+    let mut session = Session::new();
+    let mut buf = [0u8; 512];
+    loop {
+        match select(platform::usb_hs::read(&mut buf), Timer::after(EVENT_TICK)).await {
+            Either::First(n) => feed(&mut decoder, &mut Out::UsbHs, &mut session, buf.get(..n).unwrap_or(&[])).await,
+            Either::Second(()) => session.tick(&mut Out::UsbHs).await,
         }
     }
 }

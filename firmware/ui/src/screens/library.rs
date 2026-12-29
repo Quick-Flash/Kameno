@@ -18,9 +18,21 @@ pub enum Tab {
     Gba,
     Pico8,
     Snes,
+    #[cfg(feature = "ps1")]
+    Ps1,
 }
 
+#[cfg(not(feature = "ps1"))]
 pub const TABS: [Tab; 5] = [Tab::Nes, Tab::GameBoy, Tab::Gba, Tab::Pico8, Tab::Snes];
+#[cfg(feature = "ps1")]
+pub const TABS: [Tab; 6] = [
+    Tab::Nes,
+    Tab::GameBoy,
+    Tab::Gba,
+    Tab::Pico8,
+    Tab::Snes,
+    Tab::Ps1,
+];
 
 impl Tab {
     pub fn name(self) -> &'static str {
@@ -30,6 +42,8 @@ impl Tab {
             Tab::Gba => "GBA",
             Tab::Pico8 => "PICO-8",
             Tab::Snes => "SNES",
+            #[cfg(feature = "ps1")]
+            Tab::Ps1 => "PS1",
         }
     }
 
@@ -41,6 +55,8 @@ impl Tab {
             Tab::Gba => ("GBA", rgb(46, 116, 156)),
             Tab::Pico8 => ("P8", rgb(206, 24, 84)),
             Tab::Snes => ("SNES", rgb(92, 92, 150)),
+            #[cfg(feature = "ps1")]
+            Tab::Ps1 => ("PS1", rgb(96, 98, 108)),
         }
     }
 }
@@ -176,6 +192,8 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
             List::Console(Tab::Gba) => "Send .gba files with the Kameno app.",
             List::Console(Tab::Pico8) => "Send .p8.png carts with the Kameno app.",
             List::Console(Tab::Snes) => "Send .sfc or .smc files with the Kameno app.",
+            #[cfg(feature = "ps1")]
+            List::Console(Tab::Ps1) => "Put a game's .cue and .bin files in ROMS on the card.",
         };
         c.text_centered(&BODY, GRID, theme::MUTED, note);
     }
@@ -387,7 +405,7 @@ mod tests {
             list: List::All,
             groups: &["Co-op", "Mario", "Platformers", "Puzzle", "Role-playing"],
             all: 137,
-            counts: [21, 34, 38, 41, 3],
+            counts: core::array::from_fn(|i| [21, 34, 38, 41, 3].get(i).copied().unwrap_or(2)),
             row: 0,
             systems: &[Tab::Nes, Tab::GameBoy, Tab::Gba, Tab::Pico8],
             names,
@@ -414,6 +432,8 @@ mod tests {
         shot("library-empty", &Model { list: List::Console(Tab::GameBoy), groups: &[], total: 0, running: None, can_resume: false, ..model(&[]) });
     }
 
+    // Rows are counted for the five tabs without `ps1`.
+    #[cfg(not(feature = "ps1"))]
     #[test]
     fn drags() {
         let start = tile(3).center();
@@ -426,6 +446,8 @@ mod tests {
         assert_eq!(dragged(137, 5, (8, 0), RESUME.center(), -94), None);
     }
 
+    // Rows are counted for the five tabs without `ps1`.
+    #[cfg(not(feature = "ps1"))]
     #[test]
     fn taps() {
         let m = model(&NAMES);

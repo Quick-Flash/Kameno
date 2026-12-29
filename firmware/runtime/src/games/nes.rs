@@ -153,6 +153,7 @@ struct LineRing([UnsafeCell<LineSlot>; RING]);
 // `LINE_TAIL..LINE_HEAD`, and read only by the worker while inside it; the
 // indices are published with Release and read with Acquire.
 unsafe impl Sync for LineRing {}
+#[unsafe(link_section = ".bss.psram")]
 static LINES: LineRing = LineRing(
     [const { UnsafeCell::new(LineSlot { y: 0, is_job: false, mask: 0, job: MaybeUninit::uninit(), pixels: [0; WIDTH as usize] }) }; RING],
 );

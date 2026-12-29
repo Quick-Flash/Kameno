@@ -33,6 +33,7 @@ fn layout(system: Option<GameSystem>) -> Layout {
     match system {
         Some(GameSystem::Gba) => Layout::Gba,
         Some(GameSystem::Snes) => Layout::Snes,
+        Some(GameSystem::Ps1) => Layout::Ps1,
         _ => Layout::Two,
     }
 }
@@ -139,7 +140,86 @@ impl Screen {
         crate::games::controls::update(touches, layout);
     }
 
+    /// The newest PS1 picture, as large as fits between the buttons.
+    #[cfg(feature = "ps1")]
+    async fn ps1_frame(&mut self, display: &mut Display) {
+        use crate::games::ps1::{PICTURES, size};
+        let (width, height) = size();
+        let overlay = (
+            self.show(),
+            crate::games::controls::held(),
+            width << 16 | height,
+        );
+        let generation = PICTURES.generation().unwrap_or_default();
+        let key = (Some(GameSystem::Ps1), generation, overlay);
+        if self.last_draw.is_none_or(|(prev, _, _)| prev != Some(GameSystem::Ps1)) {
+            self.buffers.fill((0, (Show::Nothing, 0, 0)));
+            self.pictures = (0, 0);
+        }
+        if self.last_draw == Some(key) {
+            Timer::after(Duration::from_millis(2)).await;
+            return;
+        }
+        {
+            let mut fb = display.back_buffer();
+            let address = fb.as_mut_ptr() as usize;
+            let cached = self.buffers.iter().position(|(ptr, _)| *ptr == address);
+            let margins_dirty = cached.is_none_or(|i| self.buffers[i].1 != overlay);
+            if margins_dirty {
+                let previous_overlay = cached.map(|i| self.buffers[i].1);
+                // Only clear the whole framebuffer when the PS1 picture resolution changes,
+                // or clear the outer side bars (outside the 800x600 picture) when controls change.
+                if previous_overlay.is_none_or(|prev| prev.2 != overlay.2) {
+                    fb.fill(0);
+                } else {
+                    fb.fill_rect(0, 0, 112, HEIGHT, 0);
+                    fb.fill_rect(WIDTH - 112, 0, 112, HEIGHT, 0);
+                }
+                if let Some(i) =
+                    cached.or_else(|| self.buffers.iter().position(|(ptr, _)| *ptr == 0))
+                {
+                    self.buffers[i] = (address, overlay);
+                }
+            }
+            // Always fill the full 600 px panel height (800x600 at 4:3) so the screen
+            // never resizes when controls or menu buttons are toggled.
+            PICTURES.blit_latest(&mut fb, 800).await;
+            if overlay.0 != Show::Nothing {
+                crate::games::controls::draw(
+                    &mut super::canvas(&mut fb),
+                    overlay.0,
+                    overlay.1,
+                    Layout::Ps1,
+                );
+            }
+        }
+        match display.present().await {
+            Ok(()) => {
+                if let Some((Some(GameSystem::Ps1), prev_gen, _)) = self.last_draw
+                    && prev_gen != generation
+                {
+                    self.pictures.0 += 1;
+                    self.pictures.1 += generation.wrapping_sub(prev_gen).saturating_sub(1);
+                    if self.pictures.0 == 300 {
+                        info!(
+                            "Ps1 display: 300 new pictures presented, {} superseded",
+                            self.pictures.1
+                        );
+                        self.pictures = (0, 0);
+                    }
+                }
+                self.last_draw = Some(key);
+            }
+            Err(e) => warn!("present failed: {:?}", e),
+        }
+    }
+
     pub async fn frame(&mut self, display: &mut Display) {
+        #[cfg(feature = "ps1")]
+        if crate::games::ps1::RUNNING.load(Relaxed) {
+            self.ps1_frame(display).await;
+            return;
+        }
         let system = crate::games::running_system();
         let shoulders = system == Some(GameSystem::Gba);
         if system == Some(GameSystem::Pico8) && self.last_draw.is_none() {
@@ -152,6 +232,8 @@ impl Screen {
             Some(GameSystem::Gba) => crate::games::gba::PICTURES.generation().unwrap_or_default(),
             Some(GameSystem::Pico8) => crate::games::pico8::PICTURES.generation().unwrap_or_default(),
             Some(GameSystem::Snes) => crate::games::snes::PICTURES.generation().unwrap_or_default(),
+            // Drawn by `ps1_frame` above.
+            Some(GameSystem::Ps1) => return,
             None => {
                 Timer::after(Duration::from_millis(16)).await;
                 return;

@@ -191,12 +191,16 @@ impl Input {
 }
 
 #[embassy_executor::task]
-async fn render(mut display: Display, spawner: Spawner) {
+async fn render(display: Display, spawner: Spawner) {
     // SAFETY: the future holds only `Display` (Send) and plain data.
     unsafe { embassy_executor::raw::release_boot_pin().await };
     // The panel and the PPA wait for this task, which a game's long polls
     // would keep from running.
     embassy_executor::raw::make_urgent().await;
+    alloc::boxed::Box::pin(render_body(display, spawner)).await;
+}
+
+async fn render_body(mut display: Display, spawner: Spawner) {
     crate::media::viewer::spawn_copiers(spawner);
     crate::storage::library::init();
     info!("render: {}x{}", display.width(), display.height());

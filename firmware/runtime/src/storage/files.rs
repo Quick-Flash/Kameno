@@ -70,6 +70,8 @@ pub enum GameSystem {
     Gba,
     Pico8,
     Snes,
+    /// A `.cue` sheet; its disc image is read while it plays.
+    Ps1,
 }
 
 impl GameSystem {
@@ -78,6 +80,8 @@ impl GameSystem {
             Self::Gba => 32 * 1024 * 1024,
             // A .p8 text cart with comments can exceed the 32 KiB image.
             Self::Pico8 => 1024 * 1024,
+            // The sheet, not the disc.
+            Self::Ps1 => 64 * 1024,
             Self::Nes | Self::GameBoy | Self::Snes => 8 * 1024 * 1024,
         }
     }
@@ -96,6 +100,8 @@ pub enum Kind {
     Pico8,
     /// A Kameno app image (`.bin`), staged as `/UPDATE/KAMENO.BIN`.
     Firmware,
+    /// Firmware for the Wi-Fi radio (`kameno-radio.bin`), `/UPDATE/RADIO.BIN`.
+    Radio,
     /// An MP3 for the music player, `/MUSIC`.
     Music,
     /// A plain-text recipe, `/RECIPES`.
@@ -104,6 +110,10 @@ pub enum Kind {
     Playlist,
     /// An album of photos (`.album`, one path in `/PHOTOS` per line), `/PHOTOS`.
     Album,
+    /// A PS1 game's sheet, `.cue` (feature `ps1`).
+    Ps1,
+    /// Its disc image, sent as `.img` (feature `ps1`).
+    Ps1Disc,
     /// A group of games (`.group`, one file of `/ROMS` per line), `/ROMS`.
     Group,
     /// A video the app converted (`.avi`, see `frame_video`): in the
@@ -126,6 +136,12 @@ impl Kind {
             Some(Kind::Gba)
         } else if ends(b".sfc") || ends(b".smc") {
             Some(Kind::Snes)
+        } else if cfg!(feature = "ps1") && ends(b".cue") {
+            Some(Kind::Ps1)
+        } else if cfg!(feature = "ps1") && ends(b".img") {
+            Some(Kind::Ps1Disc)
+        } else if name.eq_ignore_ascii_case(app_image::RADIO_FILE.as_bytes()) {
+            Some(Kind::Radio)
         } else if ends(b".bin") {
             Some(Kind::Firmware)
         } else if ends(b".mp3") {
@@ -148,8 +164,8 @@ impl Kind {
     pub fn dir(self) -> &'static str {
         match self {
             Kind::Photo | Kind::Video | Kind::Album => PHOTOS_DIR,
-            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 | Kind::Snes | Kind::Group => "ROMS",
-            Kind::Firmware => crate::update::DIR,
+            Kind::GameBoy | Kind::Nes | Kind::Gba | Kind::Pico8 | Kind::Snes | Kind::Ps1 | Kind::Ps1Disc | Kind::Group => "ROMS",
+            Kind::Firmware | Kind::Radio => crate::update::DIR,
             Kind::Music | Kind::Playlist => MUSIC_DIR,
             Kind::Recipe => RECIPES_DIR,
         }
@@ -162,6 +178,7 @@ impl Kind {
             Self::Gba => Some(GameSystem::Gba),
             Self::Pico8 => Some(GameSystem::Pico8),
             Self::Snes => Some(GameSystem::Snes),
+            Self::Ps1 => Some(GameSystem::Ps1),
             _ => None,
         }
     }
@@ -354,6 +371,7 @@ static CHUNKS: Channel<CriticalSectionRawMutex, Chunk, BUFFERS_N> = Channel::new
 static FREE: Channel<CriticalSectionRawMutex, usize, BUFFERS_N> = Channel::new();
 static FREE_INIT: AtomicBool = AtomicBool::new(false);
 static UPLOAD_RESULT: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
+#[unsafe(link_section = ".bss.psram")]
 static REPLIES: Channel<CriticalSectionRawMutex, ListReply, 1> = Channel::new();
 static SAVE_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static TRACKS_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();

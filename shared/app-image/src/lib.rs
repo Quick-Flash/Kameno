@@ -52,6 +52,10 @@ pub const DIGEST_LEN: usize = 32;
 pub const MAGIC: u8 = 0xE9;
 /// `ESP_CHIP_ID_ESP32P4`.
 pub const CHIP_ID_ESP32P4: u16 = 18;
+/// `ESP_CHIP_ID_ESP32C6`: the radio, updated by Kameno from a signed file.
+pub const CHIP_ID_ESP32C6: u16 = 13;
+/// The name a signed radio firmware file is sent as.
+pub const RADIO_FILE: &str = "kameno-radio.bin";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -183,6 +187,22 @@ impl Verifier {
     /// After the whole file: check it against this chip (`chip_rev`) and
     /// `key` (normally [`UPDATE_KEY`]).
     pub fn finish(self, chip_rev: u16, key: &[u8; 32]) -> Result<Checked, Error> {
+        self.finish_with(|header| header.check(chip_rev), key)
+    }
+
+    /// [`Verifier::finish`] for a radio firmware file (ESP32-C6).
+    pub fn finish_radio(self, key: &[u8; 32]) -> Result<Checked, Error> {
+        self.finish_with(
+            |header| match header {
+                Header { chip_id, .. } if *chip_id != CHIP_ID_ESP32C6 => Err(Error::Chip(*chip_id)),
+                Header { hash_appended: false, .. } => Err(Error::NoDigest),
+                _ => Ok(()),
+            },
+            key,
+        )
+    }
+
+    fn finish_with(self, check: impl FnOnce(&Header) -> Result<(), Error>, key: &[u8; 32]) -> Result<Checked, Error> {
         if (self.seen as usize) < HEADER_LEN + HELD {
             return Err(Error::TooShort);
         }
@@ -191,7 +211,7 @@ impl Verifier {
             return Err(Error::TooLarge);
         }
         let header = Header::parse(&self.header)?;
-        header.check(chip_rev)?;
+        check(&header)?;
         let (digest, trailer) = self.tail.split_at(DIGEST_LEN);
         let (magic, signature) = trailer.split_at(SIGNATURE_MAGIC.len());
         if magic != SIGNATURE_MAGIC {
@@ -359,6 +379,24 @@ mod tests {
         let mut img = image(100, 199, 100);
         img[0] = 0;
         assert_eq!(verify(&img, 64, 103), Err(Error::Magic));
+    }
+
+    #[test]
+    fn radio_and_frame_files_are_not_mixed_up() {
+        let mut img = image(0, 99, 100);
+        img[12] = CHIP_ID_ESP32C6 as u8;
+        let digest: [u8; 32] = Sha256::digest(&img[..img.len() - 32]).into();
+        let n = img.len();
+        img[n - 32..].copy_from_slice(&digest);
+        let key = test_key().verifying_key();
+        let check = |file: &[u8]| {
+            let mut v = Verifier::new(1 << 24);
+            v.update(file);
+            v.finish_radio(key.as_bytes()).map(|c| c.image_len as usize)
+        };
+        assert_eq!(check(&signed(&img, &test_key())), Ok(img.len()));
+        assert_eq!(check(&signed(&image(100, 199, 100), &test_key())), Err(Error::Chip(CHIP_ID_ESP32P4)));
+        assert_eq!(check(&img), Err(Error::Unsigned));
     }
 
     #[test]

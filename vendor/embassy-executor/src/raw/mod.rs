@@ -223,6 +223,29 @@ fn notify_task(state: &AtomicU8) -> bool {
         == 0
 }
 
+/// KAMENO: undo [`release_boot_pin`]: the calling task goes to core 0, where
+/// every task is spawned, and is polled there from now on. Returns once it is
+/// there.
+pub fn restore_boot_pin() -> impl Future<Output = ()> {
+    let mut moved = false;
+    core::future::poll_fn(move |cx| {
+        if moved {
+            return core::task::Poll::Ready(());
+        }
+        moved = true;
+        let task = task_from_waker(cx.waker());
+        let header = task.header();
+        header.pinned.store(true, Ordering::Release);
+        // Every poll records the executor that runs it: put core 0's back.
+        let first = IDLE_TABLE[0].executor.load(Ordering::Acquire);
+        if !first.is_null() {
+            header.executor.store(first, Ordering::Release);
+        }
+        cx.waker().wake_by_ref();
+        core::task::Poll::Pending
+    })
+}
+
 /// SUPREN PATCH: marks the currently-polling task as free to migrate
 /// between cores from now on — see `TaskHeader::pinned`'s doc comment for
 /// why every task starts pinned and must explicitly release itself rather
@@ -1020,7 +1043,12 @@ impl SyncExecutor {
         unsafe { self.poll_owned(p, true) };
 
         if finish_poll(&task.poll_state) {
-            task.state.run_enqueue(|l| unsafe { self.enqueue(p, l) });
+            // KAMENO: to the task's home, which is this executor unless the
+            // task asked to move (`restore_boot_pin`).
+            task.state.run_enqueue(|l| unsafe {
+                let home = task.executor.load(Ordering::Acquire).as_ref().unwrap_or(self);
+                home.enqueue(p, l)
+            });
         }
     }
 

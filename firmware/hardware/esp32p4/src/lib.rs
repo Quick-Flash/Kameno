@@ -36,6 +36,7 @@ pub mod storage;
 pub mod time;
 pub mod touch;
 pub mod usb;
+pub mod usb_hs;
 pub mod wifi;
 
 pub use kameno_pie as pie;

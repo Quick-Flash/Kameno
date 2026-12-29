@@ -389,12 +389,35 @@ mod start {
         }
     }
 
+    /// Configures the L2 cache to 512 KB (8-way, 128-byte line) from internal RAM
+    /// when `ESP_HAL_CONFIG_L2_CACHE_SIZE == "512KB"`, so the standard 256 KB
+    /// 2nd-stage bootloader works without reflashing.
+    #[unsafe(link_section = ".rwtext.checked.configure_l2_cache")]
+    #[inline(never)]
+    fn configure_l2_cache() {
+        unsafe extern "C" {
+            static ESP_HAL_L2_CACHE_SIZE: u8;
+            fn Cache_Set_L2_Cache_Mode(cache_size: u32, ways: u32, cache_line_size: u32);
+            fn Cache_Invalidate_All(map: u32) -> i32;
+        }
+        const CACHE_SIZE_512K: u32 = 11;
+        const CACHE_LINE_SIZE_128B: u32 = 4;
+        const CACHE_MAP_L2_CACHE: u32 = 1 << 5;
+        if (&raw const ESP_HAL_L2_CACHE_SIZE as usize) == 0x80000 {
+            unsafe {
+                Cache_Set_L2_Cache_Mode(CACHE_SIZE_512K, 8, CACHE_LINE_SIZE_128B);
+                Cache_Invalidate_All(CACHE_MAP_L2_CACHE);
+            }
+        }
+    }
+
     /// Starts the MPLL and PSRAM through the clock tree, and maps PSRAM page i at window page i.
     /// Returns the PSRAM size.
     ///
     /// PSRAM holds its function clock, and through it the MPLL, for the life of the program.
     #[inline(always)]
     pub(crate) fn start_psram() -> usize {
+        configure_l2_cache();
         psram_phy_ldo_init();
         // SAFETY: one core runs, because the other core is in reset. This core's interrupts are
         // masked, and `main` has not started, so no `ClockTree::with` is active. `clocks` does not
