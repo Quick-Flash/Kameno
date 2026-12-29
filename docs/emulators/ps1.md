@@ -19,7 +19,7 @@ time until no C is left.
   Pro Skater 2 on other P4 boards. Not measured on our board or runtime.
 - It is built on ESP-IDF and FreeRTOS. Take the emulator core only.
 - The Unai GPU renderer is C++ templates, which c2rust cannot translate.
-- The `setjmp` in `psxbios.c` emulates guest calls; no host `setjmp` was seen.
+- BIOS `setjmp` and `longjmp` save and restore guest MIPS registers.
 
 ## Rules
 
@@ -323,9 +323,57 @@ oracle.
    output. 18 host tests passing, verified on hardware with Tekken 3 (59–60 fps,
    SPU 239–245 µs/frame) and Tony Hawk's Pro Skater 2 (59–60 fps, SPU
    267–275 µs/frame) at 30% volume with clean PSRAM free across game switches.
-4. `gpulib` and Unai. By hand; templates become const generics.
-5. `psxbios` (about 4,900 lines). c2rust.
-6. `rv32rec` (about 16,000 lines). Last; the base's JIT tests are the safety net.
+4. **Done (2026-12-28)**
+
+   - `gpulib`, asynchronous GPU processing, color conversion and Unai now use
+     Rust in `src/gpu/`. Unai handles GP0 commands, clipping, rasterization,
+     interlace and pixel spans. ESP32-P4 uses existing C and assembly
+     accelerators in `unai/` through `src/gpu/unai/fast.rs`.
+   - Removed `gpulib_if.cpp` and C++ build step. Host comparison against
+     original renderer matched VRAM, extended registers, field parity, command
+     consumption and timing across 907 GP0 batches. Lit 4-bit sprites
+     reuse a shaded palette when texture, CLUT and destination are disjoint.
+     Another 270 sprite draws matched original VRAM. 24 host tests passed.
+   - Gran Turismo 2 Arcade initially ran at 41 and 48 fps during first two
+     five-second windows. CPU waited for space behind two queued flips.
+     With automatic frameskip, a full queue now defers presentation until
+     next vblank. Draw commands stay queued and blanking still waits.
+   - ESP32-P4 v3.2 fresh boot from SD measured 54, 59 and 58 fps across
+     first three windows with zero GPU wait. Phase 4a measured 54, 59 and
+     59 fps. After switching games, Tekken 3 reached 60 fps and Tony Hawk's
+     Pro Skater 2 reached 59–60 fps. Samples cover startup and intros.
+5. **Done** — Rust HLE BIOS in `src/bios.rs` and `src/bios/hle.rs`.
+   - Removed `psxbios.c` from firmware. Rust handles A0, B0 and C0 calls,
+     boot, exceptions, memory cards and save states. B0 shares C0 storage
+     starting at slot 128. Compressed Shinonome fonts match original bytes.
+   - All 25 host tests passed. Boot RAM and ROM hashes, A0 results and
+     heap cycle counts matched original C. Tests also cover B0 and C0
+     dispatch and BIOS save-state round trips.
+   - ESP32-P4 startup measured 54, 59 and 59 fps in Gran Turismo 2 Arcade
+     with zero GPU wait. Tekken 3 reached 60 fps after switching games.
+     Tony Hawk's Pro Skater 2 reached 60 fps on the next switch.
+6. **Done** — `rv32rec` (~16,000 lines of C removed).
+   - Ported RV32C and Zcb expansion (`src/rvc.rs`), R3000A instruction decoder
+     (`src/rv32_decode.rs`), fast GTE handlers (`src/rv32_gte.rs`), jump/branch
+     slot patcher (`src/rv32_link.rs`), RV32 code generator (`src/rv32_gen.rs`),
+     and the recompiler dispatcher, block/span cache, dormant/saved-word
+     allocator, link manager, T1 guards, runtime helpers, lazy slow-path builder,
+     and loop fast-forward (`src/rv32rec/{mod,cache,runtime,ff}.rs`).
+   - Cleaned up `src/rv32_gen.rs`: shared C ABI structs from `crate::rv32rec`,
+     moved read-only tables to immutable `static`, switched ~264 internal
+     functions to Rust ABI, fixed 22 `unused_parens` warnings, 52 mangled
+     `PsxRegisters` offsets, and 4 hex address literals missing `0x`. Also fixed
+     `R3000Anote` enum values in `src/rv32rec/mod.rs` and `src/mem.rs`.
+   - Removed the entire `rv32rec/` C directory from the crate and `build.rs`.
+   - All 34 host tests pass and `cargo kameno` release firmware links cleanly
+     with zero warnings in `kameno-ps1`.
+   - Verified on ESP32-P4 v3.2 (all 64 random JIT self-tests passed, 30% audio,
+     backlight 85%): Gran Turismo 2 Arcade measured **54, 59, 57 fps** during
+     boot/FMV startup and then locked at **60 fps** across 5 consecutive 5-second
+     windows (0 µs GPU wait, 14.4–14.6 ms emulate), Tekken 3 **58–59 fps**
+     (0 µs GPU wait, 12.0–12.7 ms emulate), and Tony Hawk's Pro Skater 2
+     **59–60 fps** (0 µs GPU wait, 10.2–10.6 ms emulate), with clean PSRAM free
+     across game switches (17,913 KiB).
 
 c2rust is for big, branchy, cold code. Its output is unsafe, so a module counts
 as done only after clean up. Small or hot code is ported by hand.

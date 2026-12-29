@@ -17,26 +17,19 @@ const C: &[&str] = &[
     "libpcsxcore/misc.c",
     "libpcsxcore/plugins.c",
     "libpcsxcore/ppf.c",
-    "libpcsxcore/psxbios.c",
     "libpcsxcore/psxcommon.c",
     "libpcsxcore/psxinterpreter.c",
     "libpcsxcore/new_dynarec/emu_if.c",
-    "plugins/gpu_unai/gpulib_if.cpp",
     "frontend/plugin.c",
 ];
 
 /// On the frame the RV32 recompiler takes the ARM recompiler's place; a PC
 /// runs the interpreter.
 const RECOMPILER: &[&str] = &[
-    "rv32rec/rv32rec.c",
-    "rv32rec/rv32rec_gen.c",
-    "rv32rec/rv32rec_decode.c",
-    "rv32rec/rv32rec_rvc.c",
-    "rv32rec/rv32rec_gte.c",
     "jit_stack.S",
 ];
 /// The frame's drawing, colour conversion and video-memory copy, on the
-/// vector instructions (from midworld/pcsx-esp32). A PC draws with the plain C
+/// vector instructions (from midworld/pcsx-esp32). A PC draws with the Rust
 /// code and unpadded video memory, so the two pictures check each other.
 const FAST: &[&str] = &[
     "unai/unai_sprite.c",
@@ -120,7 +113,7 @@ fn main() {
         "inc",
         "libc",
         "glue.c",
-        "rv32rec",
+        "gpu_layout.c",
         "jit_stack.S",
         "unai",
         "cspace",
@@ -137,13 +130,12 @@ fn main() {
     let extra: Vec<&str> = if frame {
         [RECOMPILER, FAST].concat()
     } else {
-        Vec::new()
+        vec!["gpu_layout.c"]
     };
     for source in core
         .chain(extra.iter().map(|s| s.to_string()))
         .chain(["glue.c".into()])
     {
-        let cpp = source.ends_with(".cpp");
         let object = out.join(source.replace(['/', '.'], "_") + ".o");
         if source.ends_with(".S") && source != "jit_stack.S" {
             let mut gcc = Command::new(esp_gcc());
@@ -158,10 +150,7 @@ fn main() {
             objects.push(object);
             continue;
         }
-        let mut clang = Command::new(if cpp { "clang++" } else { "clang" });
-        if cpp {
-            clang.args(["-fno-exceptions", "-fno-rtti"]);
-        }
+        let mut clang = Command::new("clang");
         if frame {
             clang.args([
                 "--target=riscv32-unknown-elf",
@@ -187,9 +176,6 @@ fn main() {
         clang.args(DEFINES.iter().map(|d| format!("-D{d}")));
         if frame {
             clang.args(FRAME_DEFINES.iter().map(|d| format!("-D{d}")));
-            if cfg!(feature = "profile") {
-                clang.arg("-DKAMENO_PS1_PROFILE");
-            }
             clang.args(["-Ipie", "-Iunai", "-Ivram", "-Icspace"]);
         } else {
             clang.arg("-DDRC_DISABLE");

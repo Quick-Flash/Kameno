@@ -24,10 +24,6 @@
 #include "psemu_plugin_defs.h"
 #include "frontend/plugin.h"
 #include "frontend/plugin_lib.h"
-#ifdef RV32REC
-#include "rv32rec/rv32rec_gte.h"
-void kameno_mdec_pie_used(void) { rv32rec_gte_pie_used(); }
-#endif
 #include "plugins/dfsound/spu_config.h"
 
 /* src/lib.rs */
@@ -363,6 +359,8 @@ int kameno_config_hle(void) { return Config.HLE; }
 int kameno_config_cpu(void) { return Config.Cpu; }
 void kameno_set_config_cpu(int cpu) { Config.Cpu = cpu; }
 int kameno_config_slow_boot(void) { return Config.SlowBoot; }
+int kameno_config_precise_exceptions(void) { return Config.PreciseExceptions; }
+int kameno_config_disable_stalls(void) { return Config.DisableStalls; }
 
 void kameno_cpu_notify(int note)
 {

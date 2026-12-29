@@ -94,7 +94,8 @@ pub unsafe fn gpu_async_flip(
     _gpu: &mut PsxGpu,
     _ops: *const PlVoutAsync,
     _frame: *const PlVoutFrame,
-) {
+) -> bool {
+    false
 }
 
 #[cfg(not(target_os = "none"))]
@@ -1396,9 +1397,9 @@ mod imp {
         gpu: &mut PsxGpu,
         ops: *const PlVoutAsync,
         frame: *const PlVoutFrame,
-    ) {
+    ) -> bool {
         if gpu.async_ctx.is_null() {
-            return;
+            return false;
         }
         let agpu = unsafe { &mut *gpu.async_ctx };
         unsafe {
@@ -1409,6 +1410,13 @@ mod imp {
                 .wrapping_sub(agpu.flips_done.load(Ordering::Relaxed))
                 >= AGPU_FLIPS_MAX
             {
+                // With auto frameskip, retry the latest picture at vblank
+                // instead of blocking emulation behind two queued flips.
+                // A blanking transition must reach the display immediately.
+                if gpu.frameskip.set() < 0 && !(*frame).vram.is_null() {
+                    slock_unlock(agpu.lock);
+                    return false;
+                }
                 run_thread_nolock(agpu);
                 agpu.wait_mode = WaitMode::Flip;
                 scond_wait(agpu.cond_add, agpu.lock);
@@ -1430,6 +1438,7 @@ mod imp {
         let next = agpu.flips_added.load(Ordering::Relaxed).wrapping_add(1);
         agpu.flips_added.store(next, Ordering::Release);
         unsafe { run_thread(agpu) };
+        true
     }
 
     #[unsafe(no_mangle)]

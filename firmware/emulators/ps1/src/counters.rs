@@ -59,7 +59,6 @@ pub struct Rcnt {
     pub cycle_start: u32,
 }
 
-#[cfg(not(target_os = "none"))]
 impl Rcnt {
     const fn zero() -> Self {
         Self {
@@ -75,14 +74,8 @@ impl Rcnt {
     }
 }
 
-#[cfg(not(target_os = "none"))]
 #[unsafe(no_mangle)]
 pub static mut rcnts: [Rcnt; COUNTER_QUANTITY] = [Rcnt::zero(); COUNTER_QUANTITY];
-
-#[cfg(target_os = "none")]
-unsafe extern "C" {
-    pub static mut rcnts: [Rcnt; COUNTER_QUANTITY];
-}
 
 #[unsafe(no_mangle)]
 pub static mut hSyncCount: u32 = 0;

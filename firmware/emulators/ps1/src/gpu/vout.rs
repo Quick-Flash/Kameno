@@ -157,7 +157,10 @@ pub unsafe extern "C" fn vout_update(gpu_ptr: *mut PsxGpu, mut src_x: c_int, mut
             ilace_mode: super::gpu_ilace_mode_ref(gpu),
             field: 0,
         };
-        unsafe { async_gpu::gpu_async_flip(gpu, (*c).pl_vout_async, &frame) };
+        if !unsafe { async_gpu::gpu_async_flip(gpu, (*c).pl_vout_async, &frame) } {
+            gpu.frameskip.set_frame_ready(true);
+            return 0;
+        }
     } else {
         unsafe {
             async_gpu::gpu_async_sync_flips(gpu);

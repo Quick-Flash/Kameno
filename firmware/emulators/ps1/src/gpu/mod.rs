@@ -8,6 +8,8 @@ pub mod cspace;
 pub mod prim;
 pub mod types;
 pub mod vout;
+mod unai;
+use unai::*;
 
 use alloc::alloc::{Layout, alloc_zeroed, dealloc};
 use core::cell::UnsafeCell;
@@ -18,34 +20,6 @@ use types::*;
 const FRAMESKIP_MAX_FLIP_DELAY: u32 = 5;
 
 unsafe extern "C" {
-    pub(crate) fn renderer_do_cmd_list(
-        list: *mut u32,
-        count: c_int,
-        ex_regs: *mut u32,
-        cycles_sum: *mut c_int,
-        cycles_last: *mut c_int,
-        last_cmd: *mut c_int,
-    ) -> c_int;
-    pub(crate) fn renderer_init() -> c_int;
-    pub(crate) fn renderer_finish();
-    pub(crate) fn renderer_sync_ecmds(ecmds: *mut u32);
-    pub(crate) fn renderer_update_caches(
-        x: c_int,
-        y: c_int,
-        w: c_int,
-        h: c_int,
-        state_changed: c_int,
-    );
-    pub(crate) fn renderer_flush_queues();
-    pub(crate) fn renderer_set_interlace(enable: c_int, is_odd: c_int);
-    pub(crate) fn renderer_set_field(mode: c_int, i480: c_int, d: c_int, reset: c_int);
-    #[cfg(target_os = "none")]
-    pub(crate) fn renderer_get_field() -> c_int;
-    #[cfg(target_os = "none")]
-    pub(crate) fn renderer_ilace_rows() -> c_int;
-    pub(crate) fn renderer_set_config(config: *const RearmedCbs);
-    pub(crate) fn renderer_notify_screen_change(screen: *const PsxGpuScreen);
-
     #[cfg(target_os = "none")]
     fn kameno_cycles() -> u32;
     #[cfg(target_os = "none")]

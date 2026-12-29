@@ -26,20 +26,15 @@ pub static mut psxCpu: *mut R3000Acpu = ptr::null_mut();
 
 static IRQ10_COUNT: AtomicI32 = AtomicI32::new(0);
 
+use crate::bios::hle::{
+    biosA0, biosC0, psxBiosCheckBranch, psxBiosInit, psxBiosSetupBootState, psxBiosShutdown,
+};
 unsafe extern "C" {
     static mut psxInt: R3000Acpu;
     #[cfg(target_os = "none")]
     static mut psxRec: R3000Acpu;
 
-    static biosA0: [Option<unsafe extern "C" fn()>; 256];
-    static biosB0: [Option<unsafe extern "C" fn()>; 256];
-    static biosC0: [Option<unsafe extern "C" fn()>; 256];
-
     fn padReset();
-    fn psxBiosInit();
-    fn psxBiosShutdown();
-    fn psxBiosSetupBootState();
-    fn psxBiosCheckBranch();
     fn BiosBootBypass() -> i32;
     fn MiscShutdown();
     fn intFakeFetch(pc: u32) -> u32;
@@ -199,12 +194,12 @@ pub unsafe extern "C" fn psxBiosJumpTest(regs: *mut PsxRegisters) {
         return;
     }
     let table = match r.pc & 0x1f_ffff {
-        0xa0 => unsafe { &biosA0 },
-        0xb0 => unsafe { &biosB0 },
-        0xc0 => unsafe { &biosC0 },
+        0xa0 => unsafe { biosA0[call] },
+        0xb0 => unsafe { biosC0[128 + call] },
+        0xc0 => unsafe { biosC0[call] },
         _ => return,
     };
-    if let Some(f) = table[call] {
+    if let Some(f) = table {
         unsafe { f() };
     }
 }

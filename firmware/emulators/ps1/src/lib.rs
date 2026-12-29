@@ -12,6 +12,7 @@ extern crate alloc;
 
 #[cfg(target_os = "none")]
 mod coroutine;
+mod bios;
 mod counters;
 mod decode_xa;
 mod disc;
@@ -33,6 +34,18 @@ mod pad_sio;
 mod pc;
 mod r3000a;
 mod regs;
+#[cfg(any(target_os = "none", test))]
+mod rvc;
+#[cfg(any(target_os = "none", test))]
+mod rv32_decode;
+#[cfg(any(target_os = "none", test))]
+mod rv32_gte;
+#[cfg(any(target_os = "none", test))]
+mod rv32_link;
+#[cfg(target_os = "none")]
+mod rv32_gen;
+#[cfg(any(target_os = "none", test))]
+mod rv32rec;
 mod sio;
 mod spu;
 #[cfg(target_os = "none")]

@@ -8,7 +8,7 @@
 #include "sdkconfig.h"
 #endif
 #if defined(CONFIG_PCSX_RV32REC) && CONFIG_PCSX_RV32REC
-#include "../rv32rec/rv32rec_gte.h"
+void rv32rec_gte_pie_used(void);
 #define GTE_PIE_USED()	rv32rec_gte_pie_used()
 #else
 #define GTE_PIE_USED()	((void)0)

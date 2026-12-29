@@ -19,8 +19,8 @@ const MAP_FAILED: *mut c_void = !0usize as *mut c_void;
 const MAP_TAG_OTHER: i32 = 0;
 const MAP_TAG_RAM: i32 = 1;
 
-const R3000ACPU_NOTIFY_CACHE_ISOLATED: i32 = 3;
-const R3000ACPU_NOTIFY_CACHE_UNISOLATED: i32 = 4;
+const R3000ACPU_NOTIFY_CACHE_ISOLATED: i32 = 0;
+const R3000ACPU_NOTIFY_CACHE_UNISOLATED: i32 = 1;
 
 type MapHook = unsafe extern "C" fn(c_ulong, usize, i32, *mut i32) -> *mut c_void;
 type UnmapHook = unsafe extern "C" fn(*mut c_void, usize, i32);
@@ -253,6 +253,14 @@ unsafe fn lut_lookup(lut: *const usize, mem: u32) -> Option<*mut u8> {
     } else {
         None
     }
+}
+
+/// BIOS direct memory lookup (PSXM). Hardware registers have no host pointer.
+pub(crate) unsafe fn bios_ptr(regs: &PsxRegisters, addr: u32) -> Option<*mut u8> {
+    if addr & 0x7fff_fc00 == 0x1f80_0000 {
+        return Some(unsafe { regs.ptrs.psx_h.add((addr & 0x3ff) as usize) });
+    }
+    unsafe { lut_lookup(regs.ptrs.mem_rlut, addr) }
 }
 
 #[inline(always)]
