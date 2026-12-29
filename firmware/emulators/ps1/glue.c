@@ -399,3 +399,9 @@ void kameno_load_bios(unsigned char *psx_r)
 
 size_t kameno_pad_size(void) { return sizeof(PadDataS); }
 int kameno_dualshock_init_analog(void) { return Config.hacks.dualshock_init_analog; }
+
+void kameno_cbs_layout(size_t out[2])
+{
+	out[0] = sizeof(struct rearmed_cbs);
+	out[1] = offsetof(struct rearmed_cbs, ilace_mode);
+}

@@ -17,6 +17,7 @@ mod decode_xa;
 mod disc;
 mod dma;
 mod events;
+mod gpu;
 mod gte;
 mod gte_divider;
 mod host;

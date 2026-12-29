@@ -21,9 +21,6 @@ const C: &[&str] = &[
     "libpcsxcore/psxcommon.c",
     "libpcsxcore/psxinterpreter.c",
     "libpcsxcore/new_dynarec/emu_if.c",
-    "plugins/gpulib/gpu.c",
-    "plugins/gpulib/prim.c",
-    "plugins/gpulib/vout_pl.c",
     "plugins/gpu_unai/gpulib_if.cpp",
     "frontend/plugin.c",
 ];
@@ -45,7 +42,6 @@ const FAST: &[&str] = &[
     "unai/unai_sprite.c",
     "unai/unai_fill.c",
     "unai/unai_poly.c",
-    "cspace/cspace_rgb565.c",
     "unai/unai_poly_esp_pie.S",
     "unai/unai_poly_esp_pie_b0.S",
     "unai/unai_poly_lit8_pie.S",
@@ -58,8 +54,6 @@ const FAST: &[&str] = &[
     "pie/pie_cfg.S",
     "pie/mdec_rgb24_esp_pie.S",
 ];
-/// The GPU worker, for the second core.
-const WORKER: &str = "plugins/gpulib/gpu_async.c";
 const INTERPRETER_ONLY: &str = "libpcsxcore/new_dynarec/emu_if.c";
 
 const DEFINES: &[&str] = &[
@@ -138,7 +132,6 @@ fn main() {
     let mut objects = Vec::new();
     let core = C
         .iter()
-        .chain(frame.then_some(&WORKER))
         .filter(|&&s| !(frame && s == INTERPRETER_ONLY))
         .map(|s| format!("core/{s}"));
     let extra: Vec<&str> = if frame {

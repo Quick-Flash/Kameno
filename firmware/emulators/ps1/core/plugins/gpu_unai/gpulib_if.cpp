@@ -862,4 +862,14 @@ void renderer_set_config(const struct rearmed_cbs *cbs)
   oldunai_renderer_set_config(cbs);
 }
 
+extern "C" void kameno_gpu_layout(size_t out[6])
+{
+  out[0] = sizeof(struct psx_gpu);
+  out[1] = offsetof(struct psx_gpu, vram);
+  out[2] = offsetof(struct psx_gpu, screen);
+  out[3] = offsetof(struct psx_gpu, state);
+  out[4] = offsetof(struct psx_gpu, frameskip);
+  out[5] = offsetof(struct psx_gpu, async);
+}
+
 // vim:shiftwidth=2:expandtab
