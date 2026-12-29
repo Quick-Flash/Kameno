@@ -33,6 +33,7 @@ mod pc;
 mod r3000a;
 mod regs;
 mod sio;
+mod spu;
 #[cfg(target_os = "none")]
 mod threads;
 

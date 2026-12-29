@@ -28,7 +28,6 @@
 #include "rv32rec/rv32rec_gte.h"
 void kameno_mdec_pie_used(void) { rv32rec_gte_pie_used(); }
 #endif
-#include "plugins/dfsound/out.h"
 #include "plugins/dfsound/spu_config.h"
 
 /* src/lib.rs */
@@ -143,20 +142,6 @@ static int save_write(void *file, const void *buf, u32 len) { return 0; }
 static long save_seek(void *file, long offs, int whence) { return 0; }
 static void save_close(void *file) {}
 struct PcsxSaveFuncs SaveFuncs = { save_open, save_read, save_write, save_seek, save_close };
-
-/* the SPU's samples go to the host */
-static int snd_init(void) { return 0; }
-static void snd_finish(void) {}
-static int snd_busy(void) { return 0; }
-static void snd_feed(void *data, int bytes) { ps1_host_sound(data, bytes); }
-void out_register_libretro(struct out_driver *drv)
-{
-	drv->name = "kameno";
-	drv->init = snd_init;
-	drv->finish = snd_finish;
-	drv->busy = snd_busy;
-	drv->feed = snd_feed;
-}
 
 static void *map(unsigned long addr, size_t size, enum psxMapTag tag, int *can_retry)
 {

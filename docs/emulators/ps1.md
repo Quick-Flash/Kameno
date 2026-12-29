@@ -315,7 +315,14 @@ oracle.
    struct layout assertions), verified on hardware with Tekken 3 and Gran
    Turismo 2 at 59-60 fps (30% volume, memory card saves working). Note:
    `psxinterpreter.c` remains in C for PC host runs (unused on the frame).
-3. SPU. c2rust, then clean up.
+3. **Done (2026-12-28):** SPU (`plugins/dfsound/`: `dma.c`, `freeze.c`,
+   `registers.c`, `spu.c`, `out.c`, `nullsnd.c` + included `adsr.c`, `reverb.c`,
+   `xa.c` -> `src/spu/{mod,adsr,adpcm,xa,reverb}.rs`, 4,136 lines of C replaced,
+   10,534 lines total across Phases 1–3). Heap-allocated `Box<Spu>` (512 KiB SPU
+   RAM + buffers in PSRAM, freed in `SPUshutdown`), direct `ps1_host_sound`
+   output. 18 host tests passing, verified on hardware with Tekken 3 (59–60 fps,
+   SPU 239–245 µs/frame) and Tony Hawk's Pro Skater 2 (59–60 fps, SPU
+   267–275 µs/frame) at 30% volume with clean PSRAM free across game switches.
 4. `gpulib` and Unai. By hand; templates become const generics.
 5. `psxbios` (about 4,900 lines). c2rust.
 6. `rv32rec` (about 16,000 lines). Last; the base's JIT tests are the safety net.
