@@ -39,7 +39,7 @@ fn redraw_strip(surface: &mut [u16], x_origin: i32, rect: Rect, draw: impl FnOnc
 /// kept as runs of visible pixels, and blended over each game frame at half
 /// opacity. Black is transparent.
 pub(super) struct ControlsOverlay {
-    pub(super) state: Option<(Show, u16)>,
+    pub(super) state: Option<(Show, u16, Layout)>,
     /// (row, first column, start in `pixels`, length).
     spans: alloc::vec::Vec<(u16, u16, u32, u16)>,
     pixels: alloc::vec::Vec<u16>,
@@ -148,7 +148,7 @@ impl ControlsOverlay {
     const WIDTH: i32 = 1024;
     pub(super) const HEIGHT: i32 = 600;
 
-    pub(super) fn rebuild(&mut self, show: Show, held: u16) {
+    pub(super) fn rebuild(&mut self, show: Show, held: u16, layout: Layout) {
         let side = frame_ui::screens::gamepad::SIDE;
         self.left.fill(0);
         self.right.fill(0);
@@ -163,7 +163,7 @@ impl ControlsOverlay {
             .turned(),
             show,
             held,
-            Layout::Gba,
+            layout,
         );
         crate::games::controls::draw(
             &mut Canvas::with_clip_stride(
@@ -176,14 +176,14 @@ impl ControlsOverlay {
             .turned(),
             show,
             held,
-            Layout::Gba,
+            layout,
         );
         self.spans.clear();
         self.pixels.clear();
         // Spans in stored columns: turned, `left` is the screen's right.
         Self::append_spans(&mut self.spans, &mut self.pixels, &self.left, Self::WIDTH - side);
         Self::append_spans(&mut self.spans, &mut self.pixels, &self.right, 0);
-        self.state = Some((show, held));
+        self.state = Some((show, held, layout));
     }
 
     fn append_spans(
@@ -373,8 +373,8 @@ impl ControlsOverlay {
         picture_x: usize,
         picture_width: usize,
     ) {
-        if self.state != Some((show, held)) {
-            self.rebuild(show, held);
+        if self.state != Some((show, held, Layout::Gba)) {
+            self.rebuild(show, held, Layout::Gba);
         }
         // The spans are in stored (turned) columns.
         let picture_x = Self::WIDTH as usize - picture_x - picture_width;
@@ -471,6 +471,12 @@ fn composite_rgb565_span(out: &mut [u16], source: &[u16], over_black: bool) {
 pub(super) struct GameMargins {
     /// (what is shown, buttons held, which buttons there are).
     state: Option<(Show, u16, Layout)>,
+    #[cfg(feature = "ps1")]
+    overlap: [alloc::vec::Vec<(u16, u16, u16)>; 10],
+    #[cfg(feature = "ps1")]
+    pub(super) dirty: bool,
+    #[cfg(feature = "ps1")]
+    bands: [(u32, u32); 2],
     left: alloc::vec::Vec<u16>,
     right: alloc::vec::Vec<u16>,
 }
@@ -480,6 +486,12 @@ impl Default for GameMargins {
         let side_pixels = (frame_ui::screens::gamepad::SIDE * Self::HEIGHT) as usize;
         Self {
             state: None,
+            #[cfg(feature = "ps1")]
+            overlap: Default::default(),
+            #[cfg(feature = "ps1")]
+            dirty: true,
+            #[cfg(feature = "ps1")]
+            bands: [(0, 0); 2],
             left: alloc::vec![0; side_pixels],
             right: alloc::vec![0; side_pixels],
         }
@@ -497,9 +509,15 @@ impl GameMargins {
             // Six, with the four buttons as one.
             [dpad, ((A | B) as u16 | X | Y, DIAMOND_AREA), select, start, l, r]
         };
-        const PS1: [(u16, Rect); 6] = {
-            let [dpad, diamond, select, start, (lm, lr), (rm, rr)] = SNES;
-            [dpad, diamond, select, start, (lm | L2, lr), (rm | R2, rr)]
+        const PS1: [(u16, Rect); 8] = {
+            let [dpad, diamond, select, start, _, _] = SNES;
+            [
+                dpad, diamond, select, start,
+                (L2, Rect::new(14, 144, 72, 74)),
+                (frame_ui::screens::gamepad::L, Rect::new(102, 144, 72, 74)),
+                (frame_ui::screens::gamepad::R, Rect::new(850, 144, 72, 74)),
+                (R2, Rect::new(938, 144, 72, 74)),
+            ]
         };
         match layout {
             Layout::Snes => &SNES,
@@ -509,6 +527,12 @@ impl GameMargins {
     }
 
     pub(super) fn update(&mut self, show: Show, held: u16, layout: Layout) {
+        #[cfg(feature = "ps1")]
+        let previous = self.state;
+        #[cfg(feature = "ps1")]
+        if previous != Some((show, held, layout)) {
+            self.dirty = true;
+        }
         match self.state {
             Some((was, old_held, had)) if was == show && had == layout => {
                 if show == Show::Controls {
@@ -528,7 +552,91 @@ impl GameMargins {
             }
             _ => self.redraw_all(show, held, layout),
         }
+        #[cfg(feature = "ps1")]
+        if layout == Layout::Ps1 && show != Show::Nothing {
+            let changed = match previous {
+                Some((was, old, Layout::Ps1)) if was == show => old ^ held,
+                _ => {
+                    for spans in &mut self.overlap {
+                        spans.clear();
+                    }
+                    u16::MAX
+                }
+            };
+            let menu = frame_ui::screens::gamepad::MENU.map(|rect| (0, rect));
+            for (index, (mask, rect)) in Self::widgets(layout).iter().copied().chain(menu).enumerate() {
+                if mask == 0 && changed != u16::MAX || mask != 0 && (show != Show::Controls || mask & changed == 0) {
+                    continue;
+                }
+                let side = frame_ui::screens::gamepad::SIDE;
+                let (strip, origin) = if rect.x < side {
+                    (&self.left, Self::WIDTH - side)
+                } else {
+                    (&self.right, 0)
+                };
+                let spans = &mut self.overlap[index];
+                spans.clear();
+                let rect = turned(rect);
+                let end = rect.right().min(912);
+                for row in rect.y..rect.bottom() {
+                    let mut x = rect.x.max(112);
+                    while x < end {
+                        if strip[(row * side + x - origin) as usize] == 0 {
+                            x += 1;
+                            continue;
+                        }
+                        let start = x;
+                        while x < end && strip[(row * side + x - origin) as usize] != 0 {
+                            x += 1;
+                        }
+                        spans.push((row as u16, start as u16, (x - start) as u16));
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "ps1")]
+        if layout == Layout::Ps1 && show != Show::Nothing && previous != Some((show, held, layout)) {
+            self.bands = [(600, 0); 2];
+            for &(row, x, _) in self.overlap.iter().flatten() {
+                let (first, end) = &mut self.bands[usize::from(x >= 190)];
+                *first = (*first).min(u32::from(row));
+                *end = (*end).max(u32::from(row) + 1);
+            }
+        }
         self.state = Some((show, held, layout));
+    }
+
+    #[cfg(feature = "ps1")]
+    pub(super) fn ps1_blends(&self) -> [platform::board::Blend; 2] {
+        let side = frame_ui::screens::gamepad::SIDE as u32;
+        let width = side - 112;
+        let mut blocks = [platform::board::Blend::EMPTY; 2];
+        let [right, left] = &mut blocks;
+        for (block, strip, x, fg_x) in [
+            (right, &self.right, 112, 112),
+            (left, &self.left, 1024 - side, 0),
+        ] {
+            let (first, end) = self.bands[usize::from(x != 112)];
+            *block = platform::board::Blend {
+                fg: strip.as_ptr(), fg_pic_w: side, fg_x, x, y: first, w: width, h: end.saturating_sub(first),
+            };
+        }
+        blocks
+    }
+
+    #[cfg(feature = "ps1")]
+    pub(super) fn draw_ps1_overlap(&self, fb: &mut FrameBuffer<'_>) {
+        let (target, stride) = fb.pixels_mut();
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        for &(row, x, len) in self.overlap.iter().flatten() {
+            let (row, x, len) = (row as usize, x as usize, len as usize);
+            let (strip, origin) = if x < side { (&self.right, 0) } else { (&self.left, 1024 - side) };
+            let from = row * side + x - origin;
+            let to = row * stride + x;
+            if let (Some(out), Some(src)) = (target.get_mut(to..to + len), strip.get(from..from + len)) {
+                out.copy_from_slice(src);
+            }
+        }
     }
 
     fn redraw_all(&mut self, show: Show, held: u16, layout: Layout) {

@@ -13,7 +13,9 @@ extern crate alloc;
 #[cfg(target_os = "none")]
 mod coroutine;
 mod bios;
+mod cdrom;
 mod counters;
+mod database;
 mod decode_xa;
 mod disc;
 mod dma;
@@ -23,6 +25,7 @@ mod gte;
 mod gte_divider;
 mod host;
 mod hw;
+mod interpreter;
 #[cfg(target_os = "none")]
 mod jit;
 #[cfg(target_os = "none")]
@@ -48,6 +51,7 @@ mod rv32_gen;
 mod rv32rec;
 mod sio;
 mod spu;
+mod system;
 #[cfg(target_os = "none")]
 mod threads;
 
@@ -59,7 +63,9 @@ pub use jit::set_publish;
 #[cfg(not(target_os = "none"))]
 pub use pc::set_reader;
 #[cfg(target_os = "none")]
-pub use threads::{gpu_profile, run_gpu, set_gpu_wake, take_core_cycles, take_wait_cycles};
+pub use threads::{
+    gpu_detail_profile, gpu_profile, run_gpu, set_gpu_wake, take_core_cycles, take_wait_cycles,
+};
 
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
@@ -249,6 +255,17 @@ impl Machine {
     pub fn set_sticks(&mut self, sticks: Option<[u8; 4]>) {
         // SAFETY: the console is not running; it reads four bytes, at once.
         unsafe { ps1_sticks(sticks.as_ref().map_or(core::ptr::null(), |s| s.as_ptr())) };
+    }
+
+    /// A part of the disc image that will be wanted soon, to be read while the
+    /// console runs on; [`Self::ahead_done`] says when it is there. A
+    /// [`Step::Read`] of the same offset means: wait for this read.
+    pub fn read_ahead(&mut self) -> Option<(u64, &'static mut [u8])> {
+        disc::read_ahead()
+    }
+
+    pub fn ahead_done(&mut self, read: bool) {
+        disc::ahead_done(read);
     }
 
     /// The last [`Step::Read`] could not be done: the console sees a disc error.

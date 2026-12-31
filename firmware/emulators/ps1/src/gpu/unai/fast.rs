@@ -43,6 +43,7 @@ struct Gouraud {
     tex_end: u32,
     phase: u32,
     drew: i32,
+    pie_k: *const c_void,
 }
 
 #[repr(C)]
@@ -80,8 +81,6 @@ unsafe extern "C" {
         mask: u32,
         bpp: i32,
     ) -> i32;
-    fn unai_poly_ft(cmd: *mut Flat, inner: *mut Inner, dither: Dither) -> i32;
-    fn unai_poly_ft_il(cmd: *mut Flat, inner: *mut Inner, dither: Dither) -> i32;
     fn unai_poly_gt(cmd: *mut Gouraud, dither: *const u32);
     fn unai_poly_gt_il(cmd: *mut Gouraud, dither: *const u32);
     fn unai_poly_4bpp_ld_rows(rows: *const Rows, inner: *const Inner, dither: Dither) -> i32;
@@ -92,8 +91,20 @@ unsafe extern "C" {
         dither: Dither,
         mode: i32,
     ) -> i32;
-    fn unai_poly_8bpp_ld_rows(rows: *const Rows, inner: *const Inner, dither: Dither) -> i32;
-    fn unai_poly_fill(dst: *mut u16, count: u32, color: u32);
+    fn unai_poly_4bpp_lb_rows_il(
+        rows: *const Rows,
+        inner: *const Inner,
+        dither: Dither,
+        mode: i32,
+    ) -> i32;
+    fn unai_poly_8bpp_fast_rows(
+        rows: *const Rows,
+        inner: *const Inner,
+        il: i32,
+        bgr: u32,
+        blend_mode: i32,
+    ) -> i32;
+    pub(super) fn unai_poly_fill(dst: *mut u16, count: u32, color: u32);
     fn unai_poly_blend(dst: *mut u16, count: u32, color: u32, mode: i32, mask: u32) -> i32;
     fn unai_poly_gouraud_d(
         dst: *mut u16,
@@ -128,7 +139,15 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-pub(super) fn begin(state: &mut Unai, cf: u32, quad: bool, shaded: bool) -> bool {
+static ZERO_DITHER32: [u32; 4] = [0; 4];
+
+pub(super) fn begin(
+    state: &mut Unai,
+    cf: u32,
+    quad: bool,
+    shaded: bool,
+    words: *const u32,
+) -> bool {
     unsafe { unai_poly_checked = 0 };
     if (state.gp1 & 15) * 64 + u32::from(state.window[0] >> 2) > 960 || state.clut_x > 1008 {
         return false;
@@ -137,12 +156,11 @@ pub(super) fn begin(state: &mut Unai, cf: u32, quad: bool, shaded: bool) -> bool
     let il = state.field.track != 0;
     let phase = u32::from(state.inner.phase);
     let skip = u32::from(state.inner.skip);
-    let words = state.packet.as_ptr();
     let area = state.area.map(i32::from);
     let offset = state.offset.map(i32::from);
     let quad = i32::from(quad);
     let done = unsafe {
-        if cf == 0x2a1 {
+        if cf == 0x2a1 || cf == 0x0a1 {
             if skip > 1 || state.inner.mask & 1 == 0 {
                 return false;
             }
@@ -154,41 +172,64 @@ pub(super) fn begin(state: &mut Unai, cf: u32, quad: bool, shaded: bool) -> bool
                 offset,
                 skip,
                 inner,
+                dither: [0; 4],
+                pie: core::ptr::null_mut(),
+                masks: [0; 2],
+                tex_end: 0,
                 phase,
-                ..core::mem::zeroed()
+                drew: 0,
+                pie_k: core::ptr::null(),
+            };
+            let dither32 = if cf == 0x2a1 {
+                state.dither32.as_ptr()
+            } else {
+                ZERO_DITHER32.as_ptr()
             };
             if il {
-                unai_poly_gt_il(&mut cmd, state.dither32.as_ptr());
+                unai_poly_gt_il(&mut cmd, dither32);
             } else {
-                unai_poly_gt(&mut cmd, state.dither32.as_ptr());
+                unai_poly_gt(&mut cmd, dither32);
             }
             1 + i32::from(cmd.drew != 0)
         } else {
             let kind = match cf {
-                0x221 => 0,
+                0x221 | 0x021 => 0,
                 0x20 | 0x220 => 1,
                 0x22 | 0x222 => 2,
                 _ => return false,
             };
+            let clut_overlaps_x =
+                state.clut_x < area[2] && state.clut_x + 16 > area[0];
             let mut cmd = Flat {
                 words,
                 quad,
                 vram: state.vram,
-                clut_y: state.clut_y,
+                clut_y: if clut_overlaps_x { state.clut_y } else { -1 },
                 area,
                 offset,
                 skip,
+                texture: core::ptr::null(),
+                masks: [0; 2],
+                rows: core::ptr::null(),
+                lit: core::ptr::null_mut(),
+                inner,
                 stride: if shaded { 12 } else { 8 },
+                dither: core::ptr::null(),
                 kind,
                 phase,
-                ..core::mem::zeroed()
+                drew: 0,
             };
-            let dither = state.dither16.as_ptr();
-            if il {
-                unai_poly_ft_il(&mut cmd, inner, dither)
+            let dither = if cf & 512 != 0 {
+                state.dither16.as_ptr()
             } else {
-                unai_poly_ft(&mut cmd, inner, dither)
-            }
+                ZERO_DITHER.as_ptr()
+            };
+            super::poly::poly_ft(
+                &mut *(&raw mut cmd).cast::<super::poly::UnaiPolyFtCmd>(),
+                inner,
+                dither,
+                il,
+            )
         }
     };
     if il && done > 1 && state.field.lines != 0 {
@@ -208,12 +249,14 @@ pub(super) fn rows(
     dright: i32,
 ) -> bool {
     let il = state.field.track != 0;
-    if il && cf != 0x221 {
-        return false;
-    }
-    if cf != 0x241 && (start..end).contains(&state.clut_y) {
-        if matches!(cf, 0x223 | 0x233) {
-            unsafe { unai_poly_checked = 0 };
+    let clut_w = if cf & 0x60 == 0x40 { 256 } else { 16 };
+    if (start..end).contains(&state.clut_y)
+        && state.clut_x < i32::from(state.area[2])
+        && state.clut_x + clut_w > i32::from(state.area[0])
+    {
+        unsafe {
+            unai_poly_checked = 0;
+            super::unai_poly_lit8_invalidate();
         }
         return false;
     }
@@ -235,15 +278,45 @@ pub(super) fn rows(
         phase: u32::from(state.inner.phase),
     };
     let inner = &state.inner;
-    let dither = state.dither16.as_ptr();
+    let dither = if cf & 512 != 0 {
+        state.dither16.as_ptr()
+    } else {
+        ZERO_DITHER.as_ptr()
+    };
     let done = unsafe {
         match cf {
-            0x221 if il => unai_poly_4bpp_ld_rows_il(&rows, inner, dither),
-            0x221 => unai_poly_4bpp_ld_rows(&rows, inner, dither),
-            0x223 | 0x22b | 0x233 | 0x23b => {
-                unai_poly_4bpp_lb_rows(&rows, inner, dither, (cf >> 3 & 3) as i32)
+            0x221 | 0x021 if il => unai_poly_4bpp_ld_rows_il(&rows, inner, dither),
+            0x221 | 0x021 => unai_poly_4bpp_ld_rows(&rows, inner, dither),
+            0x223 | 0x22b | 0x233 | 0x23b | 0x023 | 0x02b | 0x033 | 0x03b => {
+                let m = (cf >> 3 & 3) as i32;
+                if il {
+                    unai_poly_4bpp_lb_rows_il(&rows, inner, dither, m)
+                } else {
+                    unai_poly_4bpp_lb_rows(&rows, inner, dither, m)
+                }
             }
-            0x241 => unai_poly_8bpp_ld_rows(&rows, inner, dither),
+            0x241 | 0x041 => {
+                unai_poly_8bpp_fast_rows(&rows, inner, i32::from(il), inner.color & 0xffffff, -1)
+            }
+            0x240 | 0x040 => unai_poly_8bpp_fast_rows(&rows, inner, i32::from(il), 0x808080, -1),
+            0x242 | 0x042 | 0x24a | 0x04a | 0x252 | 0x052 | 0x25a | 0x05a => {
+                unai_poly_8bpp_fast_rows(
+                    &rows,
+                    inner,
+                    i32::from(il),
+                    0x808080,
+                    (cf >> 3 & 3) as i32,
+                )
+            }
+            0x243 | 0x043 | 0x24b | 0x04b | 0x253 | 0x053 | 0x25b | 0x05b => {
+                unai_poly_8bpp_fast_rows(
+                    &rows,
+                    inner,
+                    i32::from(il),
+                    inner.color & 0xffffff,
+                    (cf >> 3 & 3) as i32,
+                )
+            }
             _ => return false,
         }
     };
@@ -253,10 +326,16 @@ pub(super) fn rows(
     done != 0
 }
 
+static ZERO_DITHER: [[i16; 4]; 4] = [[0; 4]; 4];
+
 pub(super) fn span(state: &Unai, cf: u32, dst: *mut u16, count: u32, y: i32) -> bool {
     let mask = (cf & 256) << 7;
     let inner = &state.inner;
-    let dither = state.dither16.as_ptr();
+    let dither = if cf & 512 != 0 {
+        state.dither16.as_ptr()
+    } else {
+        ZERO_DITHER.as_ptr()
+    };
     let color = u32::from(inner.pixel);
     let mode = (cf >> 3 & 3) as i32;
     unsafe {
@@ -267,13 +346,13 @@ pub(super) fn span(state: &Unai, cf: u32, dst: *mut u16, count: u32, y: i32) -> 
         if cf & 0xe7 == 2 {
             return unai_poly_blend(dst, count, color, mode, mask) != 0;
         }
-        if cf & 0x2ff == 0x281 {
+        if cf & 0xff == 0x81 {
             return unai_poly_gouraud_d(dst, count, inner, dither, y, mask) != 0;
         }
-        if cf & 0x2ff == 0x2a1 {
+        if cf & 0xff == 0xa1 {
             return unai_poly_4bpp_gd(dst, count, inner, dither, y, mask) != 0;
         }
-        if cf == 0x2a3 {
+        if cf == 0x2a3 || cf == 0x0a3 {
             return unai_poly_4bpp_gb(dst, count, inner, dither, y) != 0;
         }
         if cf & 0x3e5 == 0x221 && cf & 10 != 2 {

@@ -109,7 +109,8 @@ pub(super) const RV32REC_CHECK: usize = 12;
 pub(super) const RV32REC_BODY: usize = 16;
 pub(super) const RV32REC_SLOT: usize = 8;
 pub(super) const RV32REC_SLOTS: usize = 64;
-pub(super) const RV32REC_LOW: usize = 512;
+/// Where the registers kept for a resume are, from `psxRegs` (`jit_stack.S`).
+pub(super) const RV32REC_RESUME_AT: usize = 896;
 pub(super) const RV32REC_KNOWN_BOARD: usize = 880;
 pub(super) const RV32REC_GTE_UNR: u32 = 0x0200_0080;
 pub(super) const RV32REC_GTE_Q: u32 = 0x10;
@@ -848,8 +849,6 @@ pub static mut rv32rec_t1_fails: u32 = 0;
 pub static mut rv32rec_t1_rewords: u32 = 0;
 #[unsafe(no_mangle)]
 pub static mut rv32rec_t1_pair_fails: u32 = 0;
-#[unsafe(no_mangle)]
-pub static mut rv32rec_low: *mut u8 = ptr::null_mut();
 
 #[inline(always)]
 pub(super) unsafe fn tick_on() -> bool {

@@ -25,6 +25,9 @@ frame:
   CLI and frame upload page unpack stored or Deflate ZIPs locally and send
   each game separately. Folder names and unrelated files are skipped.
   Use distinct filenames within each archive.
+  For PS1, select a single-track MODE2/2352 CHD without pregap in Games.
+  Android and desktop decode it during upload, sending the image as `.img`
+  followed by its `.cue` sheet. This needs PS1 firmware and a seekable file.
 - **Recipes:** from a link, pasted text, or photos of a card or book pages
   (handwritten too): front, back and every page become one recipe, without
   page numbers, ads and stories. Lines that may be misread are marked in the

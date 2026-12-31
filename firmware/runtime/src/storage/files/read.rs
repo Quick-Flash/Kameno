@@ -4,6 +4,8 @@
 
 use super::*;
 
+pub(super) const OPEN_SLOTS: usize = 12;
+
 pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32, usize), kameno_protocol::messages::ErrorCode> {
     use embedded_io_async::{Read, Seek, SeekFrom};
     use kameno_protocol::messages::ErrorCode;
@@ -14,13 +16,52 @@ pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32
     let disc = name.trim_start_matches('/').starts_with("ROMS/")
         && [".bin", ".img"].iter().any(|end| name.len() > 4 && name.as_bytes().get(name.len() - 4..).is_some_and(|e| e.eq_ignore_ascii_case(end.as_bytes())));
     let video = video || (cfg!(feature = "ps1") && disc);
-    let open = if video { kept.take().filter(|open| open.path.as_str() == Some(name)) } else { None };
+
+    // Pick the best open handle for `name`: exact match or closest forward seek
+    // (`at <= offset`). Keeping multiple slots avoids walking a 700 MB FAT32
+    // cluster chain whenever a PS1 game alternates between data and CD audio.
+    let mut known_total: Option<u32> = None;
+    let mut best_idx: Option<usize> = None;
+    let mut best_dist: u32 = u32::MAX;
+    if video {
+        for (i, slot) in kept.iter().enumerate() {
+            if let Some(open) = slot
+                && open.path.as_str() == Some(name)
+            {
+                known_total = Some(open.total);
+                if open.at <= offset {
+                    let dist = offset - open.at;
+                    if dist < best_dist {
+                        best_dist = dist;
+                        best_idx = Some(i);
+                    }
+                }
+            }
+        }
+    }
+
+    // Only reuse an existing handle if it is at or before `offset` and within
+    // 16 MiB (leaving earlier handles parked as checkpoints so backward seeks
+    // do not have to walk from cluster 0).
+    let open = best_idx.and_then(|i| {
+        if best_dist <= 16 * 1024 * 1024 {
+            kept[i].take()
+        } else {
+            None
+        }
+    });
     let (mut file, total, at) = match open {
         Some(open) => (open.file, open.total, open.at),
         None => {
             let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
-            let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
-            (file, total, total)
+            let (total, at) = match known_total {
+                Some(total) => (total, 0),
+                None => {
+                    let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
+                    (total, total)
+                }
+            };
+            (file, total, at)
         }
     };
     let start = offset.min(total);
@@ -37,7 +78,24 @@ pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32
         }
     }
     if video {
-        *kept = Some(OpenVideo { path: *path, file, total, at: start + len as u32 });
+        static TICK: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(1);
+        let used = TICK.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let entry = OpenVideo { path: *path, file, total, at: start + len as u32, used };
+        if let Some(empty) = kept.iter_mut().find(|s| s.is_none()) {
+            *empty = Some(entry);
+        } else {
+            // Evict the least recently used handle (preferring handles of other files).
+            let evict = kept
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, s)| match s {
+                    Some(o) if o.path.as_str() == Some(name) => (1u8, o.used),
+                    Some(o) => (0u8, o.used),
+                    None => (0u8, 0),
+                })
+                .map_or(0, |(i, _)| i);
+            kept[evict] = Some(entry);
+        }
     }
     Ok((total, len))
 }
@@ -49,12 +107,14 @@ pub(super) struct OpenVideo {
     file: FatFile,
     total: u32,
     at: u32,
+    used: u32,
 }
 
 // SAFETY: only the SD owner task uses it.
 unsafe impl Send for OpenVideo {}
 
-pub(super) static OPEN_VIDEO: Mutex<CriticalSectionRawMutex, Option<OpenVideo>> = Mutex::new(None);
+pub(super) static OPEN_VIDEO: Mutex<CriticalSectionRawMutex, [Option<OpenVideo>; OPEN_SLOTS]> =
+    Mutex::new([const { None }; OPEN_SLOTS]);
 
 /// Bytes the card is read in for protocol reads: a download asks for
 /// `READ_MAX` at a time, and opening and seeking the file for each would

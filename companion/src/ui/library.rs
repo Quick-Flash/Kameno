@@ -14,7 +14,7 @@ use zgui_ui::prelude::*;
 use super::groups::{self, Groups, MemberChipsProps};
 use super::home::{PlayerProps, do_now};
 use super::parts::*;
-use super::platform::{self, Picked};
+use super::platform;
 use super::{State, icons, in_background};
 use crate::core::link::{FileInfo, Link};
 use crate::core::{FileKind, Frame, http, list, rom};
@@ -48,7 +48,7 @@ pub const GAMES: Spec = Spec {
     mime: "*/*",
     ext: list::GROUP,
     limit: rom::limit,
-    wrong_kind: "choose a ROM, PICO-8 cart or ZIP of games",
+    wrong_kind: "choose a ROM, PS1 CHD, PICO-8 cart or ZIP of games",
     heading: "Games",
     one: "game",
     many: "games",
@@ -191,6 +191,7 @@ fn extension(name: &str) -> String {
 fn console(name: &str) -> &'static str {
     match extension(name).as_str() {
         "gb" | "gbc" => "Game Boy",
+        "cue" => "PS1",
         "gba" => "GBA",
         "nes" => "NES",
         "sfc" | "smc" => "SNES",
@@ -307,7 +308,7 @@ fn fetch_covers(m: Library, frame: Frame, names: Vec<String>) {
     });
 }
 
-fn send(s: State, m: Library, frame: Frame, files: Vec<Picked>) {
+fn send(s: State, m: Library, frame: Frame, files: Vec<(String, std::fs::File)>) {
     let spec = m.spec;
     let into = m.open.get_untracked().and_then(|g| m.groups.get(&g));
     let folder = m.groups.upload_folder(into.as_ref().map(|g| g.file.as_str()));
@@ -318,15 +319,11 @@ fn send(s: State, m: Library, frame: Frame, files: Vec<Picked>) {
     std::thread::spawn(move || {
         let mut failures = Vec::new();
         let mut names = Vec::new();
-        for (n, file) in files.into_iter().enumerate() {
-            let mut send_one = |name: &str, bytes: &[u8], index: usize, count: usize| {
-                check(spec, name, bytes)?;
-                let title = title(name);
-                ui.post(move || s.status.set(format!("Sending {title}...")));
+        for (n, (name, mut file)) in files.into_iter().enumerate() {
+            let progress = |size: f64, index: usize, count: usize| {
                 let progress_ui = ui.clone();
-                let size = bytes.len().max(1) as f64;
                 let mut last = 0;
-                let reply = http::upload(frame.http(), &folder, name, bytes, move |done| {
+                move |done: usize| {
                     let item = (index as f64 + done as f64 / size) / count as f64;
                     let part = (n as f64 + item) / total as f64;
                     let percent = (part * 100.0) as u32;
@@ -334,23 +331,50 @@ fn send(s: State, m: Library, frame: Frame, files: Vec<Picked>) {
                         last = percent;
                         progress_ui.post(move || s.progress.set(Some(part)));
                     }
-                })?;
-                if !reply.ok() {
-                    return Err(reply.body);
                 }
-                if is_cart(name) {
-                    let _ = keep_cover(name, bytes);
+            };
+            let result = (|| {
+                if spec.kind == FileKind::Rom && extension(&name) == "chd" {
+                    let label = name.clone();
+                    ui.post(move || s.status.set(format!("Sending {label}...")));
+                    let game = rom::disc(file, &name)?;
+                    let reply = http::upload_disc(frame.http(), &game.image, game.disc, game.size, progress(game.size as f64, 0, 1))?;
+                    if !reply.ok() {
+                        return Err(reply.body);
+                    }
+                    let reply = http::upload(frame.http(), "", &game.cue, game.sheet.as_bytes(), |_| {})?;
+                    if !reply.ok() {
+                        return Err(reply.body);
+                    }
+                    names.push(game.cue);
+                    return Ok(());
                 }
-                names.push(name.to_owned());
-                Ok(())
-            };
-            let result = if spec.kind == FileKind::Rom && rom::is_zip(&file.name) {
-                rom::unpack(&file.bytes, send_one)
-            } else {
-                send_one(&file.name, &file.bytes, 0, 1)
-            };
+                let mut send_one = |name: &str, bytes: &[u8], index: usize, count: usize| {
+                    check(spec, name, bytes)?;
+                    let title = title(name);
+                    ui.post(move || s.status.set(format!("Sending {title}...")));
+                    let reply = http::upload(frame.http(), &folder, name, bytes, progress(bytes.len().max(1) as f64, index, count))?;
+                    if !reply.ok() {
+                        return Err(reply.body);
+                    }
+                    if is_cart(name) {
+                        let _ = keep_cover(name, bytes);
+                    }
+                    names.push(name.to_owned());
+                    Ok(())
+                };
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|e| e.to_string())?;
+                if spec.kind == FileKind::Rom && rom::is_zip(&name) {
+                    rom::unpack(&bytes, send_one)
+                } else if extension(&name) == "cue" {
+                    Err("Choose the PS1 CHD file".into())
+                } else {
+                    send_one(&name, &bytes, 0, 1)
+                }
+            })();
             if let Err(e) = result {
-                failures.push(format!("{}: {e}", file.name));
+                failures.push(format!("{name}: {e}"));
             }
         }
         let put = groups::sent(frame, spec.folder, spec.ext, into.as_ref(), &names);
@@ -372,7 +396,7 @@ pub fn choose_files(s: State, m: Library) {
         return s.status.set("Not connected to a frame yet.".into());
     };
     let ui = ui();
-    platform::pick(m.spec.mime, move |picked| {
+    platform::pick_files(m.spec.mime, move |picked| {
         ui.post(move || match picked {
             Err(e) => s.status.set(e),
             Ok(files) if files.is_empty() => {}

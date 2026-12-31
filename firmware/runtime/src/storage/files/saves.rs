@@ -186,22 +186,9 @@ fn sibling_save_name(name: &str, suffix: &[u8]) -> Option<SiblingSaveName> {
 }
 
 async fn save_has_exact_len(dir: &SaveDir<'_>, name: &str, expected: usize) -> bool {
-    use embedded_io_async::Read;
+    use embedded_io_async::{Seek, SeekFrom};
     let Ok(mut file) = dir.open_file(name).await else { return false };
-    let mut total = 0usize;
-    let mut scratch = [0u8; 128];
-    loop {
-        match file.read(&mut scratch).await {
-            Ok(0) => return total == expected,
-            Ok(n) => {
-                total = total.saturating_add(n);
-                if total > expected {
-                    return false;
-                }
-            }
-            Err(_) => return false,
-        }
-    }
+    matches!(file.seek(SeekFrom::End(0)).await, Ok(len) if len == expected as u64)
 }
 
 async fn remove_save_if_present(dir: &SaveDir<'_>, name: &str) -> bool {

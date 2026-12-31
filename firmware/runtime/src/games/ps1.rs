@@ -23,6 +23,12 @@ pub static PICTURES: crate::media::pictures::Pictures =
     crate::media::pictures::Pictures::with_count(3);
 /// Wakes the task that draws, on core 1.
 static DRAW: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Wakes the display task immediately when a new PS1 picture is published.
+static PUBLISHED_SIGNAL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+pub async fn wait_published() {
+    PUBLISHED_SIGNAL.wait().await;
+}
 
 /// The console's drawing, on the core the console does not run on. Spawned on
 /// core 1, and boot-pinned there.
@@ -111,6 +117,8 @@ fn image_of(cue: &[u8]) -> Option<Path> {
 
 static GPU_US: AtomicU32 = AtomicU32::new(0);
 static PICTURE_US: AtomicU32 = AtomicU32::new(0);
+static PUBLISHED: AtomicU32 = AtomicU32::new(0);
+pub(crate) static PRESENTED: AtomicU32 = AtomicU32::new(0);
 
 fn publish(picture: &kameno_ps1::Picture) {
     let before = platform::now_us();
@@ -119,11 +127,15 @@ fn publish(picture: &kameno_ps1::Picture) {
     let Some(mut drawing) = PICTURES.take_free() else {
         return;
     };
+    let pic_w = width.next_multiple_of(8).min(WIDTH);
     drawing.image.width = width;
     drawing.image.height = height;
-    picture.draw(drawing.image.pixels_mut(), WIDTH as usize);
+    drawing.image.pic_w = pic_w;
+    picture.draw(drawing.image.pixels_mut(), pic_w as usize);
     SIZE.store(width << 16 | height, Ordering::Relaxed);
     PICTURES.publish(drawing);
+    PUBLISHED.fetch_add(1, Ordering::Relaxed);
+    PUBLISHED_SIGNAL.signal(());
     PICTURE_US.fetch_add(platform::now_us().wrapping_sub(before) as u32, Ordering::Relaxed);
 }
 
@@ -154,15 +166,21 @@ impl Saver {
             };
             self.finish_write(written);
         }
-        // A save takes a game many frames.
+        // A save takes a game many frames. Skip writing when the card bytes
+        // match what is already on SD (games often re-probe or re-write
+        // unchanged header sectors at boot).
         if machine.card_written() {
             self.changed = true;
         } else if self.changed
             && let Some(card) = machine.card()
         {
-            self.image.copy_from_slice(card);
-            self.pending = crate::storage::files::store_save_start(&self.name, &self.image).await;
-            self.changed = !self.pending;
+            if card == self.image.as_slice() {
+                self.changed = false;
+            } else {
+                self.image.copy_from_slice(card);
+                self.pending = crate::storage::files::store_save_start(&self.name, &self.image).await;
+                self.changed = !self.pending;
+            }
         }
     }
 
@@ -185,6 +203,14 @@ impl Saver {
     }
 }
 
+/// Wait for the read ahead of the disc, if there is one.
+async fn finish_ahead(ahead: &mut Option<u64>, machine: &mut Machine) {
+    if ahead.take().is_some() {
+        let read = crate::storage::files::read_ahead_done().await;
+        machine.ahead_done(read.is_ok_and(|(_, len)| len != 0));
+    }
+}
+
 /// Play the game of the sheet `cue`.
 pub async fn run(
     cue: PsramBuf,
@@ -200,6 +226,7 @@ pub async fn run(
         return Err(StartError::NoMemory);
     }
     // No card yet: the console formats a new one.
+    let save = if option_env!("KAMENO_PS1_TEST").is_some() { None } else { save };
     let mut card = vec![0; CARD];
     let found = match &save {
         Some(name) => crate::storage::files::load_save(name, &mut card).await,
@@ -207,7 +234,7 @@ pub async fn run(
     };
     let mut saver = save.map(|name| Saver {
         name,
-        image: vec![0; CARD],
+        image: if found { card.clone() } else { vec![0; CARD] },
         changed: false,
         pending: false,
     });
@@ -235,9 +262,15 @@ pub async fn run(
     let mut started = false;
     let mut paced: Option<platform::dma::Paced> = None;
     let mut bench_frame = 0u32;
+    // Where the disc is being read ahead. Its buffer is the machine's, so every
+    // way out of the loop waits for the read first.
+    let mut ahead: Option<u64> = None;
     // Frames, the time emulating them and drawing them, and reads of the disc.
     let mut disc_us = 0;
+    let mut max_disc_us = 0u64;
+    let mut max_emulate_us = 0u64;
     let mut audio_us = 0;
+    let mut sound_samples = 0u64;
     let mut window = (platform::now_us(), 0u32, 0u64, 0u32);
     loop {
         if started {
@@ -254,11 +287,39 @@ pub async fn run(
         }
         let held = PAD.load(Ordering::Relaxed) as u16 | crate::games::controls::held();
         let held = if option_env!("KAMENO_TEK_BENCH").is_some() {
-            let press = match bench_frame {
-                0..=630 if bench_frame % 90 < 6 => 8,
-                631..=1560 if bench_frame % 50 < 6 => 2,
-                1561.. if bench_frame % 40 < 8 => 2 | 16,
-                _ => 0,
+            let press = if image.as_str().is_some_and(|s| s.contains("Gran Turismo")) {
+                match bench_frame {
+                    // Skip Sony/Polyphony logos and intro FMV (starts ~18s / frame 1000)
+                    0..=1500 if bench_frame % 90 < 6 => 8,
+                    // Navigate Arcade -> Race -> Class -> Car -> Track -> Transmission
+                    1501..=2600 if bench_frame % 45 < 6 => 2,
+                    // Accelerate during 3D race
+                    2601.. => 2,
+                    _ => 0,
+                }
+            } else if image.as_str().is_some_and(|s| s.contains("Driver")) {
+                // Menus to "Take a Ride", Miami by day, then hold the
+                // accelerator through the city, steering a little now and then.
+                let tap = bench_frame % 90 < 6;
+                let right = [3900, 4100, 4300, 4500, 4700].iter().any(|&at| (at..at + 12).contains(&bench_frame));
+                match bench_frame {
+                    0..1800 if tap => 8,
+                    2400..2500 if (bench_frame - 2400) % 90 < 6 => 2,
+                    5000..6300 if (bench_frame - 5000) % 200 < 12 => 2,
+                    6400.. => {
+                        let steer = |from: u32| bench_frame >= from && (bench_frame - from) % 700 < 18;
+                        2 | if steer(6700) { 16 } else { 0 } | if steer(7050) { 32 } else { 0 }
+                    }
+                    _ if right => 16,
+                    _ => 0,
+                }
+            } else {
+                match bench_frame {
+                    0..=630 if bench_frame % 90 < 6 => 8,
+                    631..=1560 if bench_frame % 50 < 6 => 2,
+                    1561.. if bench_frame % 40 < 8 => 2 | 16,
+                    _ => 0,
+                }
             };
             held | press
         } else {
@@ -274,7 +335,7 @@ pub async fn run(
             let step = machine.step(buttons(held));
             emulate += platform::now_us().wrapping_sub(before);
             match step {
-                Step::Read { offset, into } => {
+                Step::Read { offset, into } if ahead != Some(offset) => {
                     window.3 += 1;
                     let before = platform::now_us();
                     let read = match u32::try_from(offset) {
@@ -283,15 +344,27 @@ pub async fn run(
                             .ok(),
                         Err(_) => None,
                     };
-                    disc_us += platform::now_us().wrapping_sub(before);
+                    let d = platform::now_us().wrapping_sub(before);
+                    disc_us += d;
+                    if d > max_disc_us {
+                        max_disc_us = d;
+                    }
                     if read.is_none_or(|(_, len)| len == 0) {
                         warn!("ps1: could not read the disc at {}", offset);
                         machine.read_failed();
                     }
                 }
+                Step::Read { .. } => {
+                    let before = platform::now_us();
+                    finish_ahead(&mut ahead, &mut machine).await;
+                    disc_us += platform::now_us().wrapping_sub(before);
+                }
                 Step::Started => break false,
                 Step::Frame => break true,
-                Step::Failed(step) => return Err(StartError::Console(step)),
+                Step::Failed(step) => {
+                    finish_ahead(&mut ahead, &mut machine).await;
+                    return Err(StartError::Console(step));
+                }
             }
         };
         if !frame {
@@ -307,24 +380,66 @@ pub async fn run(
             continue;
         }
 
+        // Also collect a read that nothing waited for, as after a seek.
+        if ahead.is_some()
+            && let Some(read) = crate::storage::files::try_read_ahead_done()
+        {
+            ahead = None;
+            machine.ahead_done(read.is_ok_and(|(_, len)| len != 0));
+        }
+        if ahead.is_none()
+            && let Some((offset, into)) = machine.read_ahead()
+        {
+            let started = match u32::try_from(offset) {
+                Ok(at) => crate::storage::files::read_ahead_start(&image, at, into).await,
+                Err(_) => false,
+            };
+            if started {
+                window.3 += 1;
+                ahead = Some(offset);
+            } else {
+                machine.ahead_done(false);
+            }
+        }
+
         let drawn = platform::now_us();
         bench_frame += 1;
         window.1 += 1;
         window.2 += emulate;
+        if emulate > max_emulate_us {
+            max_emulate_us = emulate;
+        }
 
         let passed = drawn.wrapping_sub(window.0);
         if passed >= 5_000_000 {
             let frames = u64::from(window.1);
             let buckets = kameno_ps1::gpu_profile();
-            info!("ps1 GPU us/frame: flat {} textured {} gouraud {} GT {} sprites {} other {}",
-                buckets[0] as u64 / frames / 400, buckets[1] as u64 / frames / 400,
-                buckets[2] as u64 / frames / 400, buckets[3] as u64 / frames / 400,
-                buckets[4] as u64 / frames / 400, buckets[5] as u64 / frames / 400);
+            if buckets.iter().any(|&v| v != 0) {
+                info!("ps1 GPU us/frame: flat {} textured {} gouraud {} GT {} sprites {} other {}",
+                    buckets[0] as u64 / frames / 400, buckets[1] as u64 / frames / 400,
+                    buckets[2] as u64 / frames / 400, buckets[3] as u64 / frames / 400,
+                    buckets[4] as u64 / frames / 400, buckets[5] as u64 / frames / 400);
+                let (d, dcf, scf) = kameno_ps1::gpu_detail_profile();
+                info!(
+                    "ps1 GPU detail us/f: b_gt {} b_ft {} rows {} fspan {} direct {} (cf={:#x}) log {} | spr fast {} lit4 {} dir {} (cf={:#x}) sc {} | comp {} cspace_miss {}",
+                    d[0] as u64 / frames / 400, d[1] as u64 / frames / 400,
+                    d[2] as u64 / frames / 400, d[3] as u64 / frames / 400,
+                    d[4] as u64 / frames / 400, dcf, d[5] as u64 / frames / 400,
+                    d[6] as u64 / frames / 400, d[7] as u64 / frames / 400,
+                    d[8] as u64 / frames / 400, scf, d[9] as u64 / frames / 400,
+                    d[10] as u64 / frames / 400, d[11],
+                );
+            }
             let (mdec, spu, jit, dma) = kameno_ps1::take_core_cycles();
+            let gaps = crate::chime::UNDERRUNS.swap(0, Ordering::Relaxed);
+            let gap_ms = crate::chime::UNDERRUN_US.swap(0, Ordering::Relaxed) / 1000;
             info!(
-                "ps1: {} frames a second, emulate {} us, GPU {} wait {} us, MDEC {} SPU {} JIT {} DMA {} disc {} audio {} us, picture {} us, {} disc reads, {}x{}",
+                "ps1: {} emulated, {} published, {} presented fps, emulate {} (max {}) us, GPU {} wait {} us, MDEC {} SPU {} JIT {} DMA {} disc {} (max {}) audio {} us ({} smp, {} gaps/{} ms), picture {} us, {} disc reads, {}x{}",
                 frames * 1_000_000 / passed,
+                u64::from(PUBLISHED.swap(0, Ordering::Relaxed)) * 1_000_000 / passed,
+                u64::from(PRESENTED.swap(0, Ordering::Relaxed)) * 1_000_000 / passed,
                 window.2 / frames,
+                max_emulate_us,
                 u64::from(GPU_US.swap(0, Ordering::Relaxed)) / frames,
                 u64::from(kameno_ps1::take_wait_cycles()) / frames / 400,
                 u64::from(mdec) / frames / 400,
@@ -332,14 +447,21 @@ pub async fn run(
                 u64::from(jit) / frames / 400,
                 u64::from(dma) / frames / 400,
                 disc_us / frames,
+                max_disc_us,
                 audio_us / frames,
+                sound_samples / frames,
+                gaps,
+                gap_ms,
                 u64::from(PICTURE_US.swap(0, Ordering::Relaxed)) / frames,
                 window.3,
                 size().0,
                 size().1,
             );
             disc_us = 0;
+            max_disc_us = 0;
+            max_emulate_us = 0;
             audio_us = 0;
+            sound_samples = 0;
             window = (drawn, 0, 0, 0);
         }
         if FRAMES.fetch_add(1, Ordering::Relaxed) % SAVE_INTERVAL == 0
@@ -350,9 +472,10 @@ pub async fn run(
         let before_audio = platform::now_us();
         sound.clear();
         machine.take_sound(&mut sound);
+        sound_samples += sound.len() as u64;
         // The speaker, or a timer while muted, paces the frames.
         if output
-            .play_frame(&mut sound, begin, crate::chime::DISPLAY_FRAME_US)
+            .play_frame_with_limit(&mut sound, begin, crate::chime::DISPLAY_FRAME_US, 120_000)
             .await
             .is_err()
         {
@@ -362,6 +485,7 @@ pub async fn run(
         embassy_futures::yield_now().await;
     }
     drop(paced);
+    finish_ahead(&mut ahead, &mut machine).await;
     if let Some(saver) = &mut saver {
         saver.finish(&mut machine).await;
     }

@@ -179,9 +179,40 @@ extern "C" fn scond_signal(cond: &AtomicU32) {
 }
 
 static COMMANDS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+static DETAIL: [AtomicU32; 12] = [const { AtomicU32::new(0) }; 12];
+static LAST_DIRECT_CF: AtomicU32 = AtomicU32::new(0);
+static LAST_SPR_CF: AtomicU32 = AtomicU32::new(0);
 
 pub fn gpu_profile() -> [u32; 6] {
     core::array::from_fn(|i| COMMANDS[i].swap(0, Ordering::Relaxed))
+}
+
+pub fn gpu_detail_profile() -> ([u32; 12], u32, u32) {
+    (
+        core::array::from_fn(|i| DETAIL[i].swap(0, Ordering::Relaxed)),
+        LAST_DIRECT_CF.swap(0, Ordering::Relaxed),
+        LAST_SPR_CF.swap(0, Ordering::Relaxed),
+    )
+}
+
+#[cfg(feature = "profile")]
+pub(crate) fn prof_add(slot: usize, start: u32) {
+    DETAIL[slot].fetch_add(cycles().wrapping_sub(start), Ordering::Relaxed);
+}
+
+#[cfg(feature = "profile")]
+pub(crate) fn prof_inc(slot: usize) {
+    DETAIL[slot].fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(feature = "profile")]
+pub(crate) fn prof_direct_cf(cf: u32) {
+    LAST_DIRECT_CF.store(cf, Ordering::Relaxed);
+}
+
+#[cfg(feature = "profile")]
+pub(crate) fn prof_spr_cf(cf: u32) {
+    LAST_SPR_CF.store(cf, Ordering::Relaxed);
 }
 
 #[unsafe(no_mangle)]

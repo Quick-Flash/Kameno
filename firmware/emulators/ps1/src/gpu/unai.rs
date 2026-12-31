@@ -5,12 +5,16 @@
 use super::types::*;
 #[cfg(target_os = "none")]
 mod fast;
+#[cfg(target_os = "none")]
+mod poly;
+#[cfg(target_os = "none")]
+mod sprite;
 
 unsafe extern "C" {
     #[cfg(target_os = "none")]
     static unai_fill: Option<unsafe extern "C" fn(*mut u16, i32, i32, i32, i32, u16, i32) -> bool>;
     #[cfg(target_os = "none")]
-    fn kameno_flat(packet: *mut u32, step: i32, vertices: i32) -> bool;
+    fn unai_poly_lit8_invalidate();
     #[cfg(all(feature = "profile", target_os = "none"))]
     fn kameno_gpu_cmd(cmd: u32, start: u32);
 }
@@ -43,9 +47,9 @@ pub(super) unsafe extern "C" fn renderer_do_cmd_list(
             #[cfg(all(feature = "profile", target_os = "none"))]
             let timestamp = super::kameno_cycles();
 
-            start.copy_to_nonoverlapping(packet, length as usize);
             if !(0x20..0x40).contains(&cmd) {
                 reset_poly();
+                start.copy_to_nonoverlapping(packet, length as usize);
             }
             match cmd {
                 0x1f | 0x80..=0xdf => break,
@@ -83,7 +87,10 @@ pub(super) unsafe extern "C" fn renderer_do_cmd_list(
                         break;
                     }
                 }
-                0x02 | 0x20..=0x43 | 0x50..=0x53 | 0x60..=0x6b | 0x70..=0x7f => {
+                0x20..=0x3f => {
+                    draw_poly(cmd as u32, start, &mut sum, &mut last);
+                }
+                0x02 | 0x40..=0x43 | 0x50..=0x53 | 0x60..=0x6b | 0x70..=0x7f => {
                     draw(cmd as u32, &mut sum, &mut last);
                 }
                 _ => {}
@@ -203,8 +210,33 @@ pub(super) unsafe extern "C" fn renderer_finish() {}
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn renderer_flush_queues() {}
 
+#[cfg(target_os = "none")]
+#[repr(C)]
+struct Lit8SprCache {
+    table: [u32; 256],
+    clut: *const u16,
+    color: u32,
+    valid: bool,
+}
+
+#[cfg(target_os = "none")]
+#[unsafe(link_section = ".bss.psram")]
+static mut LIT8_SPR: Lit8SprCache = Lit8SprCache {
+    table: [0; 256],
+    clut: core::ptr::null(),
+    color: 0,
+    valid: false,
+};
+
 #[unsafe(no_mangle)]
-pub(super) unsafe extern "C" fn renderer_update_caches(_: i32, _: i32, _: i32, _: i32, _: i32) {}
+pub(super) unsafe extern "C" fn renderer_update_caches(_: i32, _: i32, _: i32, _: i32, _: i32) {
+    #[cfg(target_os = "none")]
+    unsafe {
+        unai_poly_lit8_invalidate();
+        sprite::unai_sprite_invalidate();
+        LIT8_SPR.valid = false;
+    }
+}
 
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn renderer_set_config(config: *const RearmedCbs) {
@@ -363,8 +395,161 @@ unsafe fn reset_poly() {
     }
 }
 
+#[cfg(any(target_os = "none", test))]
+#[inline(always)]
+unsafe fn approx_flat(packet: *const u32, step: usize, vertices: usize, limit: u32) -> Option<u32> {
+    let first = unsafe { packet.read() };
+    // Uniform lighting needs no channel ranges or averaging.
+    let mut start = 1;
+    while start < vertices && (first ^ unsafe { packet.add(start * step).read() }) & 0xffffff == 0 {
+        start += 1;
+    }
+    if start == vertices {
+        return Some(first & 0xfff8f8f8);
+    }
+    let mut lo_r = first & 255;
+    let mut hi_r = lo_r;
+    let mut sum_r = lo_r * start as u32;
+    let mut lo_g = (first >> 8) & 255;
+    let mut hi_g = lo_g;
+    let mut sum_g = lo_g * start as u32;
+    let mut lo_b = (first >> 16) & 255;
+    let mut hi_b = lo_b;
+    let mut sum_b = lo_b * start as u32;
+    for v in start..vertices {
+        let c = unsafe { packet.add(v * step).read() };
+        let r = c & 255;
+        let g = (c >> 8) & 255;
+        let b = (c >> 16) & 255;
+        lo_r = lo_r.min(r);
+        hi_r = hi_r.max(r);
+        lo_g = lo_g.min(g);
+        hi_g = hi_g.max(g);
+        lo_b = lo_b.min(b);
+        hi_b = hi_b.max(b);
+        if (hi_r - lo_r) | (hi_g - lo_g) | (hi_b - lo_b) > limit {
+            return None;
+        }
+        sum_r += r;
+        sum_g += g;
+        sum_b += b;
+    }
+    let (r, g, b) = if vertices == 4 {
+        (sum_r >> 2, sum_g >> 2, sum_b >> 2)
+    } else {
+        ((sum_r * 0x5556) >> 16, (sum_g * 0x5556) >> 16, (sum_b * 0x5556) >> 16)
+    };
+    Some((first & 0xff00_0000) | ((r & 0xf8) | ((g & 0xf8) << 8) | ((b & 0xf8) << 16)))
+}
+
 fn needs_light(color: u32) -> bool {
     color & 0xf8f8f8 != 0x808080
+}
+
+unsafe fn draw_poly(cmd: u32, words: *const u32, sum: &mut i32, last: &mut i32) {
+    unsafe {
+        let flags = GPU_UNAI.config[0];
+        let blend = if flags & 64 != 0 && cmd & 2 != 0 {
+            u32::from(GPU_UNAI.blend) | 2
+        } else {
+            0
+        };
+        let msb = u32::from(GPU_UNAI.msb);
+        let shaded = cmd & 16 != 0;
+        let textured = cmd & 4 != 0;
+        let light = flags & 16 != 0 && cmd & 1 == 0;
+        let quad = cmd & 8 != 0;
+        let dither = flags & 128 != 0
+            && (shaded || cmd & 1 == 0)
+            && (GPU_UNAI.config[1] & 1 != 0 || GPU_UNAI.gp1 & 512 != 0);
+        if textured {
+            let page = *words.add(if shaded { 5 } else { 4 }) >> 16;
+            if page != GPU_UNAI.poly_page {
+                GPU_UNAI.poly_page = page;
+                set_texture(page as u16);
+            }
+            if quad && !dither {
+                let stride = if shaded { 3 } else { 2 };
+                if (*words.add(1) ^ *words.add(1 + stride)) & 0xffff_0000 == 0 {
+                    let packet = (&raw mut GPU_UNAI.packet).cast::<u32>();
+                    let count = if shaded {
+                        super::prim::prim_try_simplify_quad_gt(packet.cast(), words.cast())
+                    } else {
+                        super::prim::prim_try_simplify_quad_t(packet.cast(), words.cast())
+                    };
+                    if count > 0 {
+                        GPU_UNAI.poly_clut = u32::MAX;
+                        for i in 0..count {
+                            if i != 0 {
+                                packet.add(i as usize * 4).copy_to_nonoverlapping(packet, 4);
+                            }
+                            draw(GPU_UNAI.packet[0] >> 24, sum, last);
+                        }
+                        return;
+                    }
+                }
+            }
+            let clut = *words.add(2) >> 16;
+            if clut != GPU_UNAI.poly_clut {
+                GPU_UNAI.poly_clut = clut;
+                set_clut(clut as u16);
+            }
+        }
+        let mut index = msb | u32::from(GPU_UNAI.masking) | (u32::from(dither) << 9);
+        if blend != 0 {
+            index |= u32::from(GPU_UNAI.blend) | 2;
+        }
+        if textured {
+            index |= u32::from(GPU_UNAI.texture_mode);
+        }
+        #[cfg_attr(not(target_os = "none"), allow(unused_mut))]
+        let mut color = *words;
+        let mut gouraud = shaded && (!textured || light);
+        let mut lighting = light && textured;
+        if gouraud {
+            let step = if textured { 3 } else { 2 };
+            let vertices = if quad { 4 } else { 3 };
+            #[cfg(target_os = "none")]
+            {
+                let limit = if textured && GPU_UNAI.texture_mode == 0x40 {
+                    128
+                } else {
+                    64
+                };
+                if let Some(flat_col) = approx_flat(words, step, vertices, limit) {
+                    color = flat_col;
+                    gouraud = false;
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            {
+                if (textured || !dither)
+                    && (1..vertices).all(|i| (color ^ *words.add(i * step)) & 0xf8f8f8 == 0)
+                {
+                    gouraud = false;
+                }
+            }
+            if !gouraud && !dither && !needs_light(color) {
+                lighting = false;
+            }
+        } else if !shaded && lighting && flags & 32 != 0 {
+            let rgb = color.to_le_bytes();
+            lighting = rgb[0] <= 95 || rgb[1] <= 95 || rgb[2] <= 95;
+        }
+        if gouraud {
+            index |= 129;
+        } else if lighting {
+            index |= 1;
+        }
+        polygon(index, quad, textured, shaded, words, color);
+        let cycles = match (shaded, textured) {
+            (false, false) => GPUT_POLY_BASE,
+            (false, true) => GPUT_POLY_BASE_T,
+            (true, false) => GPUT_POLY_BASE_G,
+            (true, true) => GPUT_POLY_BASE_GT,
+        };
+        gput_sum(sum, last, cycles);
+    }
 }
 
 unsafe fn draw(cmd: u32, sum: &mut i32, last: &mut i32) {
@@ -385,90 +570,6 @@ unsafe fn draw(cmd: u32, sum: &mut i32, last: &mut i32) {
                 fill();
                 let size = GPU_UNAI.packet[2];
                 gput_fill((size & 1023) as i32, ((size >> 16) & 511) as i32)
-            }
-            0x20..=0x3f => {
-                let quad = cmd & 8 != 0;
-                let dither = flags & 128 != 0
-                    && (shaded || cmd & 1 == 0)
-                    && (GPU_UNAI.config[1] & 1 != 0 || GPU_UNAI.gp1 & 512 != 0);
-                let packet = (&raw mut GPU_UNAI.packet).cast::<u32>();
-                if textured {
-                    let page = GPU_UNAI.packet[if shaded { 5 } else { 4 }] >> 16;
-                    if page != GPU_UNAI.poly_page {
-                        GPU_UNAI.poly_page = page;
-                        set_texture(page as u16);
-                    }
-                    if quad && !dither {
-                        let original = GPU_UNAI.packet;
-                        let count = if shaded {
-                            super::prim::prim_try_simplify_quad_gt(
-                                packet.cast(),
-                                original.as_ptr().cast(),
-                            )
-                        } else {
-                            super::prim::prim_try_simplify_quad_t(
-                                packet.cast(),
-                                original.as_ptr().cast(),
-                            )
-                        };
-                        if count > 0 {
-                            GPU_UNAI.poly_clut = u32::MAX;
-                            for i in 0..count {
-                                if i != 0 {
-                                    packet.add(i as usize * 4).copy_to_nonoverlapping(packet, 4);
-                                }
-                                draw(GPU_UNAI.packet[0] >> 24, sum, last);
-                            }
-                            return;
-                        }
-                    }
-                    let clut = GPU_UNAI.packet[2] >> 16;
-                    if clut != GPU_UNAI.poly_clut {
-                        GPU_UNAI.poly_clut = clut;
-                        set_clut(clut as u16);
-                    }
-                }
-                let mut index = msb | u32::from(GPU_UNAI.masking) | (u32::from(dither) << 9);
-                if blend != 0 {
-                    index |= u32::from(GPU_UNAI.blend) | 2;
-                }
-                if textured {
-                    index |= u32::from(GPU_UNAI.texture_mode);
-                }
-                let mut gouraud = shaded && (!textured || light);
-                let mut lighting = light && textured;
-                if gouraud {
-                    let step = if textured { 3 } else { 2 };
-                    let vertices = if quad { 4 } else { 3 };
-                    let color = *packet;
-                    if (textured || !dither)
-                        && (1..vertices).all(|i| (color ^ *packet.add(i * step)) & 0xf8f8f8 == 0)
-                    {
-                        gouraud = false;
-                    }
-                    #[cfg(target_os = "none")]
-                    if gouraud && kameno_flat(packet, step as i32, vertices as i32) {
-                        gouraud = false;
-                    }
-                    if !gouraud && !dither && !needs_light(*packet) {
-                        lighting = false;
-                    }
-                } else if !shaded && lighting && flags & 32 != 0 {
-                    let rgb = (*packet).to_le_bytes();
-                    lighting = rgb[0] <= 95 || rgb[1] <= 95 || rgb[2] <= 95;
-                }
-                if gouraud {
-                    index |= 129;
-                } else if lighting {
-                    index |= 1;
-                }
-                polygon(index, quad, textured, shaded);
-                match (shaded, textured) {
-                    (false, false) => GPUT_POLY_BASE,
-                    (false, true) => GPUT_POLY_BASE_T,
-                    (true, false) => GPUT_POLY_BASE_G,
-                    (true, true) => GPUT_POLY_BASE_GT,
-                }
             }
             0x40..=0x5f => {
                 line(base | msb, shaded);
@@ -535,6 +636,9 @@ unsafe fn fill() {
         }
         for row in (first..bottom).step_by(step as usize) {
             let dst = state.vram.add(row as usize * VRAM_STRIDE + x as usize);
+            #[cfg(target_os = "none")]
+            fast::unai_poly_fill(dst, (right - x) as u32, u32::from(color));
+            #[cfg(not(target_os = "none"))]
             core::slice::from_raw_parts_mut(dst, (right - x) as usize).fill(color);
         }
     }
@@ -697,9 +801,31 @@ unsafe fn line(cf: u32, shaded: bool) {
 // Vertex components in packet order after unpacking X, Y, U, V, R, G, B.
 type Vertex = [i32; 7];
 
-unsafe fn polygon(index: u32, quad: bool, textured: bool, shaded: bool) {
+unsafe fn polygon(
+    index: u32,
+    quad: bool,
+    textured: bool,
+    shaded: bool,
+    words: *const u32,
+    flat_color: u32,
+) {
     unsafe {
         let state = renderer_state();
+        if textured {
+            state.inner.color = flat_color & 0xffffff;
+        } else {
+            state.inner.pixel = rgb15(flat_color);
+        }
+        #[cfg(target_os = "none")]
+        {
+            #[cfg(feature = "profile")]
+            let t0 = super::kameno_cycles();
+            if fast::begin(state, index, quad, shaded, words) {
+                #[cfg(feature = "profile")]
+                crate::threads::prof_add(usize::from(index != 0x2a1 && index != 0x0a1), t0);
+                return;
+            }
+        }
         let mut vertices = [[0; 7]; 4];
         let count = if quad { 4 } else { 3 };
         let stride = 1 + usize::from(textured) + usize::from(shaded);
@@ -708,11 +834,11 @@ unsafe fn polygon(index: u32, quad: bool, textured: bool, shaded: bool) {
         #[cfg(target_os = "none")]
         let mut max_uv = [0; 2];
         for (i, vertex) in vertices[..count].iter_mut().enumerate() {
-            let xy = state.packet[i * stride + 1];
+            let xy = *words.add(i * stride + 1);
             vertex[0] = (xy << 21) as i32 >> 21;
             vertex[1] = (xy << 5) as i32 >> 21;
             if textured {
-                let uv = state.packet[i * stride + 2].to_le_bytes();
+                let uv = (*words.add(i * stride + 2)).to_le_bytes();
                 for k in 0..2 {
                     vertex[k + 2] = i32::from(uv[k]);
                     #[cfg(target_os = "none")]
@@ -723,23 +849,14 @@ unsafe fn polygon(index: u32, quad: bool, textured: bool, shaded: bool) {
                 }
             }
             if index & 128 != 0 {
-                let color = state.packet[i * stride].to_le_bytes();
+                let color = (*words.add(i * stride)).to_le_bytes();
                 for k in 0..3 {
                     vertex[k + 4] = i32::from(color[k]);
                 }
             }
         }
-        if textured {
-            state.inner.color = state.packet[0] & 0xffffff;
-        } else {
-            state.inner.pixel = rgb15(state.packet[0]);
-        }
         #[cfg(target_os = "none")]
         let logical = textured && logical_reads(state, min_uv[0] - 1, max_uv[0] + 1);
-        #[cfg(target_os = "none")]
-        if fast::begin(state, index, quad, shaded) {
-            return;
-        }
         for pass in 0..count - 2 {
             triangle(
                 state,
@@ -763,6 +880,29 @@ fn pack_rgb(values: &Vertex, increment: bool) -> u64 {
     }
     packed
 }
+
+#[unsafe(no_mangle)]
+pub static UNAI_INV_DY: [i32; 512] = {
+    let mut t = [0i32; 512];
+    let mut i = 1usize;
+    while i < 512 {
+        t[i] = (1i32 << 20) / (i as i32);
+        i += 1;
+    }
+    t
+};
+
+#[unsafe(no_mangle)]
+pub static UNAI_INV31: [i32; 2048] = {
+    let mut t = [0i32; 2048];
+    t[1] = i32::MAX;
+    let mut i = 2usize;
+    while i < 2048 {
+        t[i] = ((1u32 << 31) / (i as u32)) as i32;
+        i += 1;
+    }
+    t
+};
 
 unsafe fn triangle(
     state: &mut Unai,
@@ -806,13 +946,44 @@ unsafe fn triangle(
         return;
     }
     let mut gradient = [0; 7];
-    for (i, value) in gradient.iter_mut().enumerate().skip(2) {
-        *value = (cross(i) << 10) / determinant;
+    if textured || shaded {
+        let abs_det = determinant.unsigned_abs() as usize;
+        let div_det = |v: i32| -> i32 {
+            if abs_det < UNAI_INV31.len() {
+                let sign = determinant >> 31;
+                let s = (v ^ sign).wrapping_sub(sign);
+                ((i64::from(s) * i64::from(UNAI_INV31[abs_det])) >> 21) as i32
+            } else {
+                (v.wrapping_shl(10)) / determinant
+            }
+        };
+        if textured {
+            gradient[2] = div_det(cross(2));
+            gradient[3] = div_det(cross(3));
+            state.inner.increments = [gradient[2], gradient[3]];
+        }
+        if shaded {
+            gradient[4] = div_det(cross(4));
+            gradient[5] = div_det(cross(5));
+            gradient[6] = div_det(cross(6));
+            state.inner.gouraud[1] = pack_rgb(&gradient, true);
+        }
     }
-    state.inner.increments = [gradient[2], gradient[3]];
-    state.inner.gouraud[1] = pack_rgb(&gradient, true);
     let slope = |a: Vertex, b: Vertex| -> Vertex {
-        core::array::from_fn(|i| ((b[i] - a[i]) << 10) / (b[1] - a[1]))
+        let dy = (b[1] - a[1]) as usize;
+        let inv = UNAI_INV_DY[dy & 511];
+        let mut s = [0; 7];
+        s[0] = ((b[0] - a[0]).wrapping_mul(inv)) >> 10;
+        if textured {
+            s[2] = ((b[2] - a[2]).wrapping_mul(inv)) >> 10;
+            s[3] = ((b[3] - a[3]).wrapping_mul(inv)) >> 10;
+        }
+        if shaded {
+            s[4] = ((b[4] - a[4]).wrapping_mul(inv)) >> 10;
+            s[5] = ((b[5] - a[5]).wrapping_mul(inv)) >> 10;
+            s[6] = ((b[6] - a[6]).wrapping_mul(inv)) >> 10;
+        }
+        s
     };
     let long = slope(top, bottom);
     for (a, b) in [(top, mid), (mid, bottom)] {
@@ -827,61 +998,149 @@ unsafe fn triangle(
         } else {
             (a, top, short, long)
         };
-        let edge: Vertex = core::array::from_fn(|i| (left[i] << 10) + dl[i] * (start - left[1]));
+        let dy_l = start - left[1];
+        let mut edge = [0; 7];
+        edge[0] = (left[0] << 10) + dl[0] * dy_l;
+        if textured {
+            edge[2] = (left[2] << 10) + dl[2] * dy_l;
+            edge[3] = (left[3] << 10) + dl[3] * dy_l;
+        }
+        if shaded {
+            edge[4] = (left[4] << 10) + dl[4] * dy_l;
+            edge[5] = (left[5] << 10) + dl[5] * dy_l;
+            edge[6] = (left[6] << 10) + dl[6] * dy_l;
+        }
         let x_right = (right[0] << 10) + dr[0] * (start - right[1]);
         #[cfg(target_os = "none")]
-        if textured
-            && !shaded
-            && !logical
-            && fast::rows(state, index, start, end, edge, dl, x_right, dr[0])
-        {
-            continue;
+        if textured && !shaded && !logical {
+            #[cfg(feature = "profile")]
+            let t0 = unsafe { super::kameno_cycles() };
+            if fast::rows(state, index, start, end, edge, dl, x_right, dr[0]) {
+                #[cfg(feature = "profile")]
+                crate::threads::prof_add(2, t0);
+                continue;
+            }
         }
-        for y in start..end {
-            let row = y - start;
-            let x_right = x_right + dr[0] * row;
-            let edge_x = edge[0] + dl[0] * row;
-            if (y ^ i32::from(state.inner.phase)) & i32::from(state.inner.skip) == 0 {
-                let x = (edge_x + 1023) >> 10;
-                let first = x.max(area[0]);
-                let last = ((x_right + 1023) >> 10).min(area[2]);
-                if first < last {
-                    let mut values = [0; 7];
-                    for i in 2..7 {
-                        values[i] = edge[i]
-                            + dl[i] * row
-                            + ((gradient[i].wrapping_mul((x << 10) - edge_x)) >> 10)
-                            + 512
-                            + gradient[i].wrapping_mul(first - x);
+        let skip = i32::from(state.inner.skip);
+        let phase = i32::from(state.inner.phase);
+        let mut y = start;
+        if skip != 0 && ((y ^ phase) & skip) != 0 {
+            y += 1;
+            if y >= end {
+                continue;
+            }
+        }
+        let skip_y = y - start;
+        let step_y = 1 + skip;
+        let mut edge_x = edge[0] + dl[0] * skip_y;
+        let mut x_right = x_right + dr[0] * skip_y;
+        let mut edge_u = edge[2] + dl[2] * skip_y;
+        let mut edge_v = edge[3] + dl[3] * skip_y;
+        let mut edge_r = edge[4] + dl[4] * skip_y;
+        let mut edge_g = edge[5] + dl[5] * skip_y;
+        let mut edge_b = edge[6] + dl[6] * skip_y;
+        let dx_l = dl[0] << skip;
+        let dx_r = dr[0] << skip;
+        let du_l = dl[2] << skip;
+        let dv_l = dl[3] << skip;
+        let dr_l = dl[4] << skip;
+        let dg_l = dl[5] << skip;
+        let db_l = dl[6] << skip;
+        let mut row_ptr = state.vram.wrapping_add(y as usize * VRAM_STRIDE);
+        let row_step = step_y as usize * VRAM_STRIDE;
+        while y < end {
+            let x = (edge_x + 1023) >> 10;
+            let first = x.max(area[0]);
+            let last = ((x_right + 1023) >> 10).min(area[2]);
+            if first < last {
+                let sub_x = (x << 10) - edge_x;
+                let clip_x = first - x;
+                if textured {
+                    let mut u = edge_u + ((gradient[2].wrapping_mul(sub_x)) >> 10) + 512;
+                    let mut v = edge_v + ((gradient[3].wrapping_mul(sub_x)) >> 10) + 512;
+                    if clip_x != 0 {
+                        u += gradient[2].wrapping_mul(clip_x);
+                        v += gradient[3].wrapping_mul(clip_x);
                     }
+                    state.inner.uv = [u as u32, v as u32];
+                }
+                if shaded {
+                    let mut r = edge_r + ((gradient[4].wrapping_mul(sub_x)) >> 10) + 512;
+                    let mut g = edge_g + ((gradient[5].wrapping_mul(sub_x)) >> 10) + 512;
+                    let mut b = edge_b + ((gradient[6].wrapping_mul(sub_x)) >> 10) + 512;
+                    if clip_x != 0 {
+                        r += gradient[4].wrapping_mul(clip_x);
+                        g += gradient[5].wrapping_mul(clip_x);
+                        b += gradient[6].wrapping_mul(clip_x);
+                    }
+                    state.inner.gouraud[0] = u64::from((r >> 2) as u16)
+                        | (u64::from((g >> 2) as u16) << 16)
+                        | (u64::from((b >> 2) as u16) << 32);
+                }
+                if state.field.lines != 0 {
+                    state.field.last = state.inner.phase;
+                }
+                let dst = row_ptr.wrapping_add(first as usize);
+                let count = (last - first) as u32;
+                #[cfg(target_os = "none")]
+                if !logical {
+                    #[cfg(feature = "profile")]
+                    let t0 = unsafe { super::kameno_cycles() };
+                    if !fast::span(state, index, dst, count, y) {
+                        #[cfg(feature = "profile")]
+                        let t1 = unsafe { super::kameno_cycles() };
+                        unsafe {
+                            poly_span_direct(state, index, dst, count, y, textured, shaded);
+                        }
+                        #[cfg(feature = "profile")]
+                        {
+                            crate::threads::prof_add(4, t1);
+                            crate::threads::prof_direct_cf(index);
+                        }
+                    } else {
+                        #[cfg(feature = "profile")]
+                        crate::threads::prof_add(3, t0);
+                    }
+                    y += step_y;
+                    row_ptr = row_ptr.wrapping_add(row_step);
+                    edge_x += dx_l;
+                    x_right += dx_r;
                     if textured {
-                        state.inner.uv = [values[2] as u32, values[3] as u32];
+                        edge_u += du_l;
+                        edge_v += dv_l;
                     }
                     if shaded {
-                        state.inner.gouraud[0] = pack_rgb(&values, false);
+                        edge_r += dr_l;
+                        edge_g += dg_l;
+                        edge_b += db_l;
                     }
-                    if state.field.lines != 0 {
-                        state.field.last = state.inner.phase;
-                    }
-                    let dst = state
-                        .vram
-                        .wrapping_add(y as usize * VRAM_STRIDE + first as usize);
-                    let count = (last - first) as u32;
-                    #[cfg(target_os = "none")]
-                    if !logical && fast::span(state, index, dst, count, y) {
-                        continue;
-                    }
-                    unsafe {
-                        match (textured, shaded) {
-                            (false, false) => {
-                                poly_span::<false, false>(state, index, dst, count, y)
-                            }
-                            (false, true) => poly_span::<false, true>(state, index, dst, count, y),
-                            (true, false) => poly_span::<true, false>(state, index, dst, count, y),
-                            (true, true) => poly_span::<true, true>(state, index, dst, count, y),
-                        }
+                    continue;
+                }
+                #[cfg(all(feature = "profile", target_os = "none"))]
+                let t_log = unsafe { super::kameno_cycles() };
+                unsafe {
+                    match (textured, shaded) {
+                        (false, false) => poly_span::<false, false>(state, index, dst, count, y),
+                        (false, true) => poly_span::<false, true>(state, index, dst, count, y),
+                        (true, false) => poly_span::<true, false>(state, index, dst, count, y),
+                        (true, true) => poly_span::<true, true>(state, index, dst, count, y),
                     }
                 }
+                #[cfg(all(feature = "profile", target_os = "none"))]
+                crate::threads::prof_add(5, t_log);
+            }
+            y += step_y;
+            row_ptr = row_ptr.wrapping_add(row_step);
+            edge_x += dx_l;
+            x_right += dx_r;
+            if textured {
+                edge_u += du_l;
+                edge_v += dv_l;
+            }
+            if shaded {
+                edge_r += dr_l;
+                edge_g += dg_l;
+                edge_b += db_l;
             }
         }
     }
@@ -952,6 +1211,11 @@ unsafe fn tile(state: &Unai, cf: u32, dst: *mut u16, width: i32, height: i32) {
         }
         let dst = dst.wrapping_add(row as usize * VRAM_STRIDE);
         if cf & 6 == 0 {
+            #[cfg(target_os = "none")]
+            unsafe {
+                fast::unai_poly_fill(dst, width as u32, u32::from(color) | ((cf & 256) << 7))
+            };
+            #[cfg(not(target_os = "none"))]
             unsafe { core::slice::from_raw_parts_mut(dst, width as usize) }
                 .fill(color | ((cf & 256) << 7) as u16);
         } else {
@@ -1043,6 +1307,7 @@ unsafe fn lit_sprite_4bpp(state: &Unai, dst: *mut u16, width: i32, height: i32) 
         }
     });
     let start = state.inner.increments[0] as usize;
+    let aligned = (dst as usize & 2) == 0;
     for row in 0..height {
         if (start + row) & usize::from(state.inner.skip) != 0 {
             continue;
@@ -1050,15 +1315,35 @@ unsafe fn lit_sprite_4bpp(state: &Unai, dst: *mut u16, width: i32, height: i32) 
         unsafe {
             let src = texture.add((v + row) * VRAM_STRIDE).cast::<u8>().add(u / 2);
             let dst = dst.add(row * VRAM_STRIDE);
-            for pair in 0..width / 2 {
-                let byte = *src.add(pair);
-                let left = palette[usize::from(byte & 15)];
-                let right = palette[usize::from(byte >> 4)];
-                if left != 0 {
-                    *dst.add(2 * pair) = left as u16;
+            if aligned {
+                for pair in 0..width / 2 {
+                    let byte = *src.add(pair);
+                    let left = palette[usize::from(byte & 15)];
+                    let right = palette[usize::from(byte >> 4)];
+                    if (left & right) >= 0x10000 {
+                        dst.add(2 * pair)
+                            .cast::<u32>()
+                            .write((left & 0xffff) | (right << 16));
+                    } else {
+                        if left != 0 {
+                            *dst.add(2 * pair) = left as u16;
+                        }
+                        if right != 0 {
+                            *dst.add(2 * pair + 1) = right as u16;
+                        }
+                    }
                 }
-                if right != 0 {
-                    *dst.add(2 * pair + 1) = right as u16;
+            } else {
+                for pair in 0..width / 2 {
+                    let byte = *src.add(pair);
+                    let left = palette[usize::from(byte & 15)];
+                    let right = palette[usize::from(byte >> 4)];
+                    if left != 0 {
+                        *dst.add(2 * pair) = left as u16;
+                    }
+                    if right != 0 {
+                        *dst.add(2 * pair + 1) = right as u16;
+                    }
                 }
             }
         }
@@ -1066,14 +1351,270 @@ unsafe fn lit_sprite_4bpp(state: &Unai, dst: *mut u16, width: i32, height: i32) 
     true
 }
 
+/// Fast non-logical sprite path for blended, lit, masked, or 15bpp sprites
+/// that `unai_sprite_fast` / `lit_sprite_4bpp` do not cover.
+#[cfg(target_os = "none")]
+unsafe fn sprite_direct(state: &Unai, cf: u32, dst: *mut u16, width: i32, height: i32) -> bool {
+    let [u0, v0] = state.inner.uv;
+    let width = width as usize;
+    let height = height as usize;
+    let u_mask = usize::from(state.window[2]);
+    let v_mask = usize::from(state.window[3]);
+    let mode = (state.texture_mode >> 5).max(1);
+    let start = state.inner.increments[0];
+    let skip = i32::from(state.inner.skip);
+    let texture = state.inner.texture;
+    let clut = state.inner.clut;
+    let do_light = cf & 1 != 0;
+    let do_blend = cf & 2 != 0;
+    let mask_check = cf & 4 != 0;
+    let blend_mode = (cf >> 3) & 3;
+    let msb = ((cf & 0x100) << 7) as u16;
+    let rgb = state.inner.color.to_le_bytes();
+    let color = [i32::from(rgb[0]), i32::from(rgb[1]), i32::from(rgb[2])];
+
+    // Ensure destination does not overlap CLUT when pre-lighting 4bpp palette.
+    let dst_off = unsafe { dst.offset_from(state.vram) } as usize;
+    let dst_y = dst_off / VRAM_STRIDE;
+    let dst_x = dst_off % VRAM_STRIDE;
+    let clut_overlaps = dst_y <= state.clut_y as usize
+        && (state.clut_y as usize) < dst_y + height
+        && dst_x < state.clut_x as usize + 16
+        && (state.clut_x as usize) < dst_x + width;
+
+    if mode == 1 && !clut_overlaps {
+        // 4bpp: pre-light all 16 CLUT entries once; bit 16 marks non-transparent.
+        let palette: [u32; 16] = core::array::from_fn(|i| {
+            let texel = unsafe { *clut.add(i) };
+            if texel == 0 {
+                0
+            } else if do_light {
+                0x10000 | u32::from(light(state, texel, color, None))
+            } else {
+                0x10000 | u32::from(texel)
+            }
+        });
+        for row in 0..height {
+            if (start + row as i32) & skip != 0 {
+                continue;
+            }
+            let v = (v0 as usize + row) & v_mask;
+            let src_row = unsafe { texture.add(v * VRAM_STRIDE) };
+            let dst_row = dst.wrapping_add(row * VRAM_STRIDE);
+            for x in 0..width {
+                let u = (u0 as usize + x) & u_mask;
+                let texel = unsafe { *src_row.add(u >> 2) };
+                let entry = palette[usize::from((texel >> (4 * (u & 3))) & 15)];
+                if entry == 0 {
+                    continue;
+                }
+                let p = unsafe { dst_row.add(x) };
+                let mut src = entry as u16;
+                if mask_check && unsafe { *p } & 0x8000 != 0 {
+                    continue;
+                }
+                if do_blend && src & 0x8000 != 0 {
+                    src = blend(src, unsafe { *p }, blend_mode) | 0x8000;
+                }
+                unsafe { *p = src | msb };
+            }
+        }
+        return true;
+    }
+
+    if mode == 3 {
+        // 15bpp direct color
+        for row in 0..height {
+            if (start + row as i32) & skip != 0 {
+                continue;
+            }
+            let v = (v0 as usize + row) & v_mask;
+            let src_row = unsafe { texture.add(v * VRAM_STRIDE) };
+            let dst_row = dst.wrapping_add(row * VRAM_STRIDE);
+            if !do_light && !do_blend && !mask_check {
+                for x in 0..width {
+                    let u = (u0 as usize + x) & u_mask;
+                    let src = unsafe { *src_row.add(u) };
+                    if src != 0 {
+                        unsafe { *dst_row.add(x) = src | msb };
+                    }
+                }
+            } else {
+                for x in 0..width {
+                    let u = (u0 as usize + x) & u_mask;
+                    let mut src = unsafe { *src_row.add(u) };
+                    if src == 0 {
+                        continue;
+                    }
+                    let p = unsafe { dst_row.add(x) };
+                    if mask_check && unsafe { *p } & 0x8000 != 0 {
+                        continue;
+                    }
+                    if do_light {
+                        src = light(state, src, color, None);
+                    }
+                    if do_blend && src & 0x8000 != 0 {
+                        src = blend(src, unsafe { *p }, blend_mode) | 0x8000;
+                    }
+                    unsafe { *p = src | msb };
+                }
+            }
+        }
+        return true;
+    }
+
+    if mode == 2 {
+        // 8bpp indexed: fast pre-lit CLUT path when destination does not overlap CLUT
+        let clut_overlaps_8 = dst_y <= state.clut_y as usize
+            && (state.clut_y as usize) < dst_y + height
+            && dst_x < state.clut_x as usize + 256
+            && (state.clut_x as usize) < dst_x + width;
+        if !clut_overlaps_8 && do_light && !mask_check {
+            let cache = unsafe { &mut *(&raw mut LIT8_SPR) };
+            let ckey = state.inner.color | (u32::from(msb) << 16);
+            if !cache.valid || cache.clut != clut || cache.color != ckey {
+                for i in 0..256 {
+                    let texel = unsafe { *clut.add(i) };
+                    cache.table[i] = if texel == 0 {
+                        0
+                    } else {
+                        0x10000 | u32::from(light(state, texel, color, None) | msb)
+                    };
+                }
+                cache.clut = clut;
+                cache.color = ckey;
+                cache.valid = true;
+            }
+            let tbl = &cache.table;
+            let no_wrap_u = (u0 as usize) + width <= u_mask + 1;
+            if !do_blend {
+                for row in 0..height {
+                    if (start + row as i32) & skip != 0 {
+                        continue;
+                    }
+                    let v = (v0 as usize + row) & v_mask;
+                    let src_row = unsafe { texture.add(v * VRAM_STRIDE).cast::<u8>() };
+                    let dst_row = dst.wrapping_add(row * VRAM_STRIDE);
+                    if no_wrap_u {
+                        let mut s = unsafe { src_row.add(u0 as usize) };
+                        let mut d = dst_row;
+                        let mut n = width;
+                        if n > 0 && (d as usize & 2) != 0 {
+                            let e = tbl[usize::from(unsafe { *s })];
+                            if e != 0 {
+                                unsafe { *d = e as u16 };
+                            }
+                            s = unsafe { s.add(1) };
+                            d = unsafe { d.add(1) };
+                            n -= 1;
+                        }
+                        while n >= 2 {
+                            let e0 = tbl[usize::from(unsafe { *s })];
+                            let e1 = tbl[usize::from(unsafe { *s.add(1) })];
+                            if (e0 & e1) >= 0x10000 {
+                                unsafe {
+                                    d.cast::<u32>().write((e0 & 0xffff) | (e1 << 16));
+                                }
+                            } else {
+                                if e0 != 0 {
+                                    unsafe { *d = e0 as u16 };
+                                }
+                                if e1 != 0 {
+                                    unsafe { *d.add(1) = e1 as u16 };
+                                }
+                            }
+                            s = unsafe { s.add(2) };
+                            d = unsafe { d.add(2) };
+                            n -= 2;
+                        }
+                        if n != 0 {
+                            let e = tbl[usize::from(unsafe { *s })];
+                            if e != 0 {
+                                unsafe { *d = e as u16 };
+                            }
+                        }
+                    } else {
+                        for x in 0..width {
+                            let u = (u0 as usize + x) & u_mask;
+                            let e = tbl[usize::from(unsafe { *src_row.add(u) })];
+                            if e != 0 {
+                                unsafe { *dst_row.add(x) = e as u16 };
+                            }
+                        }
+                    }
+                }
+            } else {
+                for row in 0..height {
+                    if (start + row as i32) & skip != 0 {
+                        continue;
+                    }
+                    let v = (v0 as usize + row) & v_mask;
+                    let src_row = unsafe { texture.add(v * VRAM_STRIDE).cast::<u8>() };
+                    let dst_row = dst.wrapping_add(row * VRAM_STRIDE);
+                    for x in 0..width {
+                        let u = if no_wrap_u {
+                            u0 as usize + x
+                        } else {
+                            (u0 as usize + x) & u_mask
+                        };
+                        let e = tbl[usize::from(unsafe { *src_row.add(u) })];
+                        if e == 0 {
+                            continue;
+                        }
+                        let mut src = e as u16;
+                        let p = unsafe { dst_row.add(x) };
+                        if src & 0x8000 != 0 {
+                            src = blend(src, unsafe { *p }, blend_mode) | 0x8000;
+                        }
+                        unsafe { *p = src | msb };
+                    }
+                }
+            }
+            return true;
+        }
+        // General 8bpp indexed
+        for row in 0..height {
+            if (start + row as i32) & skip != 0 {
+                continue;
+            }
+            let v = (v0 as usize + row) & v_mask;
+            let src_row = unsafe { texture.add(v * VRAM_STRIDE).cast::<u8>() };
+            let dst_row = dst.wrapping_add(row * VRAM_STRIDE);
+            for x in 0..width {
+                let u = (u0 as usize + x) & u_mask;
+                let idx = usize::from(unsafe { *src_row.add(u) });
+                let mut src = unsafe { *clut.add(idx) };
+                if src == 0 {
+                    continue;
+                }
+                let p = unsafe { dst_row.add(x) };
+                if mask_check && unsafe { *p } & 0x8000 != 0 {
+                    continue;
+                }
+                if do_light {
+                    src = light(state, src, color, None);
+                }
+                if do_blend && src & 0x8000 != 0 {
+                    src = blend(src, unsafe { *p }, blend_mode) | 0x8000;
+                }
+                unsafe { *p = src | msb };
+            }
+        }
+        return true;
+    }
+
+    false
+}
+
 unsafe fn sprite(state: &Unai, cf: u32, dst: *mut u16, width: i32, height: i32) {
     let [u, v] = state.inner.uv;
     let start = state.inner.increments[0];
     let skip = i32::from(state.inner.skip);
     #[cfg(target_os = "none")]
-    if matches!(cf, 0x20 | 0x40)
-        && !logical_reads(state, u as i32, u as i32 + width - 1)
-        && unsafe {
+    if matches!(cf, 0x20 | 0x40) && !logical_reads(state, u as i32, u as i32 + width - 1) {
+        #[cfg(feature = "profile")]
+        let t0 = unsafe { super::kameno_cycles() };
+        if unsafe {
             fast::unai_sprite_fast(
                 state.vram,
                 dst,
@@ -1089,12 +1630,36 @@ unsafe fn sprite(state: &Unai, cf: u32, dst: *mut u16, width: i32, height: i32) 
                 if cf == 0x20 { 4 } else { 8 },
             )
         } != 0
-    {
-        return;
+        {
+            #[cfg(feature = "profile")]
+            crate::threads::prof_add(6, t0);
+            return;
+        }
     }
-    if cf == 0x21 && unsafe { lit_sprite_4bpp(state, dst, width, height) } {
-        return;
+    if cf == 0x21 {
+        #[cfg(all(feature = "profile", target_os = "none"))]
+        let t0 = unsafe { super::kameno_cycles() };
+        if unsafe { lit_sprite_4bpp(state, dst, width, height) } {
+            #[cfg(all(feature = "profile", target_os = "none"))]
+            crate::threads::prof_add(7, t0);
+            return;
+        }
     }
+    #[cfg(target_os = "none")]
+    if !logical_reads(state, u as i32, u as i32 + width - 1) {
+        #[cfg(feature = "profile")]
+        let t0 = unsafe { super::kameno_cycles() };
+        if unsafe { sprite_direct(state, cf, dst, width, height) } {
+            #[cfg(feature = "profile")]
+            {
+                crate::threads::prof_add(8, t0);
+                crate::threads::prof_spr_cf(cf);
+            }
+            return;
+        }
+    }
+    #[cfg(all(feature = "profile", target_os = "none"))]
+    let t_sc = unsafe { super::kameno_cycles() };
     let rgb = state.inner.color.to_le_bytes();
     for row in 0..height {
         if (start + row) & skip != 0 {
@@ -1115,6 +1680,449 @@ unsafe fn sprite(state: &Unai, cf: u32, dst: *mut u16, width: i32, height: i32) 
                 );
             }
             unsafe { write_pixel(dst.add(x as usize), cf, src) };
+        }
+    }
+    #[cfg(all(feature = "profile", target_os = "none"))]
+    crate::threads::prof_add(9, t_sc);
+}
+
+#[cfg(target_os = "none")]
+#[inline(always)]
+fn light_fast(
+    lut: &[u8; 1024],
+    texel: u16,
+    r: i32,
+    g: i32,
+    b: i32,
+    dv: i32,
+    do_dither: bool,
+) -> u16 {
+    let tr = (texel & 31) as usize;
+    let tg = ((texel >> 5) & 31) as usize;
+    let tb = ((texel >> 10) & 31) as usize;
+    let (lr, lg, lb) = if do_dither {
+        (
+            (((tr as i32) * r + dv) >> 7).clamp(0, 31) as u16,
+            (((tg as i32) * g + dv) >> 7).clamp(0, 31) as u16,
+            (((tb as i32) * b + dv) >> 7).clamp(0, 31) as u16,
+        )
+    } else {
+        (
+            u16::from(lut[((tr << 5) | ((r as usize) >> 3)) & 1023]),
+            u16::from(lut[((tg << 5) | ((g as usize) >> 3)) & 1023]),
+            u16::from(lut[((tb << 5) | ((b as usize) >> 3)) & 1023]),
+        )
+    };
+    (texel & 0x8000) | lr | (lg << 5) | (lb << 10)
+}
+
+#[cfg(target_os = "none")]
+#[inline(never)]
+unsafe fn poly_span_tex<const MODE: u8, const SHADED: bool, const BLEND: bool>(
+    state: &Unai,
+    cf: u32,
+    dst: *mut u16,
+    count: u32,
+    y: i32,
+) {
+    let mut u = state.inner.uv[0];
+    let mut v = state.inner.uv[1];
+    let u_inc = state.inner.increments[0];
+    let v_inc = state.inner.increments[1];
+    let mut g_lo = state.inner.gouraud[0] as u32;
+    let mut g_hi = (state.inner.gouraud[0] >> 32) as u32;
+    let gi_lo = state.inner.gouraud[1] as u32;
+    let gi_hi = (state.inner.gouraud[1] >> 32) as u32;
+    let u_mask = u32::from(state.window[2]);
+    let v_mask = u32::from(state.window[3]);
+    let tba = state.inner.texture.cast::<u8>();
+    let cba = state.inner.clut;
+    let do_light = cf & 1 != 0;
+    let do_dither = cf & 512 != 0;
+    let mask_check = cf & 4 != 0;
+    let blend_mode = (cf >> 3) & 3;
+    let msb = ((cf & 0x100) << 7) as u16;
+    let rgb = state.inner.color.to_le_bytes();
+    let (r_flat, g_flat, b_flat) = (i32::from(rgb[0]), i32::from(rgb[1]), i32::from(rgb[2]));
+    let drow = &state.dither16[y as usize & 3];
+    let mut dx = (dst as usize >> 1) & 3;
+    let lut = &state.light_lut;
+
+    if !mask_check && !do_light && !BLEND && MODE == 3 {
+        if v_inc == 0 {
+            let vv = (v >> 10) & v_mask;
+            let row = unsafe { tba.add(((vv << 11) + (vv << 6)) as usize).cast::<u16>() };
+            for i in 0..count as usize {
+                let src = unsafe { *row.add(((u >> 10) & u_mask) as usize) };
+                if src != 0 {
+                    unsafe { *dst.wrapping_add(i) = src | msb };
+                }
+                u = u.wrapping_add_signed(u_inc);
+            }
+        } else {
+            for i in 0..count as usize {
+                let uu = (u >> 10) & u_mask;
+                let vv = (v >> 10) & v_mask;
+                let row_bytes = ((vv << 11) + (vv << 6)) as usize;
+                let src = unsafe { *tba.add(row_bytes).cast::<u16>().add(uu as usize) };
+                if src != 0 {
+                    unsafe { *dst.wrapping_add(i) = src | msb };
+                }
+                u = u.wrapping_add_signed(u_inc);
+                v = v.wrapping_add_signed(v_inc);
+            }
+        }
+        return;
+    }
+
+    if !mask_check && do_light && SHADED && !BLEND {
+        let u_inc2 = u_inc.wrapping_mul(2);
+        let v_inc2 = v_inc.wrapping_mul(2);
+        let gi_lo2 = gi_lo.wrapping_mul(2);
+        let gi_hi2 = gi_hi.wrapping_mul(2);
+        let mut p = dst;
+        let mut rem = count;
+        while rem >= 2 {
+            let uu = (u >> 10) & u_mask;
+            let vv = (v >> 10) & v_mask;
+            let row_bytes = ((vv << 11) + (vv << 6)) as usize;
+            let src = if MODE == 1 {
+                let byte = unsafe { *tba.add(row_bytes + (uu >> 1) as usize) };
+                unsafe { *cba.add(usize::from((byte >> ((uu & 1) << 2)) & 15)) }
+            } else if MODE == 2 {
+                unsafe { *cba.add(usize::from(*tba.add(row_bytes + uu as usize))) }
+            } else {
+                unsafe { *tba.add(row_bytes).cast::<u16>().add(uu as usize) }
+            };
+            if src != 0 {
+                let r = ((g_lo >> 11) & 31) as usize;
+                let g = ((g_lo >> 27) & 31) as usize;
+                let b = ((g_hi >> 11) & 31) as usize;
+                let lr = u16::from(lut[(((src & 31) as usize) << 5) | r]);
+                let lg = u16::from(lut[((((src >> 5) & 31) as usize) << 5) | g]);
+                let lb = u16::from(lut[((((src >> 10) & 31) as usize) << 5) | b]);
+                let out = (src & 0x8000) | lr | (lg << 5) | (lb << 10) | msb;
+                unsafe {
+                    *p = out;
+                    *p.add(1) = out;
+                }
+            }
+            p = p.wrapping_add(2);
+            rem -= 2;
+            u = u.wrapping_add_signed(u_inc2);
+            v = v.wrapping_add_signed(v_inc2);
+            g_lo = g_lo.wrapping_add(gi_lo2);
+            g_hi = g_hi.wrapping_add(gi_hi2);
+        }
+        if rem != 0 {
+            let uu = (u >> 10) & u_mask;
+            let vv = (v >> 10) & v_mask;
+            let row_bytes = ((vv << 11) + (vv << 6)) as usize;
+            let src = if MODE == 1 {
+                let byte = unsafe { *tba.add(row_bytes + (uu >> 1) as usize) };
+                unsafe { *cba.add(usize::from((byte >> ((uu & 1) << 2)) & 15)) }
+            } else if MODE == 2 {
+                unsafe { *cba.add(usize::from(*tba.add(row_bytes + uu as usize))) }
+            } else {
+                unsafe { *tba.add(row_bytes).cast::<u16>().add(uu as usize) }
+            };
+            if src != 0 {
+                let r = ((g_lo >> 11) & 31) as usize;
+                let g = ((g_lo >> 27) & 31) as usize;
+                let b = ((g_hi >> 11) & 31) as usize;
+                let lr = u16::from(lut[(((src & 31) as usize) << 5) | r]);
+                let lg = u16::from(lut[((((src >> 5) & 31) as usize) << 5) | g]);
+                let lb = u16::from(lut[((((src >> 10) & 31) as usize) << 5) | b]);
+                unsafe { *p = (src & 0x8000) | lr | (lg << 5) | (lb << 10) | msb };
+            }
+        }
+        return;
+    }
+
+    if !mask_check && do_light && SHADED {
+        let u_inc2 = u_inc.wrapping_mul(2);
+        let v_inc2 = v_inc.wrapping_mul(2);
+        let gi_lo2 = gi_lo.wrapping_mul(2);
+        let gi_hi2 = gi_hi.wrapping_mul(2);
+        let mut p = dst;
+        let mut rem = count;
+        while rem >= 2 {
+            let uu = (u >> 10) & u_mask;
+            let vv = (v >> 10) & v_mask;
+            let row_bytes = ((vv << 11) + (vv << 6)) as usize;
+            let src = if MODE == 1 {
+                let byte = unsafe { *tba.add(row_bytes + (uu >> 1) as usize) };
+                unsafe { *cba.add(usize::from((byte >> ((uu & 1) << 2)) & 15)) }
+            } else if MODE == 2 {
+                unsafe { *cba.add(usize::from(*tba.add(row_bytes + uu as usize))) }
+            } else {
+                unsafe { *tba.add(row_bytes).cast::<u16>().add(uu as usize) }
+            };
+            if src != 0 {
+                let r = ((g_lo >> 11) & 31) as usize;
+                let g = ((g_lo >> 27) & 31) as usize;
+                let b = ((g_hi >> 11) & 31) as usize;
+                let lr = u16::from(lut[(((src & 31) as usize) << 5) | r]);
+                let lg = u16::from(lut[((((src >> 5) & 31) as usize) << 5) | g]);
+                let lb = u16::from(lut[((((src >> 10) & 31) as usize) << 5) | b]);
+                let lit = (src & 0x8000) | lr | (lg << 5) | (lb << 10);
+                if BLEND && (lit & 0x8000) != 0 {
+                    unsafe {
+                        *p = (blend(lit, *p, blend_mode) | 0x8000) | msb;
+                        *p.add(1) = (blend(lit, *p.add(1), blend_mode) | 0x8000) | msb;
+                    }
+                } else {
+                    let out = lit | msb;
+                    unsafe {
+                        *p = out;
+                        *p.add(1) = out;
+                    }
+                }
+            }
+            p = p.wrapping_add(2);
+            rem -= 2;
+            u = u.wrapping_add_signed(u_inc2);
+            v = v.wrapping_add_signed(v_inc2);
+            g_lo = g_lo.wrapping_add(gi_lo2);
+            g_hi = g_hi.wrapping_add(gi_hi2);
+        }
+        if rem != 0 {
+            let uu = (u >> 10) & u_mask;
+            let vv = (v >> 10) & v_mask;
+            let row_bytes = ((vv << 11) + (vv << 6)) as usize;
+            let src = if MODE == 1 {
+                let byte = unsafe { *tba.add(row_bytes + (uu >> 1) as usize) };
+                unsafe { *cba.add(usize::from((byte >> ((uu & 1) << 2)) & 15)) }
+            } else if MODE == 2 {
+                unsafe { *cba.add(usize::from(*tba.add(row_bytes + uu as usize))) }
+            } else {
+                unsafe { *tba.add(row_bytes).cast::<u16>().add(uu as usize) }
+            };
+            if src != 0 {
+                let r = ((g_lo >> 11) & 31) as usize;
+                let g = ((g_lo >> 27) & 31) as usize;
+                let b = ((g_hi >> 11) & 31) as usize;
+                let lr = u16::from(lut[(((src & 31) as usize) << 5) | r]);
+                let lg = u16::from(lut[((((src >> 5) & 31) as usize) << 5) | g]);
+                let lb = u16::from(lut[((((src >> 10) & 31) as usize) << 5) | b]);
+                let mut lit = (src & 0x8000) | lr | (lg << 5) | (lb << 10);
+                if BLEND && (lit & 0x8000) != 0 {
+                    lit = blend(lit, unsafe { *p }, blend_mode) | 0x8000;
+                }
+                unsafe { *p = lit | msb };
+            }
+        }
+        return;
+    }
+
+    for i in 0..count as usize {
+        let p = dst.wrapping_add(i);
+        if !mask_check || (unsafe { *p } & 0x8000) == 0 {
+            let uu = (u >> 10) & u_mask;
+            let vv = (v >> 10) & v_mask;
+            // VRAM_STRIDE = 1056 halfwords = 2112 bytes = (vv << 11) + (vv << 6)
+            let row_bytes = ((vv << 11) + (vv << 6)) as usize;
+            let mut src = if MODE == 1 {
+                let byte = unsafe { *tba.add(row_bytes + (uu >> 1) as usize) };
+                let idx = (byte >> ((uu & 1) << 2)) & 15;
+                unsafe { *cba.add(usize::from(idx)) }
+            } else if MODE == 2 {
+                let idx = unsafe { *tba.add(row_bytes + uu as usize) };
+                unsafe { *cba.add(usize::from(idx)) }
+            } else {
+                unsafe { *tba.add(row_bytes).cast::<u16>().add(uu as usize) }
+            };
+            if src != 0 {
+                if do_light {
+                    let dv = if do_dither { i32::from(drow[dx]) } else { 0 };
+                    let (r, g, b) = if SHADED {
+                        (
+                            ((g_lo >> 8) & 255) as i32,
+                            ((g_lo >> 24) & 255) as i32,
+                            ((g_hi >> 8) & 255) as i32,
+                        )
+                    } else {
+                        (r_flat, g_flat, b_flat)
+                    };
+                    src = light_fast(lut, src, r, g, b, dv, do_dither);
+                }
+                if BLEND && (src & 0x8000) != 0 {
+                    src = blend(src, unsafe { *p }, blend_mode) | 0x8000;
+                }
+                unsafe { *p = src | msb };
+            }
+        }
+        dx = (dx + 1) & 3;
+        u = u.wrapping_add_signed(u_inc);
+        v = v.wrapping_add_signed(v_inc);
+        if SHADED {
+            g_lo = g_lo.wrapping_add(gi_lo);
+            g_hi = g_hi.wrapping_add(gi_hi);
+        }
+    }
+}
+
+#[cfg(target_os = "none")]
+unsafe fn poly_span_direct(
+    state: &Unai,
+    cf: u32,
+    dst: *mut u16,
+    count: u32,
+    y: i32,
+    textured: bool,
+    shaded: bool,
+) {
+    if textured {
+        let mode = (state.texture_mode >> 5).max(1);
+        let do_blend = cf & 2 != 0;
+        unsafe {
+            match (mode, shaded, do_blend) {
+                (1, false, false) => poly_span_tex::<1, false, false>(state, cf, dst, count, y),
+                (1, false, true) => poly_span_tex::<1, false, true>(state, cf, dst, count, y),
+                (1, true, false) => poly_span_tex::<1, true, false>(state, cf, dst, count, y),
+                (1, true, true) => poly_span_tex::<1, true, true>(state, cf, dst, count, y),
+                (2, false, false) => poly_span_tex::<2, false, false>(state, cf, dst, count, y),
+                (2, false, true) => poly_span_tex::<2, false, true>(state, cf, dst, count, y),
+                (2, true, false) => poly_span_tex::<2, true, false>(state, cf, dst, count, y),
+                (2, true, true) => poly_span_tex::<2, true, true>(state, cf, dst, count, y),
+                (_, false, false) => poly_span_tex::<3, false, false>(state, cf, dst, count, y),
+                (_, false, true) => poly_span_tex::<3, false, true>(state, cf, dst, count, y),
+                (_, true, false) => poly_span_tex::<3, true, false>(state, cf, dst, count, y),
+                (_, true, true) => poly_span_tex::<3, true, true>(state, cf, dst, count, y),
+            }
+        }
+        return;
+    }
+    // Untextured shaded (e.g. blended or masked Gouraud)
+    let mut g_lo = state.inner.gouraud[0] as u32;
+    let mut g_hi = (state.inner.gouraud[0] >> 32) as u32;
+    let gi_lo = state.inner.gouraud[1] as u32;
+    let gi_hi = (state.inner.gouraud[1] >> 32) as u32;
+    let do_dither = cf & 512 != 0;
+    let do_blend = cf & 2 != 0;
+    let mask_check = cf & 4 != 0;
+    let blend_mode = (cf >> 3) & 3;
+    let msb = ((cf & 0x100) << 7) as u16;
+    if shaded && do_blend && !mask_check {
+        #[inline(never)]
+        unsafe fn gouraud_blend_fast<const MODE: u32>(
+            mut dst: *mut u16,
+            mut count: u32,
+            mut g_lo: u32,
+            mut g_hi: u32,
+            gi_lo: u32,
+            gi_hi: u32,
+            msb: u16,
+        ) {
+            let gi_lo2 = gi_lo.wrapping_mul(2);
+            let gi_hi2 = gi_hi.wrapping_mul(2);
+            #[cfg(target_os = "none")]
+            if MODE == 1 && msb == 0 && count >= 24 {
+                // Align to 16 bytes, then run PIE 8 pixels at a time.
+                while count > 0 && (dst as usize & 15) != 0 {
+                    let src = (((g_lo >> 11) & 31)
+                        | (((g_lo >> 27) & 31) << 5)
+                        | (((g_hi >> 11) & 31) << 10)) as u16;
+                    unsafe { *dst = blend(src, *dst, MODE) };
+                    dst = unsafe { dst.add(1) };
+                    g_lo = g_lo.wrapping_add(gi_lo);
+                    g_hi = g_hi.wrapping_add(gi_hi);
+                    count -= 1;
+                }
+                let groups = count >> 3;
+                if groups > 0 {
+                    let n = groups << 3;
+                    if unsafe {
+                        poly::unai_poly_gouraud_b1(dst, groups, g_lo, g_hi, gi_lo, gi_hi)
+                    } != 0
+                    {
+                        dst = unsafe { dst.add(n as usize) };
+                        g_lo = g_lo.wrapping_add(gi_lo.wrapping_mul(n));
+                        g_hi = g_hi.wrapping_add(gi_hi.wrapping_mul(n));
+                        count -= n;
+                    }
+                }
+            }
+            if count > 0 && (dst as usize & 2) != 0 {
+                let src = (((g_lo >> 11) & 31)
+                    | (((g_lo >> 27) & 31) << 5)
+                    | (((g_hi >> 11) & 31) << 10)) as u16;
+                unsafe { *dst = blend(src, *dst, MODE) | msb };
+                dst = unsafe { dst.add(1) };
+                g_lo = g_lo.wrapping_add(gi_lo);
+                g_hi = g_hi.wrapping_add(gi_hi);
+                count -= 1;
+            }
+            let msb32 = u32::from(msb) * 0x0001_0001;
+            while count >= 2 {
+                let src = ((g_lo >> 11) & 31)
+                    | (((g_lo >> 27) & 31) << 5)
+                    | (((g_hi >> 11) & 31) << 10);
+                let src2 = src | (src << 16);
+                let d2 = unsafe { dst.cast::<u32>().read() } & 0x7fff_7fff;
+                let out = if MODE == 0 {
+                    ((src2 & 0x7bde_7bde) + (d2 & 0x7bde_7bde)) >> 1
+                } else if MODE == 2 {
+                    let diff = d2 + 0x8420_8420 - src2;
+                    let borrows = (diff - ((d2 ^ src2) & 0x8420_8420)) & 0x8420_8420;
+                    (diff - borrows) & (borrows - (borrows >> 5))
+                } else {
+                    let s2 = if MODE == 3 {
+                        (src2 >> 2) & 0x1ce7_1ce7
+                    } else {
+                        src2
+                    };
+                    let sum = s2 + d2;
+                    let carries = (sum - ((s2 ^ d2) & 0x0421_0421)) & 0x8420_8420;
+                    (sum - carries) | (carries - (carries >> 5))
+                };
+                unsafe { dst.cast::<u32>().write(out | msb32) };
+                dst = unsafe { dst.add(2) };
+                g_lo = g_lo.wrapping_add(gi_lo2);
+                g_hi = g_hi.wrapping_add(gi_hi2);
+                count -= 2;
+            }
+            if count != 0 {
+                let src = (((g_lo >> 11) & 31)
+                    | (((g_lo >> 27) & 31) << 5)
+                    | (((g_hi >> 11) & 31) << 10)) as u16;
+                unsafe { *dst = blend(src, *dst, MODE) | msb };
+            }
+        }
+        unsafe {
+            match blend_mode {
+                0 => gouraud_blend_fast::<0>(dst, count, g_lo, g_hi, gi_lo, gi_hi, msb),
+                1 => gouraud_blend_fast::<1>(dst, count, g_lo, g_hi, gi_lo, gi_hi, msb),
+                2 => gouraud_blend_fast::<2>(dst, count, g_lo, g_hi, gi_lo, gi_hi, msb),
+                _ => gouraud_blend_fast::<3>(dst, count, g_lo, g_hi, gi_lo, gi_hi, msb),
+            }
+        }
+        return;
+    }
+    let drow = &state.dither16[y as usize & 3];
+    let mut dx = (dst as usize >> 1) & 3;
+    for i in 0..count as usize {
+        let p = dst.wrapping_add(i);
+        let masked = mask_check && (unsafe { *p } & 0x8000) != 0;
+        if !masked {
+            let mut src = if shaded {
+                let dv = if do_dither { i32::from(drow[dx]) * 16 } else { 0 };
+                let r = ((((g_lo & 0xffff) as i32) + dv) >> 11).clamp(0, 31) as u16;
+                let g = ((((g_lo >> 16) as i32) + dv) >> 11).clamp(0, 31) as u16;
+                let b = ((((g_hi & 0xffff) as i32) + dv) >> 11).clamp(0, 31) as u16;
+                r | (g << 5) | (b << 10)
+            } else {
+                state.inner.pixel
+            };
+            if do_blend {
+                src = blend(src, unsafe { *p }, blend_mode) | (src & 0x8000);
+            }
+            unsafe { *p = src | msb };
+            dx = (dx + 1) & 3;
+        }
+        if shaded {
+            g_lo = g_lo.wrapping_add(gi_lo);
+            g_hi = g_hi.wrapping_add(gi_hi);
         }
     }
 }
@@ -1208,6 +2216,16 @@ fn logical_reads(state: &Unai, low: i32, high: i32) -> bool {
 mod tests {
     use super::*;
     use core::mem::offset_of;
+
+    #[test]
+    fn flat_lighting_counts_repeated_vertices() {
+        let mut packet = [0x3c878787, 0, 0, 0x878787, 0, 0, 0x878787, 0, 0, 0x878787];
+        assert_eq!(unsafe { approx_flat(packet.as_ptr(), 3, 4, 64) }, Some(0x3c808080));
+        packet[9] = 0x8b8b8b;
+        assert_eq!(unsafe { approx_flat(packet.as_ptr(), 3, 4, 64) }, Some(0x3c888888));
+        packet[6] = 0xffffff;
+        assert_eq!(unsafe { approx_flat(packet.as_ptr(), 3, 3, 64) }, None);
+    }
 
     #[test]
     fn span_layout_matches_unai_poly_inn() {

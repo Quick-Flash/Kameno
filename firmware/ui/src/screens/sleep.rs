@@ -13,7 +13,7 @@ pub fn draw(c: &mut Canvas<'_>, game: bool) {
     c.fill(theme::BG_BOTTOM);
     super::home::moon(c, (512, 170), 44, theme::ACCENT, theme::BG_BOTTOM);
     c.text_centered(&TITLE, Rect::new(0, 250, 1024, 60), theme::TEXT, "Going to sleep");
-    c.text_centered(&BODY, Rect::new(0, 320, 1024, 44), theme::TEXT, "To wake it, tap the screen and wait a few seconds.");
+    c.text_centered(&BODY, Rect::new(0, 320, 1024, 44), theme::TEXT, "Tap to wake. It may take about 10 seconds.");
     if game {
         c.text_centered(&BODY, Rect::new(0, 366, 1024, 44), theme::DANGER, "The game ends. Only what you saved in it is kept.");
     }

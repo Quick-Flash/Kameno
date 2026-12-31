@@ -30,8 +30,8 @@ static BLEND_WAKER: AtomicWaker = AtomicWaker::new();
 /// The queued blends' descriptors (background, foreground, output), alone in
 /// their cache lines, and their number.
 #[repr(C, align(128))]
-struct BlendQueue([[[u32; 6]; 3]; BLENDS], usize);
-static mut BLEND_QUEUE: BlendQueue = BlendQueue([[[0; 6]; 3]; BLENDS], 0);
+struct BlendQueue([[[u32; 6]; 3]; BLENDS], usize, bool);
+static mut BLEND_QUEUE: BlendQueue = BlendQueue([[[0; 6]; 3]; BLENDS], 0, false);
 
 #[esp_hal::ram]
 fn blend_channels_reset() {
@@ -84,7 +84,7 @@ pub(super) fn blend_next(from: usize) {
             return;
         };
         BLEND_STATE.store(next, Ordering::Release);
-        blend_start(descs);
+        blend_start(descs, queue.2);
     });
 }
 
@@ -108,7 +108,7 @@ pub(super) extern "C" fn blend_done() {
 }
 
 /// Start the PPA on one blend's descriptors.
-fn blend_start(descs: &[[u32; 6]; 3]) {
+fn blend_start(descs: &[[u32; 6]; 3], opaque: bool) {
     blend_channels_reset();
     let dma = DMA2D::regs();
     let ppa = PPA::regs();
@@ -141,11 +141,11 @@ fn blend_start(descs: &[[u32; 6]; 3]) {
             w.blend_tx_cm().bits(BLEND_RGB565)
         });
         ppa.blend_byte_order().reset();
-        // Background opaque, foreground at half: replace both alphas.
+        // Background opaque, foreground at requested opacity: replace both alphas.
         ppa.blend_fix_alpha().write(|w| {
             w.blend0_rx_fix_alpha().bits(0xff);
             w.blend0_rx_alpha_mod().bits(1);
-            w.blend1_rx_fix_alpha().bits(0x80);
+            w.blend1_rx_fix_alpha().bits(if opaque { 0xff } else { 0x80 });
             w.blend1_rx_alpha_mod().bits(1)
         });
         ppa.blend_tx_size().write(|r| r.blend_hb().bits(w as u16).blend_vb().bits(h as u16));
@@ -233,7 +233,7 @@ impl Drop for BlendJob {
 ///
 /// The foregrounds are live pictures; they and `dst` stay untouched, but for
 /// that scale, until the job is dropped.
-pub(crate) unsafe fn blend_queue(blends: &[Blend], dst: &mut [u16], dst_size: (u32, u32)) -> Option<BlendJob> {
+pub(crate) unsafe fn blend_queue(blends: &[Blend], dst: &mut [u16], dst_size: (u32, u32), opaque: bool, dirty: bool) -> Option<BlendJob> {
     let (dw, dh) = dst_size;
     let (dst_addr, row_bytes) = (dst.as_mut_ptr() as usize, dw as usize * 2);
     if blends.is_empty() || blends.len() > BLENDS || dw > 0x3fff || dh > 0x3fff || dst.len() < (dw * dh) as usize {
@@ -261,6 +261,7 @@ pub(crate) unsafe fn blend_queue(blends: &[Blend], dst: &mut [u16], dst_size: (u
     // uses the queue.
     let queue = unsafe { &mut *(&raw mut BLEND_QUEUE) };
     queue.1 = blends.len();
+    queue.2 = opaque;
     for (descs, b) in queue.0.iter_mut().zip(blends) {
         let (size, pic) = (b.h | (b.w << 14) | DMA2D_MODE | EOF | OWNER, |w: u32, h: u32| h | (w << 14) | (DSCR_RGB565 << 28));
         let below = [size, pic(dw, dh), b.y | (b.x << 14), dst_addr as u32, 0, 0];
@@ -268,8 +269,10 @@ pub(crate) unsafe fn blend_queue(blends: &[Blend], dst: &mut [u16], dst_size: (u
         *descs = [below, above, below];
         // SAFETY: live pixels (caller); writing back only makes memory
         // current.
-        unsafe {
-            DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(b.fg.cast::<u8>(), (b.fg_pic_w * (b.y + b.h) * 2) as usize)).writeback();
+        if dirty {
+            unsafe {
+                DmaAlignedRef::new_unchecked(core::slice::from_raw_parts(b.fg.cast::<u8>(), (b.fg_pic_w * (b.y + b.h) * 2) as usize)).writeback();
+            }
         }
     }
     // SAFETY: the queue is alone in its cache lines.

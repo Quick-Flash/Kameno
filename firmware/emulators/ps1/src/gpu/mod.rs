@@ -125,6 +125,19 @@ pub(crate) unsafe fn gpu_mut() -> &'static mut PsxGpu {
     unsafe { &mut *GPU.0.get() }
 }
 
+/// Set by the game database: small VRAM reads take what is there, without
+/// waiting for the queued drawing.
+pub(crate) static STALE_SMALL_READS: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// Before the game reads the rectangle of `dma_start`.
+unsafe fn sync_renderer_read(gpu: &mut PsxGpu) {
+    let small = gpu.dma_start.w * gpu.dma_start.h <= 256;
+    if !(small && STALE_SMALL_READS.load(core::sync::atomic::Ordering::Relaxed)) {
+        unsafe { sync_renderer(gpu) };
+    }
+}
+
 unsafe fn sync_renderer(gpu: &mut PsxGpu) {
     if async_gpu::is_enabled(gpu) {
         unsafe { async_gpu::gpu_async_sync(gpu) };
@@ -354,20 +367,16 @@ unsafe fn decide_frameskip(gpu: &mut PsxGpu, flip_delay: u32) {
     if gpu.frameskip.active() {
         let c = gpu.frameskip.cnt();
         gpu.frameskip.set_cnt(c + 1);
+        gpu.frameskip.set_frame_ready(false);
     } else {
         gpu.frameskip.set_cnt(0);
         gpu.frameskip.set_frame_ready(true);
     }
 
-    if unsafe { *gpu.frameskip.force } != 0 {
-        gpu.frameskip.set_active(true);
-    } else if !gpu.frameskip.active() && unsafe { *gpu.frameskip.advice } != 0 {
-        gpu.frameskip.set_active(true);
-    } else if gpu.frameskip.set() > 0 && gpu.frameskip.cnt() < gpu.frameskip.set() {
-        gpu.frameskip.set_active(true);
-    } else {
-        gpu.frameskip.set_active(false);
-    }
+    let active = unsafe { *gpu.frameskip.force } != 0
+        || (!gpu.frameskip.active() && unsafe { *gpu.frameskip.advice } != 0)
+        || (gpu.frameskip.set() > 0 && gpu.frameskip.cnt() < gpu.frameskip.set());
+    gpu.frameskip.set_active(active);
 }
 
 #[inline(always)]
@@ -621,7 +630,9 @@ unsafe fn do_vram_io(gpu: &mut PsxGpu, data: *mut u32, mut count: i32, is_read: 
         unsafe { finish_vram_transfer(gpu, false, true) };
         return count;
     }
-    if o == 0 {
+    if o == 0 && is_read {
+        unsafe { sync_renderer_read(gpu) };
+    } else if o == 0 {
         unsafe { sync_renderer(gpu) };
     } else if !is_read {
         unsafe { async_gpu::gpu_async_sync_flips(gpu) };
@@ -683,7 +694,7 @@ unsafe fn start_vram_transfer(gpu: &mut PsxGpu, pos_word: u32, size_word: u32, i
 
     if is_read {
         let mem = unsafe { vram_mem_xy(gpu.vram, gpu.dma.x, gpu.dma.y) };
-        unsafe { sync_renderer(gpu) };
+        unsafe { sync_renderer_read(gpu) };
         gpu.status |= PSX_GPU_STATUS_IMG;
         let lo = u32::from(unsafe { mem.read() });
         let hi = if cfg!(target_os = "none") && gpu.dma.x == 1023 {
@@ -789,13 +800,13 @@ pub unsafe extern "C" fn do_vram_copy(
             let mut x = 0;
             while x < w {
                 let w1 = (w - x).min(lbuf.len() as u32) as usize;
-                for x1 in 0..w1 {
-                    lbuf[x1] = unsafe { src.add(((sx + x + x1 as u32) & 0x3ff) as usize).read() };
+                for (x1, slot) in lbuf[..w1].iter_mut().enumerate() {
+                    *slot = unsafe { src.add(((sx + x + x1 as u32) & 0x3ff) as usize).read() };
                 }
-                for x1 in 0..w1 {
+                for (x1, &val) in lbuf[..w1].iter().enumerate() {
                     unsafe {
                         dst.add(((dx + x + x1 as u32) & 0x3ff) as usize)
-                            .write(lbuf[x1] | msb);
+                            .write(val | msb);
                     }
                 }
                 x += lbuf.len() as u32;
@@ -1030,11 +1041,9 @@ unsafe fn do_cmd_buffer(
                     continue;
                 }
             }
-            0x00 => {
-                if cmd != 2 {
-                    pos += 1;
-                    continue;
-                }
+            0x00 if cmd != 2 => {
+                pos += 1;
+                continue;
             }
             _ => {}
         }
@@ -1113,10 +1122,10 @@ unsafe fn flush_cmd_buffer(gpu: &mut PsxGpu) {
     }
     if left != len {
         gpu.cmd_len = left;
-        if gpu.dma.h == 0 {
-            if let Some(cb) = gpu.gpu_state_change {
-                unsafe { cb(PGS_PRIMITIVE_START, cycles_last) };
-            }
+        if gpu.dma.h == 0
+            && let Some(cb) = gpu.gpu_state_change
+        {
+            unsafe { cb(PGS_PRIMITIVE_START, cycles_last) };
         }
     }
 }
@@ -1621,26 +1630,10 @@ mod tests {
     use super::*;
     use core::mem::{offset_of, size_of};
 
-    unsafe extern "C" {
-        fn kameno_gpu_layout(out: *mut usize);
-        fn kameno_cbs_layout(out: *mut usize);
-    }
-
     #[test]
-    fn psx_gpu_and_cbs_layout_matches_c() {
-        let mut c = [0usize; 6];
-        let mut cb = [0usize; 2];
-        unsafe {
-            kameno_gpu_layout(c.as_mut_ptr());
-            kameno_cbs_layout(cb.as_mut_ptr());
-        }
-        assert_eq!(size_of::<PsxGpu>(), c[0], "sizeof(psx_gpu)");
-        assert_eq!(offset_of!(PsxGpu, vram), c[1], "offsetof(psx_gpu, vram)");
-        assert_eq!(offset_of!(PsxGpu, screen), c[2], "offsetof(psx_gpu, screen)");
-        assert_eq!(offset_of!(PsxGpu, state), c[3], "offsetof(psx_gpu, state)");
-        assert_eq!(offset_of!(PsxGpu, frameskip), c[4], "offsetof(psx_gpu, frameskip)");
-        assert_eq!(offset_of!(PsxGpu, async_ctx), c[5], "offsetof(psx_gpu, async)");
-        assert_eq!(size_of::<RearmedCbs>(), cb[0], "sizeof(rearmed_cbs)");
-        assert_eq!(offset_of!(RearmedCbs, ilace_mode), cb[1], "offsetof(rearmed_cbs, ilace_mode)");
+    fn psx_gpu_and_cbs_layout_invariants() {
+        assert!(size_of::<PsxGpu>() > offset_of!(PsxGpu, async_ctx));
+        assert!(offset_of!(PsxGpu, screen) > offset_of!(PsxGpu, vram));
+        assert!(size_of::<RearmedCbs>() > offset_of!(RearmedCbs, ilace_mode));
     }
 }

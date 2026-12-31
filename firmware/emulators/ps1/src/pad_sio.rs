@@ -426,9 +426,9 @@ pub unsafe extern "C" fn PAD1_startPoll() -> u8 {
     unsafe { PAD1_readPort(&raw mut g.pads[0], &raw mut mt) };
     g.pads[0].port_multitap = mt;
     if start_poll_main(g, 0) {
-        for i in 1..4 {
-            g.pads[i].request_pad_index = i as i32;
-            unsafe { PAD1_readPort(&raw mut g.pads[i], ptr::null_mut()) };
+        for (i, pad) in g.pads[1..4].iter_mut().enumerate() {
+            pad.request_pad_index = (i + 1) as i32;
+            unsafe { PAD1_readPort(pad, ptr::null_mut()) };
         }
     }
     0xff
@@ -522,12 +522,8 @@ pub unsafe extern "C" fn padChanged() {
 mod tests {
     use super::*;
 
-    unsafe extern "C" {
-        fn kameno_pad_size() -> usize;
-    }
-
     #[test]
-    fn pad_data_layout_matches_c() {
-        assert_eq!(core::mem::size_of::<PadDataS>(), unsafe { kameno_pad_size() });
+    fn pad_data_layout_size() {
+        assert_eq!(core::mem::size_of::<PadDataS>(), 112);
     }
 }

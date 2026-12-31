@@ -177,8 +177,8 @@ impl CdAudio {
         if space < words {
             return;
         }
-        for chunk in pcm.chunks_exact(4) {
-            let w = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for &chunk in pcm.as_chunks::<4>().0 {
+            let w = u32::from_le_bytes(chunk);
             self.cdda_buf[self.cdda_feed] = w;
             self.cdda_feed = (self.cdda_feed + 1) & (CDDA_BUF_LEN - 1);
         }
@@ -234,8 +234,11 @@ impl CdAudio {
         let vrl = (self.left_xa_vol * i32::from(self.cdv_rl)) >> 7;
         let vlr = (self.right_xa_vol * i32::from(self.cdv_lr)) >> 7;
         let vrr = (self.right_xa_vol * i32::from(self.cdv_rr)) >> 7;
-        let mut cursor = decode_pos;
+        let mut cursor = decode_pos & 0x1ff;
         let mut v = self.xa_last_val;
+        let do_cd = (spu_ctrl & CTRL_CD) != 0;
+        let do_rvb = (spu_ctrl & CTRL_CDREVERB) != 0;
+        let cd_mem = &mut spu_mem[..0x800];
 
         if self.xa_play != self.xa_feed || self.xa_repeat > 0 {
             if self.xa_play == self.xa_feed {
@@ -253,21 +256,21 @@ impl CdAudio {
                 let r1 = i32::from((v >> 16) as i16);
                 let l = ssat16((l1 * vll + r1 * vrl) >> 15);
                 let r = ssat16((r1 * vrr + l1 * vlr) >> 15);
-                if (spu_ctrl & CTRL_CD) != 0 {
+                if do_cd {
                     ssum_lr[ns] += l;
                     ssum_lr[ns + 1] += r;
                 }
-                if (spu_ctrl & CTRL_CDREVERB) != 0 {
+                if do_rvb {
                     rvb[ns] += l;
                     rvb[ns + 1] += r;
                 }
                 let off = cursor * 2;
                 let lo = (v as u16).to_le_bytes();
                 let hi = ((v >> 16) as u16).to_le_bytes();
-                spu_mem[off] = lo[0];
-                spu_mem[off + 1] = lo[1];
-                spu_mem[off + 0x400] = hi[0];
-                spu_mem[off + 0x401] = hi[1];
+                cd_mem[off] = lo[0];
+                cd_mem[off + 1] = lo[1];
+                cd_mem[off + 0x400] = hi[0];
+                cd_mem[off + 0x401] = hi[1];
                 cursor = (cursor + 1) & 0x1ff;
             }
             self.xa_last_val = v;
@@ -281,31 +284,31 @@ impl CdAudio {
                 let r1 = i32::from((v >> 16) as i16);
                 let l = ssat16((l1 * vll + r1 * vrl) >> 15);
                 let r = ssat16((r1 * vrr + l1 * vlr) >> 15);
-                if (spu_ctrl & CTRL_CD) != 0 {
+                if do_cd {
                     ssum_lr[ns] += l;
                     ssum_lr[ns + 1] += r;
                 }
-                if (spu_ctrl & CTRL_CDREVERB) != 0 {
+                if do_rvb {
                     rvb[ns] += l;
                     rvb[ns + 1] += r;
                 }
                 let off = cursor * 2;
                 let lo = (v as u16).to_le_bytes();
                 let hi = ((v >> 16) as u16).to_le_bytes();
-                spu_mem[off] = lo[0];
-                spu_mem[off + 1] = lo[1];
-                spu_mem[off + 0x400] = hi[0];
-                spu_mem[off + 0x401] = hi[1];
+                cd_mem[off] = lo[0];
+                cd_mem[off + 1] = lo[1];
+                cd_mem[off + 0x400] = hi[0];
+                cd_mem[off + 0x401] = hi[1];
                 cursor = (cursor + 1) & 0x1ff;
             }
             self.xa_last_val = v;
         } else if self.cd_clear_samples > 0 {
             for _ in 0..ns_to {
                 let off = cursor * 2;
-                spu_mem[off] = 0;
-                spu_mem[off + 1] = 0;
-                spu_mem[off + 0x400] = 0;
-                spu_mem[off + 0x401] = 0;
+                cd_mem[off] = 0;
+                cd_mem[off + 1] = 0;
+                cd_mem[off + 0x400] = 0;
+                cd_mem[off + 0x401] = 0;
                 cursor = (cursor + 1) & 0x1ff;
             }
             self.cd_clear_samples -= ns_to as i32;

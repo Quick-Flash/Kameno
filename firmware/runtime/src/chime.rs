@@ -223,6 +223,14 @@ impl EmulatorAudio {
     pub async fn play_frame(
         &mut self, samples: &mut [i16], frame_start: u64, frame_us: u64,
     ) -> Result<(), platform::board::EspError> {
+        self.play_frame_with_limit(samples, frame_start, frame_us, 10_000).await
+    }
+
+    /// Stretch PCM by up to max_ppm when the DMA queue runs low.
+    /// Higher limits trade pitch accuracy for fewer gaps during slow frames.
+    pub async fn play_frame_with_limit(
+        &mut self, samples: &mut [i16], frame_start: u64, frame_us: u64, max_ppm: u64,
+    ) -> Result<(), platform::board::EspError> {
         let stored_volume = crate::settings::storage::read_cached(|cache| cache.global_settings.volume);
         let volume = if option_env!("KAMENO_BENCH_PLAY").is_some() {
             if stored_volume == 0 { 5 } else { stored_volume.min(5) }
@@ -264,13 +272,15 @@ impl EmulatorAudio {
                 UNDERRUN_US.fetch_add((now - until).min(u64::from(u32::MAX)) as u32, Relaxed);
             }
             let rate = u64::from(self.rate);
-            // Rate control: an emulator running just under real time would
-            // slowly empty the ring. Below 70% full, stretch this frame by up
-            // to 1% (inaudible), more the emptier the ring is.
-            let ring_us = u64::from(platform::audio::Audio::RING_FRAMES) * 1_000_000 / rate;
-            let level_us = self.queued_until.map_or(0, |until| until.saturating_sub(now));
-            let low_us = ring_us * 7 / 10;
-            let stretch_ppm = low_us.saturating_sub(level_us) * 10_000 / low_us.max(1);
+            // Use the DMA cursor, since a write that waited can finish
+            // with a partial chunk and the silence filler can advance it.
+            let level = if max_ppm == 10_000 {
+                self.queued_until.map_or(0, |until| until.saturating_sub(now)) * rate / 1_000_000
+            } else {
+                u64::from(audio.queued_frames())
+            };
+            let low = u64::from(Audio::RING_FRAMES) * 7 / 10;
+            let stretch_ppm = low.saturating_sub(level) * max_ppm / low;
             let samples: &[i16] = if stretch_ppm > 0 {
                 stretch(samples, stretch_ppm as u32, &mut self.stretched);
                 &self.stretched
@@ -317,7 +327,8 @@ impl EmulatorAudio {
 /// (linear interpolation) into `output`.
 fn stretch(input: &[i16], ppm: u32, output: &mut alloc::vec::Vec<i16>) {
     let frames = input.len() / 2;
-    let out_frames = frames + (frames * ppm as usize).div_ceil(1_000_000);
+    let extra = (frames as u64 * u64::from(ppm)).div_ceil(1_000_000);
+    let out_frames = frames + extra as usize;
     output.clear();
     if frames < 2 {
         output.extend_from_slice(input);
@@ -325,32 +336,34 @@ fn stretch(input: &[i16], ppm: u32, output: &mut alloc::vec::Vec<i16>) {
     }
     // Source position per output frame in 16.16 fixed point.
     let step = ((frames - 1) << 16) / (out_frames - 1).max(1);
-    for i in 0..out_frames {
-        let pos = i * step;
-        let index = (pos >> 16).min(frames - 1);
-        let next = (index + 1).min(frames - 1);
-        let frac = (pos & 0xffff) as i32;
+    output.resize(out_frames * 2, 0);
+    let mut pos = 0;
+    for frame in output.chunks_exact_mut(2) {
+        let index = (pos >> 16) * 2;
+        let frac = ((pos & 0xffff) >> 1) as i32;
+        let Some(pair) = input.get(index..index + 4) else {
+            frame.copy_from_slice(&input[frames * 2 - 2..frames * 2]);
+            break;
+        };
         for channel in 0..2 {
-            let a = i32::from(input[index * 2 + channel]);
-            let b = i32::from(input[next * 2 + channel]);
-            output.push((a + ((b - a) * frac >> 16)) as i16);
+            let a = i32::from(pair[channel]);
+            let b = i32::from(pair[channel + 2]);
+            frame[channel] = (a + ((b - a) * frac >> 15)) as i16;
         }
+        pos += step;
     }
 }
 
 /// Remove the mixer's DC bias and apply gain to interleaved stereo PCM.
 fn filter_pcm(samples: &mut [i16], dc: &mut [i32; 2], volume: u8, gain: &mut i32) {
     let target = i32::from(volume) * 256;
-    for (index, sample) in samples.iter_mut().enumerate() {
-        let bias = &mut dc[index & 1];
-        let input = i32::from(*sample) << 8;
-        let ac = input - *bias;
-        *bias += ac >> 9;
-        if index & 1 == 0 {
-            // Slew both channels together over several milliseconds.
-            *gain += (target - *gain).clamp(-128, 128);
+    for frame in samples.chunks_mut(2) {
+        *gain += (target - *gain).clamp(-128, 128);
+        for (sample, bias) in frame.iter_mut().zip(dc.iter_mut()) {
+            let ac = (i32::from(*sample) << 8) - *bias;
+            *bias += ac >> 9;
+            let scaled = (ac >> 8) * *gain / (100 * 256);
+            *sample = scaled.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
         }
-        let scaled = (ac >> 8) * *gain / (100 * 256);
-        *sample = scaled.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
     }
 }

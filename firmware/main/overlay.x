@@ -18,7 +18,7 @@ SECTIONS
      with zero gap (keeping one single mapped PSRAM segment for the bootloader). */
   .ps1.text : ALIGN(4)
   {
-    *libkameno_ps1*:*(.iram1 .iram1.*)
+    *(.iram1.unai_poly_rows .iram1.unai_poly_gt)
     *(.gb_ramfunc .gb_ramfunc.* .nes_ramfunc .nes_ramfunc.*)
     . = ALIGN(16);
   } > ROM

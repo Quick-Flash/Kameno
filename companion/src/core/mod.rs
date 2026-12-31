@@ -82,7 +82,7 @@ impl FileKind {
         let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
         match ext.as_str() {
             "jpg" | "jpeg" | "png" | "webp" | "gif" => Some(FileKind::Photo),
-            "gb" | "gbc" | "nes" | "gba" | "sfc" | "smc" | "p8" => Some(FileKind::Rom),
+            "gb" | "gbc" | "nes" | "gba" | "sfc" | "smc" | "cue" | "p8" => Some(FileKind::Rom),
             "bin" => Some(FileKind::Firmware),
             "mp3" => Some(FileKind::Music),
             "txt" => Some(FileKind::Recipe),

@@ -19,7 +19,24 @@ const VRAM_BYTES: usize = ROW_BYTES * 512;
 unsafe extern "C" {
     /// BGR555 to RGB565 (`cspace/`).
     fn bgr555_to_rgb565(to: *mut u16, from: *const u16, pixels: c_int);
+    fn bgr555_to_rgb565_rect_esp_pie(
+        to: *mut u16,
+        from: *const u16,
+        width: c_int,
+        height: c_int,
+        dst_stride_bytes: c_int,
+        src_stride_bytes: c_int,
+    );
     fn kameno_field_rgb565(to: *mut u16, from: *const u16, pixels: c_int);
+    fn kameno_field_rgb565_u(to: *mut u16, from: *const u16, pixels: c_int);
+    fn kameno_field_rgb565_rect(
+        to: *mut u16,
+        from: *const u16,
+        width: c_int,
+        height: c_int,
+        dst_stride_bytes: c_int,
+        src_stride_bytes: c_int,
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -150,7 +167,11 @@ unsafe extern "C" fn ps1_host_sound(samples: *const i16, bytes: c_int) {
 pub fn take_sound(out: &mut Vec<i16>) {
     // SAFETY: one thread.
     let sound = unsafe { &mut *SOUND.0.get() };
-    out.extend_from_slice(sound);
+    if out.is_empty() {
+        core::mem::swap(out, sound);
+    } else {
+        out.extend_from_slice(sound);
+    }
     sound.clear();
 }
 
@@ -235,7 +256,7 @@ impl Picture {
         if let Some(field) = self.0.field {
             let mut shown = self.0;
             let (width, height) = self.size();
-            let first = (shown.offset / ROW_BYTES ^ field) & 1;
+            let first = ((shown.offset / ROW_BYTES) ^ field) & 1;
             shown.offset += first * ROW_BYTES;
             shown.width = width;
             shown.height = height;
@@ -278,23 +299,100 @@ extern "C" fn kameno_flip(frame: &Flip) -> c_int {
 fn field_rgb565(to: &mut [u16], from: &[u16]) -> usize {
     #[cfg(target_os = "none")]
     {
-        let count = to.len().min(from.len() / 2) & !7;
-        if count > 0 && (to.as_ptr().addr() | from.as_ptr().addr()) & 15 == 0 {
-            // SAFETY: 16-byte aligned, eight output pixels per vector,
-            // with two input pixels for each output pixel.
-            unsafe { kameno_field_rgb565(to.as_mut_ptr(), from.as_ptr(), count as c_int) };
-            return count;
+        let total = to.len().min(from.len() / 2);
+        let mut done = 0;
+        let mis = (to.as_ptr().addr() & 15) >> 1;
+        if mis != 0 {
+            let lead = (8 - mis).min(total);
+            for i in 0..lead {
+                let bgr = from[i * 2];
+                to[i] = (bgr & 31) << 11 | (bgr >> 5 & 31) << 6 | (bgr >> 10 & 31);
+            }
+            done = lead;
         }
+        let rem = (total - done) & !7;
+        if rem > 0 {
+            let dst = unsafe { to.as_mut_ptr().add(done) };
+            let src = unsafe { from.as_ptr().add(done * 2) };
+            if (src.addr() & 15) == 0 {
+                // SAFETY: 16-byte aligned, eight output pixels per vector.
+                unsafe { kameno_field_rgb565(dst, src, rem as c_int) };
+            } else {
+                // SAFETY: dst is 16-byte aligned, src is 2-byte aligned.
+                unsafe { kameno_field_rgb565_u(dst, src, rem as c_int) };
+            }
+            done += rem;
+        }
+        done
     }
     #[cfg(not(target_os = "none"))]
-    let _ = (to, from);
-    0
+    {
+        let _ = (to, from);
+        0
+    }
 }
 
 impl Shown {
     fn draw(self, to: &mut [u16], pitch: usize) {
         let shown = self;
         let (width, height) = (usize::from(shown.width), usize::from(shown.height));
+        #[cfg(target_os = "none")]
+        if !shown.vram.is_null()
+            && !shown.rgb24
+            && shown.x == 0
+            && shown.y == 0
+            && usize::from(shown.w) == width
+            && usize::from(shown.h) == height
+            && width > 0
+            && height > 0
+            && (width & 7) == 0
+            && pitch >= width
+            && (pitch & 7) == 0
+            && to.len() >= (height - 1) * pitch + width
+        {
+            let step = if shown.field.is_some() { 2 } else { 1 };
+            let src_stride = ROW_BYTES * step;
+            let row_bytes = width * 2 * step;
+            let last_end = shown.offset + (height - 1) * src_stride + row_bytes;
+            let dst_ptr = to.as_mut_ptr();
+            let src_ptr = unsafe { shown.vram.add(shown.offset) };
+            if last_end <= VRAM_BYTES
+                && (dst_ptr.addr() & 15) == 0
+                && (src_ptr.addr() & 15) == 0
+            {
+                let dst_stride = (pitch * 2) as c_int;
+                unsafe {
+                    if step == 1 {
+                        bgr555_to_rgb565_rect_esp_pie(
+                            dst_ptr,
+                            src_ptr.cast(),
+                            width as c_int,
+                            height as c_int,
+                            dst_stride,
+                            src_stride as c_int,
+                        );
+                    } else {
+                        for y in 0..height {
+                            if y + 2 < height {
+                                kameno_pie::expect(core::slice::from_raw_parts(
+                                    src_ptr.add((y + 2) * src_stride),
+                                    row_bytes,
+                                ));
+                            }
+                            kameno_field_rgb565_rect(
+                                dst_ptr.add(y * pitch),
+                                src_ptr.add(y * src_stride).cast(),
+                                width as c_int,
+                                1,
+                                dst_stride,
+                                src_stride as c_int,
+                            );
+                        }
+                    }
+                }
+                return;
+            }
+        }
         for (y, row) in to.chunks_mut(pitch.max(1)).take(height).enumerate() {
             let Some(row) = row.get_mut(..width) else {
                 break;
@@ -328,10 +426,37 @@ impl Shown {
                 // SAFETY: this row is contiguous and inside VRAM.
                 let bytes =
                     unsafe { core::slice::from_raw_parts(shown.vram.add(start), count * step * 3) };
-                for (out, rgb) in pixels.iter_mut().zip(bytes.chunks_exact(step * 3)) {
-                    *out = (u16::from(rgb[0]) >> 3) << 11
-                        | (u16::from(rgb[1]) >> 2) << 5
-                        | (u16::from(rgb[2]) >> 3);
+                if step == 1 {
+                    let mut i = 0;
+                    let mut b = 0;
+                    while i + 2 <= pixels.len() {
+                        let p0 = ((u32::from(bytes[b]) >> 3) << 11)
+                            | ((u32::from(bytes[b + 1]) >> 2) << 5)
+                            | (u32::from(bytes[b + 2]) >> 3);
+                        let p1 = ((u32::from(bytes[b + 3]) >> 3) << 11)
+                            | ((u32::from(bytes[b + 4]) >> 2) << 5)
+                            | (u32::from(bytes[b + 5]) >> 3);
+                        let dst_p = pixels.as_mut_ptr().wrapping_add(i);
+                        if (dst_p as usize & 2) == 0 {
+                            unsafe { dst_p.cast::<u32>().write(p0 | (p1 << 16)) };
+                        } else {
+                            pixels[i] = p0 as u16;
+                            pixels[i + 1] = p1 as u16;
+                        }
+                        i += 2;
+                        b += 6;
+                    }
+                    if i < pixels.len() {
+                        pixels[i] = (u16::from(bytes[b]) >> 3) << 11
+                            | (u16::from(bytes[b + 1]) >> 2) << 5
+                            | (u16::from(bytes[b + 2]) >> 3);
+                    }
+                } else {
+                    for (out, rgb) in pixels.iter_mut().zip(bytes.chunks_exact(step * 3)) {
+                        *out = (u16::from(rgb[0]) >> 3) << 11
+                            | (u16::from(rgb[1]) >> 2) << 5
+                            | (u16::from(rgb[2]) >> 3);
+                    }
                 }
                 continue;
             }
@@ -343,7 +468,7 @@ impl Shown {
                 let converted = field_rgb565(pixels, words);
                 for (out, pair) in pixels[converted..]
                     .iter_mut()
-                    .zip(words[converted * 2..].chunks_exact(2))
+                    .zip(words[converted * 2..].as_chunks::<2>().0)
                 {
                     let bgr = pair[0];
                     *out = (bgr & 31) << 11 | (bgr >> 5 & 31) << 6 | (bgr >> 10 & 31);
@@ -367,7 +492,6 @@ impl Shown {
 }
 
 /// The HLE BIOS unpacks its Japanese font with miniz; without it that text stays blank.
-
 #[unsafe(no_mangle)]
 extern "C" fn mz_uncompress(
     _to: *mut u8,

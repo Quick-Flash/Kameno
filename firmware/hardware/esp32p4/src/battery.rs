@@ -42,8 +42,9 @@ const SAMPLES: u32 = 8;
 pub const ABSENT_MV: u32 = 2500;
 /// A deep sleep after [`power_off`] ends here, to check the cell again.
 const SLEEP_SECONDS: u64 = 300;
-/// How long a tap may wait to be seen; each look costs a 0.6 s boot.
-const NAP_SECONDS: u64 = 3;
+/// GT911 latches a tap until read. Each poll costs a 0.6 s boot, so leave
+/// more time asleep between polls. Keep the sleep screen in sync.
+const NAP_SECONDS: u64 = 10;
 /// In `LP_STORE15`, which deep sleep keeps and a power cut or the reset
 /// button clears: the user put the frame to sleep.
 const ASLEEP: u32 = 0x5a5a_4e41;

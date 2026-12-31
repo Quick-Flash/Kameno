@@ -129,10 +129,9 @@ fn decode_data(xdp: &mut XaDecode, src: &[u8; SECTOR_DATA_BYTES]) {
     let level_a = xdp.nbits == 8 && xdp.freq == 37800;
     let mut dest_pos = 0usize;
 
-    for group in src.chunks_exact(GROUP_BYTES) {
+    for group in src.as_chunks::<GROUP_BYTES>().0 {
         let sound_data = &group[16..];
-        for i in 0..nbits {
-            let hdr_idx = HEAD_TABLE[i];
+        for (i, &hdr_idx) in HEAD_TABLE.iter().take(nbits).enumerate() {
             let hdr0 = group[hdr_idx];
             let hdr1 = group[hdr_idx + 1];
             let (blk0, blk1) = if level_a {

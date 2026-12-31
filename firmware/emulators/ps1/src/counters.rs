@@ -512,10 +512,10 @@ pub unsafe extern "C" fn psxRcntFreeze(f: *mut c_void, mode: i32) -> i32 {
     if mode == 0 {
         let rs = unsafe { rcnt_slice() };
         rs[3].rate = 1;
-        for i in 0..(COUNTER_QUANTITY - 1) {
-            let m = u32::from(rs[i].mode);
+        for (i, r) in rs.iter().take(COUNTER_QUANTITY - 1).enumerate() {
+            let m = u32::from(r.mode);
             unsafe { wmode_inner(i, m) };
-            let count = regs.cycle.wrapping_sub(rs[i].cycle_start) / rs[i].rate;
+            let count = regs.cycle.wrapping_sub(r.cycle_start) / r.rate;
             if count > 0x1000 {
                 unsafe { wcount_inner(i, count & 0xffff) };
             }

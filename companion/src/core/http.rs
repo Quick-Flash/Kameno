@@ -42,6 +42,10 @@ pub fn upload(addr: SocketAddr, folder: &str, name: &str, data: &[u8], progress:
     post(addr, &format!("name={}&folder={}", encode_name(name), encode_name(folder)), data, data.len() as u64, progress)
 }
 
+pub fn upload_disc(addr: SocketAddr, name: &str, data: impl Read, size: u64, progress: impl FnMut(usize)) -> Result<Reply, String> {
+    post(addr, &format!("name={}", encode_name(name)), data, size, progress)
+}
+
 /// Uploads the JPEG `data` as `name`, a recipe's picture, next to the
 /// recipes (`<recipe file stem>.jpg`, `<stem>_2.jpg`, ...).
 pub fn upload_recipe_picture(addr: SocketAddr, name: &str, data: &[u8]) -> Result<Reply, String> {

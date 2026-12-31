@@ -76,14 +76,17 @@ fn adsr_inner(
     match kind {
         AdsrKind::NoExp => {
             if cycles_step == 0x8000 {
-                while ns < ns_to && (v & 0x8000) == 0 {
-                    samples[ns] = (samples[ns].wrapping_mul(v)) >> 15;
+                for sample in &mut samples[ns..ns_to] {
+                    if v & 0x8000 != 0 {
+                        break;
+                    }
+                    *sample = sample.wrapping_mul(v) >> 15;
                     ns += 1;
                     v = v.wrapping_add(env_step);
                 }
             } else {
-                while ns < ns_to {
-                    samples[ns] = (samples[ns].wrapping_mul(v)) >> 15;
+                for sample in &mut samples[ns..ns_to] {
+                    *sample = sample.wrapping_mul(v) >> 15;
                     ns += 1;
                     c = c.wrapping_add(cycles_step);
                     if (c & 0x8000) != 0 {
@@ -98,8 +101,8 @@ fn adsr_inner(
         }
         AdsrKind::ExpInc => {
             let mut step_exp = if v >= 0x6000 { (cycles_step >> 2).max(1) } else { cycles_step };
-            while ns < ns_to {
-                samples[ns] = (samples[ns].wrapping_mul(v)) >> 15;
+            for sample in &mut samples[ns..ns_to] {
+                *sample = sample.wrapping_mul(v) >> 15;
                 ns += 1;
                 c = c.wrapping_add(step_exp);
                 if (c & 0x8000) != 0 {
@@ -113,8 +116,8 @@ fn adsr_inner(
             }
         }
         AdsrKind::ExpDec => {
-            while ns < ns_to {
-                samples[ns] = (samples[ns].wrapping_mul(v)) >> 15;
+            for sample in &mut samples[ns..ns_to] {
+                *sample = sample.wrapping_mul(v) >> 15;
                 ns += 1;
                 c = c.wrapping_add(cycles_step);
                 if (c & 0x8000) != 0 {

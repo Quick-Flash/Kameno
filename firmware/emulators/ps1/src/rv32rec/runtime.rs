@@ -27,14 +27,14 @@ use super::{
     R3000A_BRANCH_NONE_OR_EXCEPTION, R3000A_BRANCH_TAKEN, R3000E_OV, R3000E_SYSCALL, REC,
     REC_BUDGET, REC_CALLBACK, REC_CB, REC_DEPTH, REC_DIRTY, REC_EPOCH, REC_FAULT, REC_JRC,
     REC_MOVED, REC_PEND, REC_RESUMES, REC_T1_DROPPING, REC_T1_FAIL, REC_TICK, RESUME,
-    RESUME_EPOCH0, RV32_NOP_WORD, RV32REC_BUDGET_CYCLES, RV32REC_LOW, RV32REC_RESUME_WORDS,
+    RESUME_EPOCH0, RV32_NOP_WORD, RV32REC_BUDGET_CYCLES, RV32REC_RESUME_AT, RV32REC_RESUME_WORDS,
     RV32REC_SLOW_MAX, RV32REC_SLOTS, RV32REC_X_COP0, RV32REC_X_DUE, RV32REC_X_EXEC,
     RV32REC_X_GUARD, RV32REC_X_HLE, RV32REC_X_JUMP, RV32REC_X_JUMPL, RV32REC_X_OV,
     RV32REC_X_OVBD, RV32REC_X_SYSCALL, SP_BLOCK, SP_CHILD, SP_STEP, STEPS, Step, VEC_HANDLER,
     VEC_HLE, VEC_INSNS, block_first, code_addr, execI, execIHle, execIOne, find_block,
     handler_code, kameno_config_disable_stalls, kameno_config_hle,
     kameno_config_precise_exceptions, kameno_cycles, kameno_jit_end, overlap, psxInt, psxm,
-    ram_range, ram_word, rv32rec_gte_q_forget, rv32rec_low, rv32rec_resume_body,
+    ram_range, ram_word, rv32rec_gte_q_forget, rv32rec_resume_body,
     rv32rec_slow_build, rv32rec_slow_site, rv32rec_slow_spill, stall_select, tick_on, vec_code,
 };
 
@@ -63,11 +63,15 @@ pub(crate) unsafe fn budget_of(regs: &PsxRegisters) -> i32 {
     if unsafe { tick_on() } {
         return d << unsafe { REC_TICK.sh };
     }
-    ((((d as u32) << 16)
+    let num = ((d as u32) << 16)
         .wrapping_sub(regs.sub_cycle)
         .wrapping_add(step)
-        .wrapping_sub(1))
-        / step) as i32
+        .wrapping_sub(1);
+    if step == 0x1_0000 {
+        (num >> 16) as i32
+    } else {
+        (num / step) as i32
+    }
 }
 
 pub(super) unsafe fn budget(regs: &PsxRegisters) -> i32 {
@@ -461,16 +465,13 @@ unsafe fn branch_test(regs: &mut PsxRegisters) {
     unsafe { psxBranchTest(regs) };
     let mut min = PSXCLK as i32;
     let mut irqs = regs.interrupt;
-    let mut i = 0usize;
     while irqs != 0 {
-        if (irqs & 1) != 0 {
-            let dif = regs.event_cycles[i].wrapping_sub(regs.cycle) as i32;
-            if dif < min {
-                min = if dif > 0 { dif } else { 0 };
-            }
+        let i = irqs.trailing_zeros() as usize;
+        irqs &= irqs - 1;
+        let dif = regs.event_cycles[i].wrapping_sub(regs.cycle) as i32;
+        if dif < min {
+            min = if dif > 0 { dif } else { 0 };
         }
-        i += 1;
-        irqs >>= 1;
     }
     regs.next_interupt = regs.cycle.wrapping_add(min as u32);
 }
@@ -824,26 +825,22 @@ pub(super) unsafe fn run_request(regs: &mut PsxRegisters, reason: i32) {
 
 pub(super) unsafe fn enter(regs: &mut PsxRegisters, body: *mut u8, bud: i32) -> u64 {
     let rec = unsafe { &*(&raw const REC) };
-    let low = unsafe {
-        if !rv32rec_low.is_null() {
-            rv32rec_low
-        } else {
-            (&raw const psxRegs)
-                .cast::<u8>()
-                .cast_mut()
-                .sub(RV32REC_SLOTS + RV32REC_LOW)
-        }
-    };
-    let mut keep = [0u8; RV32REC_LOW + RV32REC_SLOTS];
+    let slots = unsafe { (&raw const psxRegs).cast::<u8>().cast_mut().sub(RV32REC_SLOTS) };
+    let resume = unsafe { resume_slots() };
+    let mut keep = core::mem::MaybeUninit::<([u8; RV32REC_SLOTS], [u32; RV32REC_RESUME_WORDS])>::uninit();
+    let keep = keep.as_mut_ptr();
     let nested = unsafe { REC_DEPTH } > 0;
 
     unsafe { rv32rec_gte_q_forget() };
-    assert!(
+    debug_assert!(
         ptr::eq(regs, &raw const psxRegs),
         "RV32 recompiler: entry with non-psxRegs"
     );
     if nested {
-        unsafe { ptr::copy_nonoverlapping(low, keep.as_mut_ptr(), keep.len()) };
+        unsafe {
+            ptr::copy_nonoverlapping(slots, (&raw mut (*keep).0).cast::<u8>(), RV32REC_SLOTS);
+            ptr::copy_nonoverlapping(resume, (&raw mut (*keep).1).cast::<u32>(), RV32REC_RESUME_WORDS);
+        }
     }
     unsafe { REC_DEPTH += 1 };
     if body != unsafe { rec.code.add(rv32rec_resume_body) } {
@@ -868,23 +865,16 @@ pub(super) unsafe fn enter(regs: &mut PsxRegisters, body: *mut u8, bud: i32) -> 
     unsafe { kameno_jit_end(start) };
     unsafe { REC_DEPTH -= 1 };
     if nested {
-        unsafe { ptr::copy_nonoverlapping(keep.as_ptr(), low, keep.len()) };
+        unsafe {
+            ptr::copy_nonoverlapping((&raw const (*keep).0).cast::<u8>(), slots, RV32REC_SLOTS);
+            ptr::copy_nonoverlapping((&raw const (*keep).1).cast::<u32>(), resume, RV32REC_RESUME_WORDS);
+        }
     }
     r
 }
 
 unsafe fn resume_slots() -> *mut u32 {
-    let low = unsafe {
-        if !rv32rec_low.is_null() {
-            rv32rec_low
-        } else {
-            (&raw const psxRegs)
-                .cast::<u8>()
-                .cast_mut()
-                .sub(RV32REC_SLOTS + RV32REC_LOW)
-        }
-    };
-    low.cast::<u32>()
+    unsafe { (&raw const psxRegs).cast::<u8>().cast_mut().add(RV32REC_RESUME_AT).cast() }
 }
 
 struct ReadyLoad {
@@ -1296,14 +1286,17 @@ pub(super) unsafe extern "C" fn rec_execute(regs: *mut PsxRegisters) {
             continue;
         }
         if unsafe { RESUME.valid } != 0 && unsafe { resume_cheap(r) } {
+            let mut changed = false;
             if unsafe { REC_T1_DROPPING } != 0 {
                 unsafe { t1_drop() };
+                changed = true;
             }
             unsafe { link_recover() };
             if rec.dead_head != 0 {
                 unsafe { drain() };
+                changed = true;
             }
-            if unsafe { resume_cheap(r) } {
+            if !changed || unsafe { resume_cheap(r) } {
                 unsafe {
                     REC_RESUMES += 1;
                     run_block(r, rec.code.add(rv32rec_resume_body));

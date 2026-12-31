@@ -17,7 +17,7 @@ const SYNC: usize = 12;
 /// The image is read a block of sectors at a time: 75 KB, a multiple of a
 /// cache line, so that the card's driver can read straight into it.
 const BLOCK: usize = 32 * SECTOR;
-const BLOCKS: usize = 16;
+const BLOCKS: usize = 48;
 
 #[repr(C, align(128))]
 struct Block([u8; BLOCK]);
@@ -39,6 +39,9 @@ struct Drive {
     /// The read the host is asked for: the cache entry and the block.
     wanted: (usize, usize),
     failed: bool,
+    /// The block read last, and the cache entry and block being read ahead.
+    last: usize,
+    ahead: Option<(usize, usize)>,
 }
 
 struct Global(UnsafeCell<Drive>);
@@ -56,6 +59,8 @@ static DRIVE: Global = Global(UnsafeCell::new(Drive {
     next: 0,
     wanted: (0, 0),
     failed: false,
+    last: usize::MAX,
+    ahead: None,
 }));
 
 fn drive() -> &'static mut Drive {
@@ -85,6 +90,8 @@ pub fn insert(length: u64, sheet: &[u8]) -> bool {
     drive.sectors = (length / SECTOR as u64) as usize;
     drive.held = [usize::MAX; BLOCKS];
     drive.next = 0;
+    drive.last = usize::MAX;
+    drive.ahead = None;
     drive.cache.clear();
     if drive.cache.try_reserve_exact(BLOCKS).is_err() {
         return false;
@@ -118,6 +125,44 @@ pub fn wanted() -> (u64, &'static mut [u8]) {
     )
 }
 
+/// The cache entry for the next block to come in: the oldest, but never the one
+/// still being read ahead.
+fn replace(drive: &mut Drive) -> usize {
+    let mut entry = drive.next;
+    if drive.ahead.is_some_and(|(ahead, _)| ahead == entry) {
+        entry = (entry + 1) % BLOCKS;
+    }
+    drive.next = (entry + 1) % BLOCKS;
+    entry
+}
+
+/// The block after the one read last, for the host to read while the console
+/// runs on: its offset and room. None if it is here already or one is being
+/// read. The host answers with [`ahead_done`] before the disc is ejected.
+pub fn read_ahead() -> Option<(u64, &'static mut [u8])> {
+    let drive = drive();
+    let block = drive.last.checked_add(1)?;
+    let length = drive.sectors * SECTOR;
+    if drive.ahead.is_some() || block * BLOCK >= length || drive.held.contains(&block) {
+        return None;
+    }
+    let entry = replace(drive);
+    *drive.held.get_mut(entry)? = usize::MAX;
+    drive.ahead = Some((entry, block));
+    let size = BLOCK.min(length - block * BLOCK);
+    Some((block as u64 * BLOCK as u64, &mut drive.cache.get_mut(entry)?.0[..size]))
+}
+
+/// The read of [`read_ahead`] is over.
+pub fn ahead_done(read: bool) {
+    let drive = drive();
+    if let Some((entry, block)) = drive.ahead.take()
+        && read
+    {
+        drive.held[entry] = block;
+    }
+}
+
 pub fn read_failed() {
     drive().failed = true;
 }
@@ -128,12 +173,19 @@ fn sector(index: usize) -> Option<&'static [u8]> {
     if index >= drive().sectors {
         return None;
     }
+    // It is on its way: the host waits for it instead of reading it again.
+    if let Some((entry, ahead)) = drive().ahead
+        && ahead == block
+    {
+        drive().wanted = (entry, block);
+        fetch();
+    }
+    drive().last = block;
     let entry = match drive().held.iter().position(|&held| held == block) {
         Some(entry) => entry,
         None => {
             let drive = drive();
-            let entry = drive.next;
-            drive.next = (entry + 1) % BLOCKS;
+            let entry = replace(drive);
             drive.held[entry] = usize::MAX;
             drive.wanted = (entry, block);
             drive.failed = false;

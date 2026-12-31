@@ -263,15 +263,15 @@ impl Pictures {
     /// Scale the newest frame onto `fb` with the PPA, off the executor
     /// worker. The game cannot reuse that picture until this returns.
     #[allow(dead_code)]
-    pub async fn blit_latest(&self, fb: &mut platform::board::FrameBuffer<'_>, max_width: u32) -> Option<u32> {
+    pub async fn blit_latest(&self, fb: &mut platform::board::FrameBuffer<'_>, max_width: u32, blends: &[platform::board::Blend], dirty: bool) -> Option<(u32, bool)> {
         let (index, image, generation) = self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
             let index = slots.latest?;
             Some((index, slots.pictures[index].take()?, slots.generation))
         })?;
-        let success = fb.blit_console(&image, max_width).await;
+        let (success, blended) = fb.blit_console(&image, max_width, blends, dirty).await;
         self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
-        success.then_some(generation)
+        success.then_some((generation, blended))
     }
 
     /// Scale the oldest completed frame after the last successful PICO presentation.

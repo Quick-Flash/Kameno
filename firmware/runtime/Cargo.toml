@@ -24,6 +24,7 @@ sched-probe = []
 gba-probe = []
 # Work in progress: boot into a PS1 game (kameno-ps1, GPL-3.0-or-later).
 ps1 = ["dep:kameno-ps1", "frame-ui/ps1"]
+ps1-profile = ["ps1", "kameno-ps1/profile"]
 # Development: on the first boot with this build, stage the running image
 # through the upload path and install it with the rescue app (update.rs).
 update-selftest = []

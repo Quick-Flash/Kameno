@@ -1738,6 +1738,15 @@ unsafe fn revive(pc: u32, word: u32) -> *mut u8 {
 static mut COMPILE_EXITS: [Rv32RecExit; RV32REC_MAX_EXITS] = [Rv32RecExit::zero(); RV32REC_MAX_EXITS];
 
 pub(super) unsafe fn compile(pc: u32, word: u32) -> *mut u8 {
+    #[cfg(all(feature = "profile", target_os = "none"))]
+    let t0 = unsafe { super::kameno_cycles() };
+    let r = unsafe { compile_inner(pc, word) };
+    #[cfg(all(feature = "profile", target_os = "none"))]
+    crate::threads::prof_add(10, t0);
+    r
+}
+
+unsafe fn compile_inner(pc: u32, word: u32) -> *mut u8 {
     let rec = unsafe { &mut *(&raw mut REC) };
     debug_assert!(unsafe { REC_DEPTH } == 0);
     unsafe {

@@ -13,17 +13,15 @@
    weave forms: names with _il, the first row by phase and RS_DREW / C_DREW
    set by rows with pixels. */
 
-/* first in iram0_text, ahead of code whose size changes often */
-#if defined(UNAI_ROWS_IL) && !defined(CONFIG_PCSX_IRAM_MORE_HOT)
+/* Keep legacy/setup code in .text (L2-cached) so .iram1 holds the hot
+   packed-pair pixel loops (.Lrowp / .Lrowo) for both _il and non-_il. */
 #define UNAI_HOT_TEXT .text
-#else
-#define UNAI_HOT_TEXT .section .iram1.unai_poly_rows, "ax", @progbits
-#endif
 
 #ifdef UNAI_ROWS_IL
 #define unai_poly_ft_rv			unai_poly_ft_rv_il
 #define unai_poly_4bpp_ld_rows_rv	unai_poly_4bpp_ld_rows_rv_il
 #define unai_poly_rows_ap		unai_poly_rows_ap_il
+#define unai_poly_rows_packed		unai_poly_rows_packed_il
 #define unai_poly_rows_fill		unai_poly_rows_fill_il
 #define unai_poly_rows_rejoin		unai_poly_rows_rejoin_il
 #endif
@@ -60,6 +58,10 @@
 #define LIT_NFILLED	544
 #define LIT_CLUT	816
 #define LIT_BGR		848
+/* Byte offsets in compact PackedLit (unai_poly.rs) */
+#define PACKED_BGR	64
+#define PACKED_VALID	68
+#define PACKED_CBA	72
 
 /* Frame: ra, s0-s11, a0-a6 of the fill helper, ra of the row loop, CFG
    and the pass of the PIE fill */
@@ -235,7 +237,7 @@
    row (dither). A transparent texel leaves both. */
 
 /* Color index of the texel at u s2 (and v s3, or row t5 if fixed) to t0.
-   Uses t1. */
+   Uses t1. Does not advance s2/s3 so pix2 can hide them in lw's shadow. */
 .macro tex2 fixed
 .if \fixed
 	srli	t1, s2, 11
@@ -268,11 +270,40 @@
 .endif
 .endm
 
-/* Pixels off and off + 2 from one texel with light rows rke and rko; u
-   and v move on two pixels */
+/* Pixels off and off + 2 from one texel; u and v move on two pixels.
+   Non-blended uses one light lookup and a single 32-bit store (s1 is 4-byte
+   aligned in span2). */
 .macro pix2 rke, rko, off, fixed, b
 	tex2	\fixed
+.if !\b
 	sh2add	t2, t0, \rke
+	lw	t2, 0(t2)
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+	bgez	t2, 8f
+	zext.h	t2, t2
+	slli	t1, t2, 16
+	or	t2, t2, t1
+	sw	t2, \off(s1)
+	.subsection RS_SUB + 1
+8:	bnez	t2, 9f
+	mv	t1, \rke
+	fillcall
+	bgez	t2, 9f
+	zext.h	t2, t2
+	slli	t1, t2, 16
+	or	t2, t2, t1
+	sw	t2, \off(s1)
+	j	9f
+	.subsection RS_SUB
+.else
+	sh2add	t2, t0, \rke
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
 	lw	t2, 0(t2)
 	sh2add	t1, t0, \rko
 	lw	ra, 0(t1)
@@ -289,9 +320,7 @@
 	bltz	t2, .Lp2e\@
 	mv	t1, \rke
 	fillcall
-.if \b
 	li	t6, 0x7bde
-.endif
 	bgez	t2, 9f
 .Lp2e\@:
 	st2	\b, \off
@@ -301,17 +330,13 @@
 	bnez	t2, .Lp2o\@
 	mv	t1, \rko
 	fillcall
-.if \b
 	li	t6, 0x7bde
-.endif
 .Lp2o\@:
 	st2	\b, \off + 2
 	j	9f
 	.subsection RS_SUB
-9:	sh1add	s2, s4, s2
-.if !\fixed
-	sh1add	s3, s5, s3
 .endif
+9:
 .endm
 
 /* t4 pixels from s1 in pairs of a VRAM row with the pixel macro m1 for a
@@ -380,11 +405,14 @@
 #define C_LIT		60
 #define C_INN		64
 #define C_STRIDE	68
+#define C_KIND		76
 #ifdef UNAI_ROWS_IL
 #define C_PHASE		80
 #define C_DREW		84
 #endif
+#define INN_CBA		4
 #define INN_UINC	24
+#define INN_COLOR	36
 
 /* Frame: the row frame, the vertices (x, y, texture word), four records,
    the last steps, the command, the end of the records, whether a triangle
@@ -483,37 +511,40 @@
 	sw	t0, RS_DU3(s3)
 	sll	t0, s10, s11
 	sw	t0, RS_DV3(s3)
-	addi	s11, s11, 1
-	sw	s11, RS_STEP(s3)
 	li	t0, UNAI_ROW_BYTES
-	mul	s11, s11, t0
-	sw	s11, RS_STEPB(s3)
+	sll	t0, t0, s11
+	sw	t0, RS_STEPB(s3)
+	addi	s11, s11, 1
+	li	t0, UNAI_ROW_BYTES
 	mul	t0, t0, t1
-	lw	s11, C_VRAM(s0)
-	add	t0, t0, s11
+	lw	t2, C_VRAM(s0)
+	add	t0, t0, t2
 	sw	t0, RS_BASE(s3)
-	lw	t0, C_XMIN(s0)
-	sw	t0, RS_XMIN(s3)
-	lw	t0, C_XMAX(s0)
-	sw	t0, RS_XMAX(s3)
 	lw	t0, FT_DU(sp)
 	sw	t0, RS_DU(s3)
 	lw	t0, FT_DV(sp)
 	sw	t0, RS_DV(s3)
+#ifdef UNAI_ROWS_IL
+	sw	zero, RS_DREW(s3)
+#endif
+	lw	t0, C_ROWS(s0)
+	beqz	t0, 4f
+	sw	t1, RS_Y(s3)
+	sw	s11, RS_STEP(s3)
+	sw	t0, RS_ROWS(s3)
+	lw	t0, C_XMIN(s0)
+	sw	t0, RS_XMIN(s3)
+	lw	t0, C_XMAX(s0)
+	sw	t0, RS_XMAX(s3)
 	lw	t0, C_TBA(s0)
 	sw	t0, RS_TBA(s3)
 	lw	t0, C_UMASK(s0)
 	sw	t0, RS_UMASK(s3)
 	lw	t0, C_VMASK(s0)
 	sw	t0, RS_VMASK(s3)
-	lw	t0, C_ROWS(s0)
-	sw	t0, RS_ROWS(s3)
 	lw	t0, C_LIT(s0)
 	sw	t0, RS_LIT(s3)
-#ifdef UNAI_ROWS_IL
-	sw	zero, RS_DREW(s3)
-#endif
-	addi	s3, s3, REC
+4:	addi	s3, s3, REC
 9:
 .endm
 
@@ -689,7 +720,17 @@ unai_poly_ft_rv:
 6:	li	t0, 0
 	li	t4, 0
 	beqz	s9, 7f
-	div10	t0, s10, s9
+	li	t1, 2048
+	bgeu	s9, t1, 61f
+	la	t1, UNAI_INV31
+	sh2add	t1, s9, t1
+	lw	t1, 0(t1)
+	slli	t0, s10, 11
+	mulh	t0, t0, t1
+	slli	t4, s11, 11
+	mulh	t4, t4, t1
+	j	7f
+61:	div10	t0, s10, s9
 	div10	t4, s11, s9
 7:	sw	t0, FT_DU(sp)
 	sw	t4, FT_DV(sp)
@@ -711,44 +752,64 @@ unai_poly_ft_rv:
 	/* dx < 0: edge 3 from 0 to 2, edge 4 from 0 to 1 */
 	sub	s11, a5, a1
 	beqz	s11, 10f
+	la	t0, UNAI_INV_DY
+	sh2add	s11, s11, t0
+	lw	s11, 0(s11)
 	sub	t0, a4, a0
-	div10	s6, t0, s11
+	mul	s6, t0, s11
+	srai	s6, s6, 10
 	zext.b	t0, t6
 	zext.b	s9, t3
 	sub	t0, t0, s9
-	div10	s7, t0, s11
+	mul	s7, t0, s11
+	srai	s7, s7, 10
 	srli	t0, t6, 8
 	zext.b	t0, t0
 	srli	s9, t3, 8
 	zext.b	s9, s9
 	sub	t0, t0, s9
-	div10	s10, t0, s11
+	mul	s10, t0, s11
+	srai	s10, s10, 10
 10:	li	s9, 0
 	sub	s11, a3, a1
 	beqz	s11, 12f
+	la	t0, UNAI_INV_DY
+	sh2add	s11, s11, t0
+	lw	s11, 0(s11)
 	sub	t0, a2, a0
-	div10	s9, t0, s11
+	mul	s9, t0, s11
+	srai	s9, s9, 10
 	j	12f
 8:	/* dx >= 0: edge 3 from 0 to 1, edge 4 from 0 to 2 */
 	sub	s11, a3, a1
 	beqz	s11, 11f
+	la	t0, UNAI_INV_DY
+	sh2add	s11, s11, t0
+	lw	s11, 0(s11)
 	sub	t0, a2, a0
-	div10	s6, t0, s11
+	mul	s6, t0, s11
+	srai	s6, s6, 10
 	zext.b	t0, t5
 	zext.b	s9, t3
 	sub	t0, t0, s9
-	div10	s7, t0, s11
+	mul	s7, t0, s11
+	srai	s7, s7, 10
 	srli	t0, t5, 8
 	zext.b	t0, t0
 	srli	s9, t3, 8
 	zext.b	s9, s9
 	sub	t0, t0, s9
-	div10	s10, t0, s11
+	mul	s10, t0, s11
+	srai	s10, s10, 10
 11:	li	s9, 0
 	sub	s11, a5, a1
 	beqz	s11, 12f
+	la	t0, UNAI_INV_DY
+	sh2add	s11, s11, t0
+	lw	s11, 0(s11)
 	sub	t0, a4, a0
-	div10	s9, t0, s11
+	mul	s9, t0, s11
+	srai	s9, s9, 10
 12:	half
 	/* second half: ya = y1, yb = y2 */
 	beq	a3, a5, .Lft_next
@@ -773,8 +834,12 @@ unai_poly_ft_rv:
 	li	s9, 0
 	sub	s11, a5, a3
 	beqz	s11, 14f
+	la	t0, UNAI_INV_DY
+	sh2add	s11, s11, t0
+	lw	s11, 0(s11)
 	sub	t0, a4, a2
-	div10	s9, t0, s11
+	mul	s9, t0, s11
+	srai	s9, s9, 10
 	j	14f
 13:	/* dx >= 0: edge 3 from 1 to 2, edge 4 goes on */
 	slli	t4, a2, 10
@@ -791,18 +856,24 @@ unai_poly_ft_rv:
 	li	s10, 0
 	sub	s11, a5, a3
 	beqz	s11, 14f
+	la	t0, UNAI_INV_DY
+	sh2add	s11, s11, t0
+	lw	s11, 0(s11)
 	sub	t0, a4, a2
-	div10	s6, t0, s11
+	mul	s6, t0, s11
+	srai	s6, s6, 10
 	zext.b	t0, t6
 	zext.b	s7, t5
 	sub	t0, t0, s7
-	div10	s7, t0, s11
+	mul	s7, t0, s11
+	srai	s7, s7, 10
 	srli	t0, t6, 8
 	zext.b	t0, t0
 	srli	s10, t5, 8
 	zext.b	s10, s10
 	sub	t0, t0, s10
-	div10	s10, t0, s11
+	mul	s10, t0, s11
+	srai	s10, s10, 10
 14:	half
 .Lft_next:
 	addi	s4, s4, 1
@@ -811,12 +882,40 @@ unai_poly_ft_rv:
 	lw	t0, FT_LIT(sp)
 	beqz	t0, 18f
 	lw	a0, FT_CMD(sp)
-	call	unai_poly_ft_lit
+	/* inline PackedLit hit check (C_ROWS == 0): skip C-ABI call on hit */
+	lw	t0, C_ROWS(a0)
+	bnez	t0, 181f
+	lw	t0, C_LIT(a0)
+	lw	t1, PACKED_VALID(t0)
+	li	t2, 2
+	blt	t1, t2, 181f
+	lw	t1, C_INN(a0)
+	lw	t2, INN_CBA(t1)
+	lw	t3, PACKED_CBA(t0)
+	bne	t2, t3, 181f
+	lw	t2, C_KIND(a0)
+	beqz	t2, 182f
+	li	t3, 1
+	beq	t2, t3, 18f
+	j	181f
+182:	lw	t2, INN_COLOR(t1)
+	li	t3, 0xf0f0f0
+	and	t2, t2, t3
+	lw	t3, PACKED_BGR(t0)
+	beq	t2, t3, 18f
+181:	call	unai_poly_ft_lit
 18:	/* draw the records */
 	mv	t1, s3
 	sw	s3, FT_END(sp)
 	addi	s0, sp, FT_REC
 	bgeu	s0, t1, 15f
+#ifdef PCSX_GPU_APPROX
+	lw	a0, FT_CMD(sp)
+	lw	t0, C_ROWS(a0)
+	bnez	t0, 16f
+	call	unai_poly_rows_packed
+	j	15f
+#endif
 16:	jal	.Lbody
 #ifdef UNAI_ROWS_IL
 	lw	t0, RS_DREW(s0)
@@ -1405,10 +1504,348 @@ fill_k:
 /* dither values of rows {0, 1, 4, 5} and {2, 3, 6, 7} */
 fill_dv:
 	.half	-64, -48, 0, 16, -32, -16, 32, 48
+
+	.balign	16
+packed_k:
+	.rept 8
+	.half	0x001f
+	.endr
+	.rept 8
+	.half	0x03e0
+	.endr
+	.rept 8
+	.half	0x7c00
+	.endr
+	.rept 8
+	.half	0x8000
+	.endr
+	.rept 8
+	.half	0x4000
+	.endr
+	.rept 8
+	.half	5
+	.endr
+	.rept 8
+	.half	10
+	.endr
+
+/* int unai_poly_lit_fill_packed_pie(int32_t *dst, const uint16_t *cba, uint32_t bgr)
+   Fills 16 packed (c << 16 | c) entries (or LIT_SKIP where s == 0) into
+   16-byte aligned dst from 16-byte aligned cba. Returns 1 if any CLUT entry
+   was 0 (transparent), else 0. */
+	.section .text.unai_poly_lit_fill_packed_pie, "ax", @progbits
+	.balign 4
+	.global unai_poly_lit_fill_packed_pie
+	.type unai_poly_lit_fill_packed_pie, @function
+unai_poly_lit_fill_packed_pie:
+	addi	sp, sp, -32
+	zext.b	t0, a2
+	sh	t0, 0(sp)
+	srli	t0, a2, 8
+	zext.b	t0, t0
+	sh	t0, 2(sp)
+	srli	t0, a2, 16
+	zext.b	t0, t0
+	sh	t0, 4(sp)
+	esp.movx.r.cfg	a4
+	andi	a5, a4, ~CFG_VXRM
+	esp.movx.w.cfg	a5
+	esp.zero.q	q7
+	la	a3, packed_k
+	li	t5, 2
+1:	mv	t3, a3
+	mv	t4, sp
+	esp.vld.128.ip	q0, a1, 16
+	esp.vld.128.ip	q4, t3, 16	/* 0x001f (also max=31) */
+	esp.vldbc.16.ip	q5, t4, 2	/* lr */
+	esp.andq	q1, q0, q4
+	li	a5, 7
+	esp.movx.w.sar	a5
+	esp.vmul.s16	q1, q1, q5
+	esp.vmin.s16	q1, q1, q4	/* R */
+	esp.vld.128.ip	q3, t3, 16	/* 0x03e0 */
+	esp.vldbc.16.ip	q5, t4, 2	/* lg */
+	esp.andq	q2, q0, q3
+	li	a5, 12
+	esp.movx.w.sar	a5
+	esp.vmul.s16	q2, q2, q5
+	esp.vmin.s16	q2, q2, q4	/* G */
+	esp.vld.128.ip	q3, t3, 16	/* 0x7c00 */
+	esp.vldbc.16.ip	q5, t4, 2	/* lb */
+	esp.andq	q3, q0, q3
+	li	a5, 17
+	esp.movx.w.sar	a5
+	esp.vmul.s16	q3, q3, q5
+	esp.vmin.s16	q3, q3, q4	/* B */
+	esp.vld.128.ip	q4, t3, 16	/* 0x8000 */
+	esp.zero.q	q6
+	esp.vcmp.eq.s16	q6, q0, q6	/* 0xffff where s == 0 */
+	esp.orq	q7, q7, q6
+	esp.andq	q0, q0, q4	/* s & 0x8000 */
+	esp.vld.128.ip	q4, t3, 16	/* 0x4000 */
+	esp.vld.128.ip	q5, t3, 16	/* 5 */
+	esp.vsld.16	q2, q2, q5	/* G << 5 */
+	esp.vld.128.ip	q5, t3, 16	/* 10 */
+	esp.vsld.16	q3, q3, q5	/* B << 10 */
+	esp.orq	q0, q0, q1
+	esp.orq	q2, q2, q3
+	esp.orq	q0, q0, q2
+	esp.orq	q1, q0, q0
+	esp.vzip.16	q0, q1
+	esp.andq	q2, q6, q4	/* 0x4000 where s == 0 */
+	esp.zero.q	q3
+	esp.vzip.16	q3, q2
+	esp.orq	q0, q0, q3
+	esp.orq	q1, q1, q2
+	esp.vst.128.ip	q0, a0, 16
+	esp.vst.128.ip	q1, a0, 16
+	addi	t5, t5, -1
+	bnez	t5, 1b
+	esp.movx.w.cfg	a4
+	mv	t4, sp
+	esp.vst.128.ip	q7, t4, 0
+	lw	a0, 0(sp)
+	lw	t1, 4(sp)
+	lw	t2, 8(sp)
+	lw	t3, 12(sp)
+	or	a0, a0, t1
+	or	t2, t2, t3
+	or	a0, a0, t2
+	snez	a0, a0
+	addi	sp, sp, 32
+	ret
+	.size unai_poly_lit_fill_packed_pie, . - unai_poly_lit_fill_packed_pie
 #endif
 #endif
 
 #ifdef UNAI_ROWS_AP
+/* Packed-pair pixel (t0 = color index): writes 2 pixels from s9 (row4)
+   unless equal to s10 (LIT_SKIP). Advances s2 (and s3 if !fixed) by 2. */
+.macro pix2p off, fixed
+	tex2	\fixed
+	sh2add	t2, t0, s9
+	lw	t2, 0(t2)
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+	beq	t2, s10, 9f
+	sw	t2, \off(s1)
+9:
+.endm
+
+/* Single pixel from packed-pair table s9 (low 16 bits = color). */
+.macro pix1p off, fixed
+	tex2	\fixed
+	sh2add	t2, t0, s9
+	lw	t2, 0(t2)
+	add	s2, s2, s4
+.if !\fixed
+	add	s3, s3, s5
+.endif
+	beq	t2, s10, 9f
+	sh	t2, \off(s1)
+9:
+.endm
+
+/* Interleaved 4-pixel packed-pair loop body with transparency check.
+   Uses t0, t1, t2, t6, a6 as scratch; preserves s9 (lit), s10 (LIT_SKIP),
+   s11 (xmin), t3 (xmax). */
+.macro pix4p fixed
+.if \fixed
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t0, t1, t5
+.else
+	and	t0, s3, s7
+#ifdef PCSX_VRAM_STRIDE
+	srli	t1, t0, 5
+	add	t0, t0, t1
+#endif
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t0, t0, s8
+	add	t0, t0, t1
+.endif
+	lbu	t0, 0(t0)
+	srli	t6, s2, 8
+	andi	t6, t6, 4
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+.if \fixed
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t2, t1, t5
+.else
+	and	t2, s3, s7
+#ifdef PCSX_VRAM_STRIDE
+	srli	t1, t2, 5
+	add	t2, t2, t1
+#endif
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t2, t2, s8
+	add	t2, t2, t1
+.endif
+	lbu	t2, 0(t2)
+	srli	a6, s2, 8
+	andi	a6, a6, 4
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+	srl	t0, t0, t6
+	andi	t0, t0, 15
+	sh2add	t0, t0, s9
+	lw	t0, 0(t0)
+	srl	t2, t2, a6
+	andi	t2, t2, 15
+	sh2add	t2, t2, s9
+	lw	t2, 0(t2)
+	addi	s1, s1, 8
+	addi	t4, t4, -4
+	beq	t0, s10, 7f
+	sw	t0, -8(s1)
+7:	beq	t2, s10, 8f
+	sw	t2, -4(s1)
+8:
+.endm
+
+.macro span2p fixed
+	andi	t0, s1, 2
+	beqz	t0, .Ls2pa\@
+	pix1p	0, \fixed
+	addi	s1, s1, 2
+	addi	t4, t4, -1
+	beqz	t4, .Ls2pe\@
+.Ls2pa\@:
+	addi	t4, t4, -4
+	bltz	t4, .Ls2pt\@
+.Ls2pl\@:
+	pix4p	\fixed
+	bgez	t4, .Ls2pl\@
+.Ls2pt\@:
+	andi	t0, t4, 2
+	beqz	t0, .Ls2po\@
+	pix2p	0, \fixed
+	addi	s1, s1, 4
+.Ls2po\@:
+	andi	t0, t4, 1
+	beqz	t0, .Ls2pe\@
+	pix1p	0, \fixed
+.Ls2pe\@:
+.endm
+
+/* Opaque 4-pixel interleaved packed-pair loop body (no transparency check).
+   Uses t0, t1, t2, t6, s10 as scratch; preserves s9 (lit), s11 (xmin), t3 (xmax). */
+.macro pix4o fixed
+.if \fixed
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t0, t1, t5
+.else
+	and	t0, s3, s7
+#ifdef PCSX_VRAM_STRIDE
+	srli	t1, t0, 5
+	add	t0, t0, t1
+#endif
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t0, t0, s8
+	add	t0, t0, t1
+.endif
+	lbu	t0, 0(t0)
+	srli	t6, s2, 8
+	andi	t6, t6, 4
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+.if \fixed
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t2, t1, t5
+.else
+	and	t2, s3, s7
+#ifdef PCSX_VRAM_STRIDE
+	srli	t1, t2, 5
+	add	t2, t2, t1
+#endif
+	srli	t1, s2, 11
+	and	t1, t1, s6
+	add	t2, t2, s8
+	add	t2, t2, t1
+.endif
+	lbu	t2, 0(t2)
+	srli	s10, s2, 8
+	andi	s10, s10, 4
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+	srl	t0, t0, t6
+	andi	t0, t0, 15
+	sh2add	t0, t0, s9
+	lw	t0, 0(t0)
+	srl	t2, t2, s10
+	andi	t2, t2, 15
+	sh2add	t2, t2, s9
+	lw	t2, 0(t2)
+	sw	t0, 0(s1)
+	addi	s1, s1, 8
+	addi	t4, t4, -4
+	sw	t2, -4(s1)
+.endm
+
+.macro pix2o off, fixed
+	tex2	\fixed
+	sh2add	t2, t0, s9
+	lw	t2, 0(t2)
+	sh1add	s2, s4, s2
+.if !\fixed
+	sh1add	s3, s5, s3
+.endif
+	sw	t2, \off(s1)
+.endm
+
+.macro pix1o off, fixed
+	tex2	\fixed
+	sh2add	t2, t0, s9
+	lw	t2, 0(t2)
+	add	s2, s2, s4
+.if !\fixed
+	add	s3, s3, s5
+.endif
+	sh	t2, \off(s1)
+.endm
+
+.macro span2o fixed
+	andi	t0, s1, 2
+	beqz	t0, .Ls2oa\@
+	pix1o	0, \fixed
+	addi	s1, s1, 2
+	addi	t4, t4, -1
+	beqz	t4, .Ls2oe\@
+.Ls2oa\@:
+	addi	t4, t4, -4
+	bltz	t4, .Ls2ot\@
+.Ls2ol\@:
+	pix4o	\fixed
+	bgez	t4, .Ls2ol\@
+.Ls2ot\@:
+	andi	t0, t4, 2
+	beqz	t0, .Ls2oo\@
+	pix2o	0, \fixed
+	addi	s1, s1, 4
+.Ls2oo\@:
+	andi	t0, t4, 1
+	beqz	t0, .Ls2oe\@
+	pix1o	0, \fixed
+.Ls2oe\@:
+.endm
+
 /* void unai_poly_rows_ap(void): the rows of .Lbody above with one texel per
    pixel pair, entered from .Lbody with its registers set (t0 RS_LIT, t1
    unai_poly_lit_blend0); returns with the frame's ra as .Lbody. In flash. */
@@ -1438,4 +1875,172 @@ unai_poly_rows_ap:
 	rows	d, pixb, pixb_row, 1, 1
 	.subsection 4
 	.size unai_poly_rows_ap, . - unai_poly_rows_ap
+
+/* void unai_poly_rows_packed(const struct unai_poly_ft_cmd *a0)
+   Draws all PackedLit records from s0 to FT_END(sp) in one call, loading
+   polygon-invariant registers once per polygon. Uses caller's frame. */
+	.text
+	.balign 4
+	.global unai_poly_rows_packed
+	.type unai_poly_rows_packed, @function
+unai_poly_rows_packed:
+	sw	ra, FR_BODY(sp)
+	lw	s6, C_UMASK(a0)
+	lw	s7, C_VMASK(a0)
+	lw	s8, C_TBA(a0)
+	lw	s9, C_LIT(a0)		/* &packed.e[0] */
+	lw	s11, C_XMIN(a0)
+	lw	t3, C_XMAX(a0)
+	lw	t2, PACKED_VALID(s9)
+	li	t4, 3
+	beq	t2, t4, .Lpo_rec
+	lui	s10, 0x40000		/* LIT_SKIP */
+.Lpp_rec:
+	lw	a0, RS_DV(s0)
+	lw	a1, RS_X3(s0)
+	lw	a2, RS_X4(s0)
+	lw	a3, RS_U3(s0)
+	lw	a4, RS_V3(s0)
+	lw	a5, RS_N(s0)
+	lw	a7, RS_BASE(s0)
+	lw	s4, RS_DU(s0)
+	addi	a3, a3, 512
+	addi	a4, a4, 512
+	slli	a4, a4, 1		/* v3 pre-shifted << 1 */
+	slli	s5, a0, 1		/* dv2 = dv << 1 */
+.Lrowp:
+	addi	t0, a1, 1023
+	srai	t0, t0, 10
+	addi	t4, a2, 1023
+	srai	t4, t4, 10
+	min	t4, t4, t3
+	max	t6, t0, s11
+	sub	t4, t4, t6
+	blez	t4, .Lnextp
+#ifdef UNAI_ROWS_IL
+	sw	t4, RS_DREW(s0)
+#endif
+	mv	s2, a3
+	mv	s3, a4
+	blt	t0, s11, .Lclipp
+.Lclippedp:
+	sh1add	s1, t6, a7
+	beqz	a0, .Lfixedp
+	span2p	0
+.Lnextp:
+	lw	t0, RS_DX3(s0)
+	lw	t1, RS_DX4(s0)
+	lw	t2, RS_DU3(s0)
+	add	a1, a1, t0
+	add	a2, a2, t1
+	add	a3, a3, t2
+	lw	t0, RS_DV3(s0)
+	lw	t1, RS_STEPB(s0)
+	sh1add	a4, t0, a4
+	add	a7, a7, t1
+	addi	a5, a5, -1
+	bnez	a5, .Lrowp
+#ifdef UNAI_ROWS_IL
+	lw	t0, RS_DREW(s0)
+	beqz	t0, 1f
+	lw	t1, FT_CMD(sp)
+	sw	t0, C_DREW(t1)
+1:
+#endif
+	lw	t0, FT_END(sp)
+	addi	s0, s0, REC
+	bltu	s0, t0, .Lpp_rec
+	lw	ra, FR_BODY(sp)
+	ret
+.Lclipp:
+	sub	t2, s11, t0
+	mul	t1, s4, t2
+	mul	t2, s5, t2
+	add	s2, s2, t1
+	add	s3, s3, t2
+	j	.Lclippedp
+.Lfixedp:
+	and	t5, s3, s7
+#ifdef PCSX_VRAM_STRIDE
+	srli	t1, t5, 5
+	add	t5, t5, t1
+#endif
+	add	t5, t5, s8
+	span2p	1
+	j	.Lnextp
+
+.Lpo_rec:
+	lw	a0, RS_DV(s0)
+	lw	a1, RS_X3(s0)
+	lw	a2, RS_X4(s0)
+	lw	a3, RS_U3(s0)
+	lw	a4, RS_V3(s0)
+	lw	a5, RS_N(s0)
+	lw	a6, RS_STEPB(s0)
+	lw	a7, RS_BASE(s0)
+	lw	s4, RS_DU(s0)
+	addi	a3, a3, 512
+	addi	a4, a4, 512
+	slli	a4, a4, 1		/* v3 pre-shifted << 1 */
+	slli	s5, a0, 1		/* dv2 = dv << 1 */
+.Lrowo:
+	addi	t0, a1, 1023
+	srai	t0, t0, 10
+	addi	t4, a2, 1023
+	srai	t4, t4, 10
+	min	t4, t4, t3
+	max	t6, t0, s11
+	sub	t4, t4, t6
+	blez	t4, .Lnexto
+#ifdef UNAI_ROWS_IL
+	sw	t4, RS_DREW(s0)
+#endif
+	mv	s2, a3
+	mv	s3, a4
+	blt	t0, s11, .Lclipo
+.Lclippedo:
+	sh1add	s1, t6, a7
+	beqz	a0, .Lfixedo
+	span2o	0
+.Lnexto:
+	lw	t0, RS_DX3(s0)
+	lw	t1, RS_DX4(s0)
+	lw	t2, RS_DU3(s0)
+	add	a1, a1, t0
+	add	a2, a2, t1
+	add	a3, a3, t2
+	lw	t0, RS_DV3(s0)
+	sh1add	a4, t0, a4
+	add	a7, a7, a6
+	addi	a5, a5, -1
+	bnez	a5, .Lrowo
+#ifdef UNAI_ROWS_IL
+	lw	t0, RS_DREW(s0)
+	beqz	t0, 2f
+	lw	t1, FT_CMD(sp)
+	sw	t0, C_DREW(t1)
+2:
+#endif
+	lw	t0, FT_END(sp)
+	addi	s0, s0, REC
+	bltu	s0, t0, .Lpo_rec
+	lw	ra, FR_BODY(sp)
+	ret
+.Lclipo:
+	sub	t2, s11, t0
+	mul	t1, s4, t2
+	mul	t2, s5, t2
+	add	s2, s2, t1
+	add	s3, s3, t2
+	j	.Lclippedo
+.Lfixedo:
+	and	t5, s3, s7
+#ifdef PCSX_VRAM_STRIDE
+	srli	t1, t5, 5
+	add	t5, t5, t1
+#endif
+	add	t5, t5, s8
+	span2o	1
+	j	.Lnexto
+	.size unai_poly_rows_packed, . - unai_poly_rows_packed
 #endif

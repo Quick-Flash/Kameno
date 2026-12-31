@@ -375,23 +375,25 @@ impl Spu {
         let mut mask = silentch & 0x00ff_ffff;
         let mut ch = 0usize;
         while mask != 0 {
-            if (mask & 1) != 0 && (self.channel_dead & (1u32 << ch)) == 0 {
-                if self.chans[ch].curr <= self.irq_addr || self.chans[ch].loop_addr <= self.irq_addr {
-                    let mut spos = self.chans[ch].spos + (self.chans[ch].sb_pos << 16);
-                    self.chans[ch].sb_pos = 0;
-                    spos = spos.wrapping_add(self.chans[ch].sinc.wrapping_mul(ns_to as i32));
-                    while spos >= 28 * 0x10000 {
-                        let start = self.chans[ch].curr;
-                        self.skip_block(ch);
-                        if start == self.chans[ch].curr || start < 0x1000 {
-                            self.channel_dead |= 1u32 << ch;
-                            spos = 0;
-                            break;
-                        }
-                        spos -= 28 * 0x10000;
+            if (mask & 1) != 0
+                && (self.channel_dead & (1u32 << ch)) == 0
+                && (self.chans[ch].curr <= self.irq_addr
+                    || self.chans[ch].loop_addr <= self.irq_addr)
+            {
+                let mut spos = self.chans[ch].spos + (self.chans[ch].sb_pos << 16);
+                self.chans[ch].sb_pos = 0;
+                spos = spos.wrapping_add(self.chans[ch].sinc.wrapping_mul(ns_to as i32));
+                while spos >= 28 * 0x10000 {
+                    let start = self.chans[ch].curr;
+                    self.skip_block(ch);
+                    if start == self.chans[ch].curr || start < 0x1000 {
+                        self.channel_dead |= 1u32 << ch;
+                        spos = 0;
+                        break;
                     }
-                    self.chans[ch].spos = spos;
+                    spos -= 28 * 0x10000;
                 }
+                self.chans[ch].spos = spos;
             }
             ch += 1;
             mask >>= 1;
@@ -423,6 +425,101 @@ impl Spu {
         while mask != 0 {
             if (mask & 1) != 0 {
                 let mut irq_hit = false;
+                let adsr = self.chans[ch].adsr;
+                let const_sustain = !self.chans[ch].starting
+                    && !self.chans[ch].noise
+                    && self.chans[ch].fmod == 0
+                    && self.interpolation == 0
+                    && ch != 1
+                    && ch != 3
+                    && adsr.state == AdsrState::Sustain
+                    && (adsr.sustain_rate == 0x7f
+                        || (adsr.sustain_increase && adsr.envelope_vol >= 0x7fff));
+                if const_sustain {
+                    let vol = adsr.envelope_vol;
+                    let lv = if vol >= 0x7ff0 {
+                        self.chans[ch].vol_l
+                    } else {
+                        (self.chans[ch].vol_l.wrapping_mul(vol)) >> 15
+                    };
+                    let rv = if vol >= 0x7ff0 {
+                        self.chans[ch].vol_r
+                    } else {
+                        (self.chans[ch].vol_r.wrapping_mul(vol)) >> 15
+                    };
+                    let sinc = self.chans[ch].sinc;
+                    let mut spos = self.chans[ch].spos;
+                    let mut sbpos = (self.chans[ch].sb_pos + 4) as usize;
+                    let ram = &*self.ram;
+                    let chan = &mut self.chans[ch];
+                    let sb = &mut self.sb[ch];
+                    let muted = (self.spu_ctrl & CTRL_MUTE) == 0 || (lv | rv) == 0;
+                    let mut stopped = false;
+                    if muted {
+                        for _ in 0..ns_to {
+                            spos += sinc;
+                            if spos < 0x10000 {
+                                continue;
+                            }
+                            sbpos += (spos >> 16) as usize;
+                            spos &= 0xffff;
+                            if sbpos >= 32 {
+                                sbpos -= 28;
+                                if Self::decode_block_ch(ram, chan, sb, irq_enabled, irq_addr, &mut irq_hit) {
+                                    stopped = true;
+                                    break;
+                                }
+                            }
+                        }
+                    } else {
+                        let dst_ptr = if chan.rvb_active && do_rvb {
+                            rvb_mixed = true;
+                            self.rvb_buf.as_mut_ptr()
+                        } else {
+                            self.ssum_lr.as_mut_ptr()
+                        };
+                        let mut fa = i32::from(unsafe { *sb.buf.as_ptr().add(sbpos & 31) });
+                        let mut add_l = fa.wrapping_mul(lv) >> 14;
+                        let mut add_r = fa.wrapping_mul(rv) >> 14;
+                        let mut d = dst_ptr;
+                        for _ in 0..ns_to {
+                            unsafe {
+                                *d += add_l;
+                                *d.add(1) += add_r;
+                                d = d.add(2);
+                            }
+                            spos += sinc;
+                            if spos < 0x10000 {
+                                continue;
+                            }
+                            sbpos += (spos >> 16) as usize;
+                            spos &= 0xffff;
+                            if sbpos >= 32 {
+                                sbpos -= 28;
+                                if Self::decode_block_ch(ram, chan, sb, irq_enabled, irq_addr, &mut irq_hit) {
+                                    stopped = true;
+                                    break;
+                                }
+                            }
+                            fa = i32::from(unsafe { *sb.buf.as_ptr().add(sbpos & 31) });
+                            add_l = fa.wrapping_mul(lv) >> 14;
+                            add_r = fa.wrapping_mul(rv) >> 14;
+                        }
+                    }
+                    self.chans[ch].spos = spos;
+                    self.chans[ch].sb_pos = (sbpos - 4) as i32;
+                    if stopped {
+                        self.channels_audible &= !(1u32 << ch);
+                        self.chans[ch].adsr.state = AdsrState::Release;
+                        self.chans[ch].adsr.envelope_vol = 0;
+                    }
+                    if irq_hit {
+                        self.do_irq(0);
+                    }
+                    ch += 1;
+                    mask >>= 1;
+                    continue;
+                }
                 let mut d = if self.chans[ch].noise {
                     let r = self.do_samples_skip(ch, ns_to);
                     do_lfsr_samples(
@@ -485,13 +582,11 @@ impl Spu {
 
                 if ch == 1 || ch == 3 {
                     let base = 0x800 + (ch / 2) * 0x400;
-                    let mut cursor = self.decode_pos;
-                    for &s in &self.chan_buf[..ns_to] {
+                    for (cursor, &s) in (self.decode_pos..).zip(self.chan_buf[..ns_to].iter()) {
                         let off = base + (cursor & 0x1ff) * 2;
                         let b = (s as i16).to_le_bytes();
                         self.ram[off] = b[0];
                         self.ram[off + 1] = b[1];
-                        cursor += 1;
                     }
                     self.decode_dirty_ch |= 1u32 << ch;
                 }
@@ -500,18 +595,43 @@ impl Spu {
                     self.fmod_buf[..ns_to].copy_from_slice(&self.chan_buf[..ns_to]);
                 }
 
-                if (self.spu_ctrl & CTRL_MUTE) != 0 {
-                    let lv = self.chans[ch].vol_l;
-                    let rv = self.chans[ch].vol_r;
-                    let dst = if self.chans[ch].rvb_active && do_rvb {
+                let lv = self.chans[ch].vol_l;
+                let rv = self.chans[ch].vol_r;
+                if (self.spu_ctrl & CTRL_MUTE) != 0 && (lv | rv) != 0 {
+                    let dst_ptr = if self.chans[ch].rvb_active && do_rvb {
                         rvb_mixed = true;
-                        &mut self.rvb_buf[..ns_to * 2]
+                        self.rvb_buf.as_mut_ptr()
                     } else {
-                        &mut self.ssum_lr[..ns_to * 2]
+                        self.ssum_lr.as_mut_ptr()
                     };
-                    for (i, &s) in self.chan_buf[..ns_to].iter().enumerate() {
-                        dst[i * 2] += (s.wrapping_mul(lv)) >> 14;
-                        dst[i * 2 + 1] += (s.wrapping_mul(rv)) >> 14;
+                    let src_ptr = self.chan_buf.as_ptr();
+                    // SAFETY: ns_to <= NSSIZE, dst has >= 2*NSSIZE elements, src has >= NSSIZE.
+                    unsafe {
+                        let mut i = 0usize;
+                        let mut d = dst_ptr;
+                        while i + 4 <= ns_to {
+                            let s0 = *src_ptr.add(i);
+                            let s1 = *src_ptr.add(i + 1);
+                            let s2 = *src_ptr.add(i + 2);
+                            let s3 = *src_ptr.add(i + 3);
+                            *d += s0.wrapping_mul(lv) >> 14;
+                            *d.add(1) += s0.wrapping_mul(rv) >> 14;
+                            *d.add(2) += s1.wrapping_mul(lv) >> 14;
+                            *d.add(3) += s1.wrapping_mul(rv) >> 14;
+                            *d.add(4) += s2.wrapping_mul(lv) >> 14;
+                            *d.add(5) += s2.wrapping_mul(rv) >> 14;
+                            *d.add(6) += s3.wrapping_mul(lv) >> 14;
+                            *d.add(7) += s3.wrapping_mul(rv) >> 14;
+                            d = d.add(8);
+                            i += 4;
+                        }
+                        while i < ns_to {
+                            let s = *src_ptr.add(i);
+                            *d += s.wrapping_mul(lv) >> 14;
+                            *d.add(1) += s.wrapping_mul(rv) >> 14;
+                            d = d.add(2);
+                            i += 1;
+                        }
                     }
                 }
             }
@@ -520,8 +640,23 @@ impl Spu {
         }
 
         if rvb_mixed {
-            for i in 0..ns_to * 2 {
-                self.ssum_lr[i] += self.rvb_buf[i];
+            let count = ns_to * 2;
+            let dst = self.ssum_lr.as_mut_ptr();
+            let src = self.rvb_buf.as_ptr();
+            // SAFETY: count <= 2*NSSIZE.
+            unsafe {
+                let mut i = 0usize;
+                while i + 4 <= count {
+                    *dst.add(i) += *src.add(i);
+                    *dst.add(i + 1) += *src.add(i + 1);
+                    *dst.add(i + 2) += *src.add(i + 2);
+                    *dst.add(i + 3) += *src.add(i + 3);
+                    i += 4;
+                }
+                while i < count {
+                    *dst.add(i) += *src.add(i);
+                    i += 1;
+                }
             }
         }
 
@@ -575,13 +710,33 @@ impl Spu {
             out.fill(0);
             self.ssum_lr[..count].fill(0);
         } else {
-            for i in (0..count).step_by(2) {
-                let dl = self.ssum_lr[i];
-                let dr = self.ssum_lr[i + 1];
-                self.ssum_lr[i] = 0;
-                self.ssum_lr[i + 1] = 0;
-                out[i] = ssat16((dl.wrapping_mul(vol_l)) >> 14) as i16;
-                out[i + 1] = ssat16((dr.wrapping_mul(vol_r)) >> 14) as i16;
+            let out_ptr = out.as_mut_ptr();
+            let sum_ptr = self.ssum_lr.as_mut_ptr();
+            // SAFETY: count == ns_to * 2 <= out.len() and <= ssum_lr.len().
+            unsafe {
+                let mut i = 0usize;
+                while i + 4 <= count {
+                    *out_ptr.add(i) = ssat16((*sum_ptr.add(i)).wrapping_mul(vol_l) >> 14) as i16;
+                    *out_ptr.add(i + 1) =
+                        ssat16((*sum_ptr.add(i + 1)).wrapping_mul(vol_r) >> 14) as i16;
+                    *out_ptr.add(i + 2) =
+                        ssat16((*sum_ptr.add(i + 2)).wrapping_mul(vol_l) >> 14) as i16;
+                    *out_ptr.add(i + 3) =
+                        ssat16((*sum_ptr.add(i + 3)).wrapping_mul(vol_r) >> 14) as i16;
+                    *sum_ptr.add(i) = 0;
+                    *sum_ptr.add(i + 1) = 0;
+                    *sum_ptr.add(i + 2) = 0;
+                    *sum_ptr.add(i + 3) = 0;
+                    i += 4;
+                }
+                while i + 2 <= count {
+                    *out_ptr.add(i) = ssat16((*sum_ptr.add(i)).wrapping_mul(vol_l) >> 14) as i16;
+                    *out_ptr.add(i + 1) =
+                        ssat16((*sum_ptr.add(i + 1)).wrapping_mul(vol_r) >> 14) as i16;
+                    *sum_ptr.add(i) = 0;
+                    *sum_ptr.add(i + 1) = 0;
+                    i += 2;
+                }
             }
         }
         self.out_pos += count;
@@ -1010,14 +1165,14 @@ pub unsafe extern "C" fn SPUwriteRegister(reg: c_ulong, mut val: u16, cycles: u3
         }
         H_NOISE1 | H_NOISE2 => {
             let (start, end) = if r == H_NOISE1 { (0, 16) } else { (16, 24) };
-            for ch in start..end {
-                spu.chans[ch].noise = ((val >> (ch - start)) & 1) != 0;
+            for (bit, ch) in spu.chans[start..end].iter_mut().enumerate() {
+                ch.noise = ((val >> bit) & 1) != 0;
             }
         }
         H_RVBON1 | H_RVBON2 => {
             let (start, end) = if r == H_RVBON1 { (0, 16) } else { (16, 24) };
-            for ch in start..end {
-                spu.chans[ch].reverb = ((val >> (ch - start)) & 1) != 0;
+            for (bit, ch) in spu.chans[start..end].iter_mut().enumerate() {
+                ch.reverb = ((val >> bit) & 1) != 0;
             }
         }
         0x0dc4 => spu.rvb.v_iir = i32::from(val as i16),

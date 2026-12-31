@@ -407,7 +407,7 @@ impl FrameBuffer<'_> {
         let (width, height) = (u32::from(self.width), u32::from(self.height));
         // SAFETY: the caller's foregrounds stay untouched meanwhile, and only
         // the scale below writes the frame buffer.
-        let queued = unsafe { crate::dma::blend_queue(blends, &mut self.pixels[..], (width, height)) };
+        let queued = unsafe { crate::dma::blend_queue(blends, &mut self.pixels[..], (width, height), false, true) };
         let start = crate::now_us();
         let scaled = self.blit_region_scaled_async(image, crate::gfx::Region::whole(image), x, y, scale).await;
         let blended_at = crate::now_us();
@@ -495,9 +495,9 @@ impl FrameBuffer<'_> {
     }
 
     /// Centre a 4:3 console picture using separate PPA scales in sixteenths.
-    pub async fn blit_console(&mut self, image: &crate::gfx::Image, max_width: u32) -> bool {
+    pub async fn blit_console(&mut self, image: &crate::gfx::Image, max_width: u32, blends: &[Blend], dirty: bool) -> (bool, bool) {
         if self.stride != usize::from(self.width) || image.width == 0 || image.height == 0 {
-            return false;
+            return (false, false);
         }
         let (dw, dh) = (u32::from(self.width), u32::from(self.height));
         let target = max_width.min(dw).min(dh * 4 / 3);
@@ -512,8 +512,23 @@ impl FrameBuffer<'_> {
         }
         let (w, h) = (image.width * sx / 16, image.height * sy / 16);
         let (x, y) = (((dw - w) / 2) & !1, ((dh - h) / 2) & !1);
+        // SAFETY: foreground strips stay live and unchanged until the job ends.
+        let queued = unsafe { crate::dma::blend_queue(blends, self.pixels, (dw, dh), true, dirty) };
         if crate::dma::srm_stretch(image, self.pixels, (dw, dh), x, y, (sx, sy)).await {
-            return true;
+            return (true, match queued {
+                Some(job) => job.wait().await,
+                None => false,
+            });
+        }
+        drop(queued);
+        {
+            static LOGGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, core::sync::atomic::Ordering::Relaxed) {
+                log::warn!(
+                    "blit_console: srm_stretch failed! img={}x{} pic_w={} dst={}x{} pos={},{} size={}x{} scale=({},{})",
+                    image.width, image.height, image.pic_w, dw, dh, x, y, w, h, sx, sy
+                );
+            }
         }
         // The PPA can be busy. Match its 180-degree panel orientation.
         let pixels = image.pixels();
@@ -524,7 +539,7 @@ impl FrameBuffer<'_> {
                 *out = pixels[src + i * 16 / sx as usize];
             }
         }
-        true
+        (true, false)
     }
 
     /// Where `region` of `image` scaled by `scale` goes when drawn upright

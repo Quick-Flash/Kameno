@@ -954,6 +954,87 @@ unai_poly_gouraud_d_esp_pie:
 9:	esp.movx.w.cfg	a2
 	ret
 	.size unai_poly_gouraud_d_esp_pie, . - unai_poly_gouraud_d_esp_pie
+
+	.section .rodata.unai_poly_gb1_k, "a", @progbits
+	.balign 16
+gb1_k:
+	.rept 8
+	.half	0x001f
+	.endr
+	.rept 8
+	.half	0x03e0
+	.endr
+	.rept 8
+	.half	0x7c00
+	.endr
+	.rept 8
+	.half	0x4210
+	.endr
+
+/* void unai_poly_gouraud_b1_esp_pie(uint16_t *dst, unsigned groups,
+                                     const struct gouraud_pie *st)
+   Untextured Gouraud spans with additive blending (mode 1, msb=0, no dither).
+   dst: 16-byte aligned; groups > 0; st: 16-byte aligned. */
+	.text
+	.balign 4
+	.global unai_poly_gouraud_b1_esp_pie
+	.type unai_poly_gouraud_b1_esp_pie, @function
+unai_poly_gouraud_b1_esp_pie:
+	esp.movx.r.cfg	a5
+	andi	a4, a5, ~CFG_VXRM
+	esp.movx.w.cfg	a4
+	mv	a3, a2
+	mv	a2, a5
+	esp.vld.128.ip	q0, a3, 16	/* r */
+	esp.vld.128.ip	q1, a3, 16	/* g */
+	esp.vld.128.ip	q2, a3, 16	/* b */
+	esp.zero.q	q3		/* dither = 0 */
+	addi	a3, a3, 32		/* skip dither & k in st, point to row[] */
+	la	t4, gb1_k
+	addi	t3, t4, 48
+	esp.vld.128.ip	q7, t3, 0	/* 0x4210 */
+1:
+	mv	a4, a3
+	gpass				/* q4 = 8 Gouraud RGB555 pixels (msb=0) */
+	esp.vld.128.ip	q5, a0, 0	/* q5 = 8 dst pixels */
+	mv	t3, t4
+	/* R: sat5(src_r + dst_r) */
+	esp.vld.128.ip	q6, t3, 16	/* 0x001f */
+	esp.andq	q3, q4, q6
+	esp.andq	q7, q5, q6
+	esp.vadd.u16	q3, q3, q7
+	esp.vmin.s16	q3, q3, q6
+	/* G: sat5(src_g + dst_g) << 5 */
+	esp.vld.128.ip	q6, t3, 0	/* 0x03e0 */
+	esp.andq	q7, q4, q6
+	esp.andq	q6, q5, q6
+	esp.vadd.u16	q7, q7, q6
+	esp.vld.128.ip	q6, t3, 16	/* 0x03e0 */
+	esp.vmin.s16	q7, q7, q6
+	esp.orq		q3, q3, q7
+	/* B: sat5(src_b + dst_b) << 10 (vadd.s16 saturates >=0x8000 to 0x7fff) */
+	esp.vld.128.ip	q6, t3, 0	/* 0x7c00 */
+	esp.andq	q7, q4, q6
+	esp.andq	q6, q5, q6
+	esp.vadd.s16	q7, q7, q6
+	esp.vld.128.ip	q6, t3, 16	/* 0x7c00 */
+	esp.vmin.s16	q7, q7, q6
+	esp.orq		q3, q3, q7
+	esp.vst.128.ip	q3, a0, 16
+	/* reload q7 = 0x4210, q3 = 0, step r/g/b */
+	esp.vld.128.ip	q7, t3, 0
+	esp.zero.q	q3
+	esp.vld.128.ip	q6, a4, 16	/* r step */
+	esp.vadd.s16	q0, q0, q6
+	esp.vld.128.ip	q6, a4, 16	/* g step */
+	esp.vadd.s16	q1, q1, q6
+	esp.vld.128.ip	q6, a4, 16	/* b step */
+	esp.vadd.s16	q2, q2, q6
+	addi	a1, a1, -1
+	bnez	a1, 1b
+	esp.movx.w.cfg	a2
+	ret
+	.size unai_poly_gouraud_b1_esp_pie, . - unai_poly_gouraud_b1_esp_pie
 #endif
 
 #ifdef UNAI_PIE_BLEND

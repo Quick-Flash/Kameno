@@ -9,6 +9,7 @@
 - [ ] Add BLE pairing for gamepads and phone setup over C6. Measure input lag with Wi-Fi active. C6 supports BLE only. Bluetooth Classic controllers need USB.
 - [ ] Diagnose DSI command failures on two panels. See [board observations](docs/hardware/waveshare7b.md#dsi-command-failures).
 - [ ] Sustain SNES 60 Hz through Kirby's SA-1 scenes. Measure consecutive late frames and inspect Mario RPG when `Painter::halve` runs. Extend recordings to bosses, RPG battles, later stages, Zelda rooms and two players. See [timings](docs/emulators/snes.md).
+- [ ] Add PS1 multi-disc support (`.m3u` playlist or disc-swap menu: open lid, swap active `.cue`/`.img` in `kameno-ps1`, close lid, share one memory card across discs). See [PS1 notes](docs/emulators/ps1.md).
 
 ## Later
 

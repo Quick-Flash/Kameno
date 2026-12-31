@@ -110,9 +110,9 @@ mod imp {
         }
     }
 
-    pub fn pick(mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
+    pub fn pick_files(mime: &str, done: impl FnOnce(Result<Vec<(String, std::fs::File)>, String>) + Send + 'static) {
         let asked = document::open_many(mime, move |result| {
-            done(result.and_then(|docs| docs.unwrap_or_default().into_iter().map(read).collect()));
+            done(result.map(|docs| docs.unwrap_or_default().into_iter().map(|d| (d.name, d.file)).collect()));
         });
         if let Err(e) = asked {
             tracing::warn!("file picker failed: {e}");
@@ -141,7 +141,7 @@ mod imp {
         });
     }
 
-    pub fn pick(mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
+    pub fn pick_files(mime: &str, done: impl FnOnce(Result<Vec<(String, std::fs::File)>, String>) + Send + 'static) {
         let dialog = match mime {
             "image/*" => rfd::AsyncFileDialog::new().add_filter("Pictures", &["jpg", "jpeg", "png", "webp", "gif"]),
             "audio/mpeg" => rfd::AsyncFileDialog::new().add_filter("MP3 songs", &["mp3"]),
@@ -152,8 +152,8 @@ mod imp {
         std::thread::spawn(move || {
             let files = pollster::block_on(chosen).unwrap_or_default();
             done(files.iter().map(|file| {
-                let bytes = std::fs::read(file.path()).map_err(|e| format!("{}: {e}", file.file_name()))?;
-                Ok(Picked { name: file.file_name(), bytes })
+                let source = std::fs::File::open(file.path()).map_err(|e| format!("{}: {e}", file.file_name()))?;
+                Ok((file.file_name(), source))
             }).collect());
         });
     }
@@ -215,7 +215,18 @@ pub const DEVICE: &str = if cfg!(target_os = "android") { "phone" } else { "comp
 /// Whether [`take_photo`] works here.
 pub const CAMERA: bool = cfg!(target_os = "android");
 
-pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, open_url, pick, pick_videos, take_photo, vpn_active};
+pub fn pick(mime: &str, done: impl FnOnce(Result<Vec<Picked>, String>) + Send + 'static) {
+    use std::io::Read;
+    pick_files(mime, move |files| {
+        done(files.and_then(|files| files.into_iter().map(|(name, mut file)| {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+            Ok(Picked { name, bytes })
+        }).collect()));
+    });
+}
+
+pub use imp::{cache_dir, data_dir, join_hotspot, on_shared, open_url, pick_files, pick_videos, take_photo, vpn_active};
 
 static WIFI: std::sync::Mutex<Option<Handle>> = std::sync::Mutex::new(None);
 

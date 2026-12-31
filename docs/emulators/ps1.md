@@ -294,6 +294,38 @@ instruction fetches and 1024x600@60 Hz DSI scanout).
    - Port/fix upstream's `PCSX_GPU_APPROX` (`unai_poly_rows_ap.S` and
      `unai_poly_gt_ap.S`) if needed after the 512 KB L2 cache win.
 
+## Speed in play, 2026-12-30
+
+Scripted input (`KAMENO_TEK_BENCH=1 KAMENO_PS1_TEST=1 KAMENO_BENCH_PLAY=1`,
+start the game over TCP, read UART0). Shown pictures a second, steady parts:
+Tekken 3 fight about 50 of 60 (not full), Gran Turismo 2, Tony Hawk's Pro
+Skater 2, Crash Bandicoot and Spyro 28-30 of 30, Driver 28-30 after stretches
+of 1-3 that were not looked at.
+
+- Disc blocks are read ahead while the console runs (`disc.rs`): Tekken 3 lost
+  0.6 ms a frame to waiting, now 0.05 ms; emulated 56.7 -> 58 fps.
+- A shortcut for BIOS callbacks in the Rust HLE BIOS hung Crash Bandicoot after
+  its first screens; removed.
+- Tekken 3's limit is drawing on core 1: 16.5 ms a frame. Without any colour
+  conversion it shows 55. No gain from: a smaller picture, flat shading on
+  textured polygons, hot drawing code in internal RAM (the main span loop was
+  not moved), L2 preload of the next GPU list node.
+
+Gameplay with the test scripts on the second frame (emulated/shown): Crash
+Bandicoot and Spyro 59-60/29-30, Driver 59-60/29-30, Tony Hawk's Pro Skater 2
+57-59/25-29. Each game draws 30 new pictures a second. Loading screens and
+the changes between screens go lower.
+
+Both main menus held 60 fps (Tekken 3, Gran Turismo 2). Line skipping is not
+an open gain for Tekken 3 fights: they are interlaced and bob already draws one
+field. A third queued frame with a 512 KB command buffer gained nothing.
+
+Generated code runs with `sp` under `psxRegs`, and interrupt handlers use that
+stack: keep nothing below `sp`. The registers kept for a resume are above
+`psxRegs` (`jit_stack.S`); below `sp` they were overwritten with a USB
+controller plugged in, and the frame reset. Such a crash reports itself as
+"Stack overflow detected".
+
 ## Porting to Rust
 
 After step 5, one module at a time: the Rust module exports the same C symbols,
@@ -374,6 +406,71 @@ oracle.
      (0 µs GPU wait, 12.0–12.7 ms emulate), and Tony Hawk's Pro Skater 2
      **59–60 fps** (0 µs GPU wait, 10.2–10.6 ms emulate), with clean PSRAM free
      across game switches (17,913 KiB).
+7. **Done** — CD-ROM controller and async reader pass-through (`cdrom.c` +
+   `cdrom-async.c`, 2,374 lines -> `src/cdrom.rs`).
+   - Removed both C files from `core/libpcsxcore/` and `build.rs`.
+   - Implements CD-ROM registers (`0x1f801800..0x1f801803`), command state
+     machine, SubQ/autopause/report, XA-ADPCM/CDDA playback, DMA3 (`psxDma3`),
+     save-state freeze (`cdrFreeze`), and `cdra_*` forwarding to `src/disc.rs`.
+   - All 36 host tests pass and `cargo kameno` release firmware links cleanly
+     with zero warnings in `kameno-ps1`.
+   - Verified on ESP32-P4 v3.2: Gran Turismo 2 Arcade reached **60 fps**
+     (54, 59, 57, 60 fps; 0 µs GPU wait), Tekken 3 reached **60 fps** (58, 60
+     fps; 0 µs GPU wait), and Tony Hawk's Pro Skater 2 locked at **60, 60 fps**
+     (0 µs GPU wait), with clean PSRAM free across game switches (17,913 KiB).
+8. **Done** — R3000A CPU interpreter (`psxinterpreter.c`, 1,441 lines ->
+   `src/interpreter.rs`).
+   - Removed `psxinterpreter.c` from `core/libpcsxcore/` and `build.rs`.
+   - Exports `psxInt`, `execI`, `execIOne`, `execIHle`, `intFakeFetch`,
+     `intApplyConfig`, and `MTC0`, with `ICACHE` (5 KiB) placed in
+     `.bss.psram`.
+   - All 39 host tests pass and `cargo kameno` release firmware links cleanly
+     with zero warnings in `kameno-ps1`.
+   - Verified on ESP32-P4 v3.2: all 64 JIT-vs-interpreter self-tests passed on
+     every boot; Gran Turismo 2 Arcade reached **60 fps** (54, 59, 57, 60 fps;
+     0 µs GPU wait), Tekken 3 reached **60 fps** (38, 59, 60 fps; 0 µs GPU wait
+     in steady state), and Tony Hawk's Pro Skater 2 reached **60 fps** (47, 59,
+     60 fps; 0 µs GPU wait), with clean PSRAM free across game switches
+     (17,913 KiB).
+9. **Done** — Core support, game hack DB, plugin bindings, and ISO/EXE loader
+   (`psxcommon.c`, `plugins.c`, `frontend/plugin.c`, `database.c`, `misc.c`,
+   plus retiring unused `cheat.c` and `ppf.c`; 3,791 lines -> `src/database.rs`,
+   `src/system.rs`).
+10. **Done** — Retired `glue.c` (416 lines), `gpu_layout.c`, and host-only
+    `emu_if.c` (917 lines). Host `kameno-ps1` now builds with zero C files and
+    passes all 41 unit tests with zero warnings.
+11. **Done** — ESP32-P4 Unai PIE C wrappers (`unai/unai_fill.c`,
+    `unai/unai_sprite.c`, `unai/unai_poly.c`, 2,258 lines ->
+    `src/gpu/unai/sprite.rs`, `src/gpu/unai/poly.rs`) with compile-time ABI
+    offset assertions matching the `.S` PIE assembly kernels.
+    - **Zero C/C++ files remain in `firmware/emulators/ps1/build.rs`** (only
+      the ESP32-P4 `.S` assembly kernels and `jit_stack.S` are assembled).
+    - Release firmware shrank by 26 KiB (`4,892,192` bytes), free PSRAM grew by
+      64 KiB (`17,977 KiB` steady across game switches), and game boot times
+      dropped ~75 ms.
+    - Verified on ESP32-P4 v3.2 (backlight 85%, 30% audio): Gran Turismo 2
+      Arcade booted in 305 ms and reached **60 fps** (55, 59, 57, 60 fps;
+      0 µs GPU wait), Tekken 3 booted in 363 ms and ran at **59 fps** (41, 59,
+      59 fps; 0 µs GPU wait in steady state), and Tony Hawk's Pro Skater 2
+      booted in 327 ms and reached **60 fps** (48, 60, 59 fps; 0 µs GPU wait).
+
+Driver's city drive was slow because of a wait, not the recompiler. Each frame
+the game copies 16x10 pixels of the picture being drawn to a spare corner of
+VRAM and reads them back, and a read waits for all queued drawing (about 7 ms
+there). For Driver, small reads take what is there (`STALE_SMALL_READS`, set in
+`database.rs`), so the game sees the previous frame's pixels. The same drive
+went from 52.6 to 58.2 emulated and 23.9 to 27.1 shown frames a second. A PC
+profile (`--features pc-profile`, `KAMENO_PROFILE_WARMUP` to reach gameplay)
+showed it as `gpu_async_sync_nocheck` on the emulating core. Tekken 3 fights
+show no such wait.
+
+## Open work
+
+- **Multi-disc support:** add `.m3u` playlist parsing (or a disc-swap action in
+  the in-game pause menu) that opens the virtual CD lid (`SetCdOpenCaseTime` /
+  `cdra_close`), swaps the active `.cue`/`.img` image in `src/disc.rs`, closes
+  the lid so the game detects the new disc, and shares a single memory card
+  (`.ps1.sav`) across all discs of the same title.
 
 c2rust is for big, branchy, cold code. Its output is unsafe, so a module counts
 as done only after clean up. Small or hot code is ported by hand.

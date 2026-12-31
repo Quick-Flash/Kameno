@@ -4,6 +4,9 @@
 
 //! ZIPs stay on the phone or computer. Only extracted ROMs go to the frame.
 
+mod disc;
+pub use disc::disc;
+
 use super::FileKind;
 use std::io::{Cursor, Read};
 
@@ -28,7 +31,7 @@ pub fn unpack(bytes: &[u8], mut send: impl FnMut(&str, &[u8], usize, usize) -> R
     for (index, path) in zip.file_names().enumerate() {
         let mut parts = path.rsplit(['/', '\\']);
         let Some(name) = parts.next() else { continue };
-        if name.starts_with('.') || parts.any(|p| p == "__MACOSX") || FileKind::of(name) != Some(FileKind::Rom) {
+        if name.starts_with('.') || parts.any(|p| p == "__MACOSX") || FileKind::of(name) != Some(FileKind::Rom) || name.to_ascii_lowercase().ends_with(".cue") {
             continue;
         }
         // Match the frame's 64-byte FAT names before checking for collisions

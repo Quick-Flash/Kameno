@@ -158,7 +158,6 @@ pub unsafe extern "C" fn vout_update(gpu_ptr: *mut PsxGpu, mut src_x: c_int, mut
             field: 0,
         };
         if !unsafe { async_gpu::gpu_async_flip(gpu, (*c).pl_vout_async, &frame) } {
-            gpu.frameskip.set_frame_ready(true);
             return 0;
         }
     } else {

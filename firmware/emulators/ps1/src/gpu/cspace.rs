@@ -20,6 +20,7 @@ mod pie {
 
     unsafe extern "C" {
         fn bgr555_to_rgb565_esp_pie(dst: *mut c_void, src: *const c_void, pixels: c_int);
+        fn bgr555_to_rgb565_esp_pie_u(dst: *mut c_void, src: *const c_void, pixels: c_int);
         fn pie_cfg_read() -> u32;
         fn pie_cfg_write(v: u32);
         fn kameno_mdec_pie_used();
@@ -108,12 +109,55 @@ mod pie {
             kameno_mdec_pie_used();
         }
     }
+    #[inline(always)]
+    pub(super) unsafe fn convert_unaligned(dst: *mut u16, src: *const u16, pixels: c_int) {
+        // SAFETY: caller guarantees dst is 16-byte aligned, src is 2-byte aligned,
+        // and `pixels` is a positive multiple of 8.
+        unsafe {
+            bgr555_to_rgb565_esp_pie_u(dst.cast(), src.cast(), pixels);
+            kameno_mdec_pie_used();
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bgr555_to_rgb565(dst_: *mut c_void, src_: *const c_void, mut pixels: c_int) {
     let mut src = src_.cast::<u16>();
     let mut dst = dst_.cast::<u16>();
+
+    #[cfg(target_os = "none")]
+    if pixels >= 16 && pie::is_ok() {
+        while pixels > 0 && (dst as usize & 15) != 0 {
+            unsafe {
+                dst.write(to_rgb565(u32::from(src.read())) as u16);
+                dst = dst.add(1);
+                src = src.add(1);
+            }
+            pixels -= 1;
+        }
+        let n = pixels & !7;
+        if n > 0 {
+            unsafe {
+                if (src as usize & 15) == 0 {
+                    pie::convert(dst.cast(), src.cast(), n);
+                } else {
+                    pie::convert_unaligned(dst, src, n);
+                }
+                dst = dst.add(n as usize);
+                src = src.add(n as usize);
+            }
+            pixels -= n;
+        }
+        while pixels > 0 {
+            unsafe {
+                dst.write(to_rgb565(u32::from(src.read())) as u16);
+                dst = dst.add(1);
+                src = src.add(1);
+            }
+            pixels -= 1;
+        }
+        return;
+    }
 
     if pixels > 0 && (dst as usize & 2) != 0 {
         // SAFETY: pixels > 0.
@@ -150,6 +194,9 @@ pub unsafe extern "C" fn bgr555_to_rgb565(dst_: *mut c_void, src_: *const c_void
                     }
                     pixels -= n;
                 }
+            } else {
+                #[cfg(feature = "profile")]
+                crate::threads::prof_inc(11);
             }
         }
         while pixels >= 4 {

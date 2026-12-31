@@ -535,6 +535,15 @@ fn srm_poll() -> Option<bool> {
         || tx.out_dscr_err_ch_int_raw().bit()
         || ppa.srm_param_err_st().read().bits() != 0
     {
+        static LOGGED: AtomicBool = AtomicBool::new(false);
+        if !LOGGED.swap(true, Ordering::Relaxed) {
+            log::warn!(
+                "srm_poll error: rx={:#x} tx={:#x} param_err={:#x}",
+                rx.bits(),
+                tx.bits(),
+                ppa.srm_param_err_st().read().bits()
+            );
+        }
         return Some(false);
     }
     rx.in_suc_eof_ch_int_raw().bit().then_some(true)

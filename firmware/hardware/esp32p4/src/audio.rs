@@ -273,6 +273,17 @@ impl Audio {
         self.amp.set_level(Level::from(on));
     }
 
+    /// Queued frames beyond the two DMA-owned chunks.
+    pub fn queued_frames(&self) -> u32 {
+        with_stream(|stream| {
+            if !matches!(stream.state, State::Running(_)) {
+                return 0;
+            }
+            stream.advance();
+            ((stream.written - stream.played - BUSY) / FRAME_BYTES as u64) as u32
+        }).unwrap_or(0)
+    }
+
     /// Queue all of `frames` (interleaved L/R), awaiting DMA space. Returns
     /// whether it had to wait, which means the ring is now full.
     pub async fn write(&mut self, frames: &[i16]) -> Result<bool, EspError> {
@@ -438,16 +449,30 @@ impl Stream {
             return Ok(0);
         }
         // After silence, fade the first frames in.
-        let ramp = if self.faded { FADE_FRAMES } else { 0 };
-        self.put(count, |i| {
+        let ramp = if self.faded { FADE_FRAMES.min(count) } else { 0 };
+        self.put(ramp, |i| {
             let left = frames.get(2 * i).copied().unwrap_or(0);
             let right = frames.get(2 * i + 1).copied().unwrap_or(0);
-            if i < ramp {
-                [left, right].map(|sample| (i32::from(sample) * i as i32 / FADE_FRAMES as i32) as i16)
-            } else {
-                [left, right]
-            }
+            [left, right].map(|sample| (i32::from(sample) * i as i32 / FADE_FRAMES as i32) as i16)
         });
+        let mut i = ramp;
+        while i < count {
+            let offset = (self.written % RING_BYTES as u64) as usize;
+            let n = ((RING_BYTES - offset) / FRAME_BYTES).min(count - i);
+            let bytes = n * FRAME_BYTES;
+            // SAFETY: free() bounds the writable ring region. Stereo i16 PCM
+            // has the DMA byte order on ESP32-P4. Source and ring are disjoint.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    frames.as_ptr().add(2 * i).cast::<u8>(),
+                    (&raw mut RING).cast::<u8>().add(offset),
+                    bytes,
+                );
+            }
+            writeback(offset, bytes);
+            self.written += bytes as u64;
+            i += n;
+        }
         self.faded = false;
         self.silent = 0;
         if let Some(&[left, right]) = frames.get(2 * count - 2..2 * count) {

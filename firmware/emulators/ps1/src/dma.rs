@@ -56,18 +56,16 @@ pub unsafe extern "C" fn psxDma4(mut madr: u32, bcr: u32, chcr: u32) {
                 return;
             }
         }
-        0x0100_0200 => {
-            if !ptr.is_null() {
-                if let Some(f) = unsafe { SPU_readDMAMem } {
-                    unsafe { f(ptr.cast::<u16>(), (words_copy * 2) as i32, regs.cycle) };
-                }
-                unsafe {
-                    kameno_cpu_clear(madr, words_copy);
-                    *regs.hw_u32_mut(0x10c0) = madr.wrapping_add(words_copy * 4);
-                }
-                regs.set_event(PSXINT_SPUDMA, words.wrapping_mul(16));
-                return;
+        0x0100_0200 if !ptr.is_null() => {
+            if let Some(f) = unsafe { SPU_readDMAMem } {
+                unsafe { f(ptr.cast::<u16>(), (words_copy * 2) as i32, regs.cycle) };
             }
+            unsafe {
+                kameno_cpu_clear(madr, words_copy);
+                *regs.hw_u32_mut(0x10c0) = madr.wrapping_add(words_copy * 4);
+            }
+            regs.set_event(PSXINT_SPUDMA, words.wrapping_mul(16));
+            return;
         }
         _ => {}
     }

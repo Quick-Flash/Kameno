@@ -212,7 +212,7 @@ pub enum Request {
     Tracks(LentTracks, Folder),
     /// Read up to a block of a file into the requester's [`ReadBlock`],
     /// which stays borrowed until it receives the answer on `READ_INTO_DONE`.
-    ReadInto { path: LentPath, offset: u32, buf: SaveBuf },
+    ReadInto { path: LentPath, offset: u32, buf: SaveBuf, ahead: bool },
     /// Decode a picture, or a video's first, cropped to fill `size`. The
     /// path stays lent until the answer on `PICTURE_DONE`.
     Picture { path: LentPath, size: (u32, u32) },
@@ -376,6 +376,7 @@ static REPLIES: Channel<CriticalSectionRawMutex, ListReply, 1> = Channel::new();
 static SAVE_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static TRACKS_DONE: Channel<CriticalSectionRawMutex, bool, 1> = Channel::new();
 static READ_INTO_DONE: Channel<CriticalSectionRawMutex, Result<(u32, usize), kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
+static READ_AHEAD_DONE: Channel<CriticalSectionRawMutex, Result<(u32, usize), kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
 static READ_DONE: Channel<CriticalSectionRawMutex, Result<ReadReply, kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
 static PICTURE_DONE: Channel<CriticalSectionRawMutex, Option<Image>, 1> = Channel::new();
 static OP_DONE: Channel<CriticalSectionRawMutex, Result<(), kameno_protocol::messages::ErrorCode>, 1> = Channel::new();
@@ -487,8 +488,30 @@ pub async fn read_part(path: &Path, offset: u32, data: &mut [u8]) -> Result<(u32
     }
     let _guard = CLIENT.lock().await;
     let buf = SaveBuf { ptr: data.as_mut_ptr(), len: data.len() };
-    REQUESTS.send(Request::ReadInto { path: LentPath(path), offset, buf }).await;
+    REQUESTS.send(Request::ReadInto { path: LentPath(path), offset, buf, ahead: false }).await;
     READ_INTO_DONE.receive().await
+}
+
+/// Start [`read_part`] and return without waiting for the card, so that a game
+/// runs on meanwhile. `path` and `data` must stay untouched until
+/// [`read_ahead_done`] reports the result. One at a time.
+pub async fn read_ahead_start(path: &Path, offset: u32, data: &mut [u8]) -> bool {
+    if !READY.load(Ordering::Acquire) {
+        return false;
+    }
+    let buf = SaveBuf { ptr: data.as_mut_ptr(), len: data.len() };
+    REQUESTS.send(Request::ReadInto { path: LentPath(path), offset, buf, ahead: true }).await;
+    true
+}
+
+/// The result of the read from [`read_ahead_start`] if the card is done.
+pub fn try_read_ahead_done() -> Option<Result<(u32, usize), kameno_protocol::messages::ErrorCode>> {
+    READ_AHEAD_DONE.try_receive().ok()
+}
+
+/// Wait for the result of the read from [`read_ahead_start`].
+pub async fn read_ahead_done() -> Result<(u32, usize), kameno_protocol::messages::ErrorCode> {
+    READ_AHEAD_DONE.receive().await
 }
 
 /// The picture at `path`, or a video's first, upright and cropped to fill
@@ -546,7 +569,7 @@ pub async fn serve(fs: &'static FatFs, request: Request, writing: Option<&Writin
     }
     if matches!(request, Request::Op(_) | Request::Upload { .. }) {
         // It may be the file that goes.
-        *OPEN_VIDEO.lock().await = None;
+        *OPEN_VIDEO.lock().await = [const { None }; read::OPEN_SLOTS];
     }
     match request {
         Request::List(list) => {
@@ -594,12 +617,12 @@ pub async fn serve(fs: &'static FatFs, request: Request, writing: Option<&Writin
             TRACKS_DONE.send(serve_tracks(fs, playlist, out).await).await;
             Served::Nothing
         }
-        Request::ReadInto { path, offset, buf } => {
+        Request::ReadInto { path, offset, buf, ahead } => {
             // SAFETY: the requester lent the path and `len` bytes at `ptr`,
-            // and waits for READ_INTO_DONE before using them again.
+            // and waits for the answer before using them again.
             let (path, data) = unsafe { (&*path.0, core::slice::from_raw_parts_mut(buf.ptr, buf.len)) };
-            READ_INTO_DONE
-                .send(match busy(path) {
+            let done = if ahead { &READ_AHEAD_DONE } else { &READ_INTO_DONE };
+            done.send(match busy(path) {
                     true => Err(kameno_protocol::messages::ErrorCode::FileNotFound),
                     false => serve_read_into(fs, path, offset, data).await,
                 })

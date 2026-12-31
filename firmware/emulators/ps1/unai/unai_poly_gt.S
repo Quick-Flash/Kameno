@@ -171,9 +171,17 @@
 	bltu	t2, t1, .Lgt_px
 .endm
 
-/* Channel k at xa: A3 + (D4 * f >> 10) + 512, f in t4; then A3 steps to
-   the next row. Uses t0, t1. */
+/* Channel k at xa: under PCSX_GPU_APPROX, R_A3 already includes +512 and
+   skips the sub-pixel nudge (invisible beneath 2-pixel stepping); otherwise
+   A3 + (D4 * f >> 10) + 512, f in t4. Then A3 steps to the next row.
+   Uses t0, t1. */
 .macro chan_at k, r
+#ifdef PCSX_GPU_APPROX
+	lw	\r, R_A3 + \k(s0)
+	lw	t0, R_D3 + \k(s0)
+	add	t1, \r, t0
+	sw	t1, R_A3 + \k(s0)
+#else
 	lw	t0, R_D4 + \k(s0)
 	mul	t0, t0, t4
 	srai	t0, t0, 10
@@ -183,6 +191,7 @@
 	lw	t0, R_D3 + \k(s0)
 	add	t1, t1, t0
 	sw	t1, R_A3 + \k(s0)
+#endif
 .endm
 
 /* A3 of channel k steps to the next row. Uses t0, t1. */
@@ -207,11 +216,12 @@
 	lw	t6, G_VMASK(s11)
 .endm
 
-/* One pixel at a0 as gpuPolySpanFn<0x2a1>: texel at u a2, v * 2 a3, CLUT
-   color, gpuLightingTXTGouraudDither() with c0 a4 (r, g), c1 a5 (b) and
-   the dither byte of a6; then steps. tba s1, u mask s2, CLUT s7, steps
-   s3-s6. Uses t0-t4. */
-.macro gdpix
+/* One pixel (pair=0) or two identical horizontal pixels (pair=1) at a0 as
+   gpuPolySpanFn<0x2a1>: texel at u a2, v * 2 a3, CLUT color,
+   gpuLightingTXTGouraudDither() with c0 a4 (r, g), c1 a5 (b) and the dither
+   byte of a6; then steps. tba s1, u mask s2, CLUT s7, steps s3-s6.
+   Uses t0-t4. */
+.macro gdpix pair=0
 	srli	t0, a2, 11
 	and	t0, t0, s2
 	and	t1, a3, t6
@@ -230,6 +240,10 @@
 	lhu	t2, 0(t0)
 	add	a2, a2, s3
 	add	a3, a3, s4
+.if \pair
+	add	a2, a2, s3
+	add	a3, a3, s4
+.endif
 	beqz	t2, 1f
 	sext.b	t3, a6
 	andi	t0, t2, 31
@@ -264,10 +278,23 @@
 	and	t2, t2, t5
 	or	t0, t0, t2
 	sh	t0, 0(a0)
-1:	addi	a0, a0, 2
+.if \pair
+	sh	t0, 2(a0)
+.endif
+1:
+.if \pair
+	addi	a0, a0, 4
+	rori	a6, a6, 16
+	add	a4, a4, s5
+	add	a5, a5, s6
+	add	a4, a4, s5
+	add	a5, a5, s6
+.else
+	addi	a0, a0, 2
 	rori	a6, a6, 8
 	add	a4, a4, s5
 	add	a5, a5, s6
+.endif
 .endm
 
 /* (a << 10) / b into d; b != 0 */
@@ -276,8 +303,9 @@
 	div	\d, \d, \b
 .endm
 
-/* Edge 3 steps of the five channels: (q1 - q0) << 10 / dy with dy in t0
-   (zero: zero steps); q0 and q1 vertex pointers. Uses t3-t6. */
+/* Edge 3 steps of the five channels: ((q1 - q0) * inv) >> 10 with
+   inv = UNAI_INV_DY[dy] in t0 (zero when dy == 0); q0 and q1 vertex
+   pointers. Uses t4-t6. */
 .macro edge3 q0, q1
 	bnez	t0, 1f
 	.irp k, 0, 4, 8, 12, 16
@@ -288,7 +316,8 @@
 	lw	t4, 8 + \k(\q1)
 	lw	t5, 8 + \k(\q0)
 	sub	t4, t4, t5
-	div10	t6, t4, t0
+	mul	t6, t4, t0
+	srai	t6, t6, 10
 	sw	t6, GF_D3 + \k(sp)
 	.endr
 2:
@@ -367,6 +396,9 @@
 	sw	t0, R_DX4(s3)
 	.irp k, 0, 4, 8, 12, 16
 	lw	t4, GF_A3 + \k(sp)
+#ifdef PCSX_GPU_APPROX
+	addi	t4, t4, 512
+#endif
 	sw	t4, R_A3 + \k(s3)
 	lw	t4, GF_D3 + \k(sp)
 	sll	t4, t4, s8
@@ -553,7 +585,21 @@ unai_poly_gt_rv:
 	sw	zero, GF_D4 + \k(sp)
 	.endr
 	j	8f
-7:	.irp k, 0, 4, 8, 12, 16
+7:	li	t2, 2048
+	bgeu	s8, t2, 71f
+	la	t2, UNAI_INV31
+	sh2add	t2, s8, t2
+	lw	t2, 0(t2)
+	.irp k, 0, 4, 8, 12, 16
+	lw	t5, GF_D4 + \k(sp)
+	xor	t5, t5, t1
+	sub	t5, t5, t1
+	slli	t5, t5, 11
+	mulh	t6, t5, t2
+	sw	t6, GF_D4 + \k(sp)
+	.endr
+	j	8f
+71:	.irp k, 0, 4, 8, 12, 16
 	lw	t5, GF_D4 + \k(sp)
 	xor	t5, t5, t1
 	sub	t5, t5, t1
@@ -595,27 +641,43 @@ unai_poly_gt_rv:
 	sub	t0, a5, a1
 	li	a6, 0
 	beqz	t0, 11f
+	la	t3, UNAI_INV_DY
+	sh2add	t0, t0, t3
+	lw	t0, 0(t0)
 	sub	t3, a4, a0
-	div10	a6, t3, t0
+	mul	a6, t3, t0
+	srai	a6, a6, 10
 11:	edge3	s5, s7
 	li	a7, 0
 	sub	t0, a3, a1
 	beqz	t0, 12f
+	la	t3, UNAI_INV_DY
+	sh2add	t0, t0, t3
+	lw	t0, 0(t0)
 	sub	t3, a2, a0
-	div10	a7, t3, t0
+	mul	a7, t3, t0
+	srai	a7, a7, 10
 	j	12f
 10:	/* dx >= 0: edge 3 from 0 to 1, edge 4 from 0 to 2 */
 	sub	t0, a3, a1
 	li	a6, 0
 	beqz	t0, 13f
+	la	t3, UNAI_INV_DY
+	sh2add	t0, t0, t3
+	lw	t0, 0(t0)
 	sub	t3, a2, a0
-	div10	a6, t3, t0
+	mul	a6, t3, t0
+	srai	a6, a6, 10
 13:	edge3	s5, s6
 	li	a7, 0
 	sub	t0, a5, a1
 	beqz	t0, 12f
+	la	t3, UNAI_INV_DY
+	sh2add	t0, t0, t3
+	lw	t0, 0(t0)
 	sub	t3, a4, a0
-	div10	a7, t3, t0
+	mul	a7, t3, t0
+	srai	a7, a7, 10
 12:	start3	s5, 0
 	mv	t1, a1
 	mv	t2, a3
@@ -633,8 +695,12 @@ unai_poly_gt_rv:
 	li	a7, 0
 	sub	t0, a5, a3
 	beqz	t0, 15f
+	la	t3, UNAI_INV_DY
+	sh2add	t0, t0, t3
+	lw	t0, 0(t0)
 	sub	t3, a4, a2
-	div10	a7, t3, t0
+	mul	a7, t3, t0
+	srai	a7, a7, 10
 	j	15f
 14:	/* dx >= 0: edge 3 from 1 to 2, edge 4 goes on */
 	slli	s11, a0, 10
@@ -644,8 +710,12 @@ unai_poly_gt_rv:
 	sub	t0, a5, a3
 	li	a6, 0
 	beqz	t0, 16f
+	la	t3, UNAI_INV_DY
+	sh2add	t0, t0, t3
+	lw	t0, 0(t0)
 	sub	t3, a4, a2
-	div10	a6, t3, t0
+	mul	a6, t3, t0
+	srai	a6, a6, 10
 16:	edge3	s6, s7
 	start3	s6, 0
 15:	mv	t1, a3
@@ -713,8 +783,11 @@ unai_poly_gt_rv:
 	chan_step \k
 	.endr
 	j	.Lgt_step
-3:	slli	t4, t2, 10
+3:
+#ifndef PCSX_GPU_APPROX
+	slli	t4, t2, 10
 	sub	t4, t4, t0
+#endif
 	chan_at	0, a2
 	chan_at	4, a3
 	chan_at	8, a4
@@ -876,12 +949,13 @@ unai_poly_gt_rv:
 	mv	t4, a0			/* pixels drawn */
 	lw	a0, GF_SAVE(sp)
 	lw	a1, GF_SAVE + 4(sp)
+	sh1add	a0, t4, a0
+	bgeu	a0, a1, .Lgt_step
 	lw	a2, GF_SAVE + 8(sp)
 	lw	a3, GF_SAVE + 12(sp)
 	lw	a4, GF_SAVE + 16(sp)
 	lw	a5, GF_SAVE + 20(sp)
 	lw	a6, GF_SAVE + 24(sp)
-	sh1add	a0, t4, a0
 	mul	t1, t4, s3
 	add	a2, a2, t1
 	mul	t1, t4, s4
@@ -891,11 +965,22 @@ unai_poly_gt_rv:
 	mul	t1, t4, s6
 	add	a5, a5, t1
 	pix_regs
-	bgeu	a0, a1, .Lgt_step
 #endif
 .Lgt_px:
-	gdpix
+#ifdef PCSX_GPU_APPROX
+	addi	t1, a0, 2
+	bgeu	t1, a1, .Lgt_px1
+.Lgt_px2:
+	gdpix	1
+	addi	t1, a0, 2
+	bltu	t1, a1, .Lgt_px2
+	bgeu	a0, a1, .Lgt_step
+.Lgt_px1:
+	gdpix	0
+#else
+	gdpix	0
 	bltu	a0, a1, .Lgt_px
+#endif
 .Lgt_step:
 	.irp k, R_X3, R_X4
 	lw	t0, \k(s0)
@@ -905,8 +990,9 @@ unai_poly_gt_rv:
 	.endr
 	lw	t0, R_STEP(s0)
 	add	s8, s8, t0
-	li	t1, ROW_BYTES
-	mul	t0, t0, t1
+	addi	t1, t0, -1
+	li	t0, ROW_BYTES
+	sll	t0, t0, t1
 	add	s9, s9, t0
 	addi	s10, s10, -1
 	bnez	s10, .Lgt_row

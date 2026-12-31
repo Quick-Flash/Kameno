@@ -5,3 +5,4 @@
 /* Code that always runs from internal RAM. That of the emulators is in overlay.x. esp-hal includes this
    inside its `.rwtext` output section when ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK is set (.cargo/config.toml). */
 *(.data.ramfunc .data.ramfunc.*)
+*(.iram1.unai_poly_esp_pie .iram1.unai_poly_lit8_pie .iram1.unai_fill_pie .iram1.unai_poly_lit_clear)

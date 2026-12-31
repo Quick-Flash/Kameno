@@ -1619,6 +1619,7 @@ dependencies = [
 name = "kameno-ps1"
 version = "0.1.0"
 dependencies = [
+ "kameno-pie",
  "log",
 ]
 

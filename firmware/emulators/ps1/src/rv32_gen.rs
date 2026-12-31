@@ -28,6 +28,10 @@ unsafe extern "C" fn no_handler(_: u32) -> u32 {
 }
 
 use core::mem::offset_of;
+
+// Generated GTE instructions also use fixed byte offsets from psxRegs.
+const _: () = assert!(offset_of!(PsxRegisters, cp2.d) == 264);
+const _: () = assert!(offset_of!(PsxRegisters, cp2.c) == 392);
 unsafe extern "C" {
     fn malloc(_: usize) -> *mut c_void;
     fn free(_: *mut c_void);
@@ -1412,6 +1416,8 @@ static pool: [u8; 8] = [
 ];
 const POOL: usize = core::mem::size_of::<[u8; 8]>().wrapping_div(core::mem::size_of::<u8>());
 const STATE_K: i32 = RV32REC_SLOTS;
+/// Where the registers kept for a resume are, from the generated code's `sp`.
+const RESUME_FROM_SP: i32 = STATE_K + crate::rv32rec::RV32REC_RESUME_AT as i32;
 static mut sp_push: i32 = 0;
 const SLOW_SITES: i32 = 6i32;
 const BR_MAX: i32 = 1024i32;
@@ -2358,7 +2364,7 @@ unsafe extern "C" fn rv32rec_stub(
         emit(
             &raw mut g,
             s_type(
-                -512_i32 + 4i32 * k as i32,
+                RESUME_FROM_SP + 4i32 * k as i32,
                 pool[k as usize] as i32,
                 Register::SP.0 as i32,
                 2u32,
@@ -2369,7 +2375,7 @@ unsafe extern "C" fn rv32rec_stub(
     emit(
         &raw mut g,
         s_type(
-            -512_i32
+            RESUME_FROM_SP
                 + 4i32
                     * core::mem::size_of::<[u8; 8]>().wrapping_div(core::mem::size_of::<u8>())
                         as i32,
@@ -2381,7 +2387,7 @@ unsafe extern "C" fn rv32rec_stub(
     emit(
         &raw mut g,
         s_type(
-            -512_i32
+            RESUME_FROM_SP
                 + 4i32
                     * core::mem::size_of::<[u8; 8]>().wrapping_div(core::mem::size_of::<u8>())
                         as i32
@@ -2399,7 +2405,7 @@ unsafe extern "C" fn rv32rec_stub(
         emit(
             &raw mut g,
             i_type(
-                -512_i32 + 4i32 * k as i32,
+                RESUME_FROM_SP + 4i32 * k as i32,
                 Register::SP.0 as i32,
                 2u32,
                 pool[k as usize] as i32,
@@ -2411,7 +2417,7 @@ unsafe extern "C" fn rv32rec_stub(
     emit(
         &raw mut g,
         i_type(
-            -512_i32
+            RESUME_FROM_SP
                 + 4i32
                     * core::mem::size_of::<[u8; 8]>().wrapping_div(core::mem::size_of::<u8>())
                         as i32,
@@ -2424,7 +2430,7 @@ unsafe extern "C" fn rv32rec_stub(
     emit(
         &raw mut g,
         i_type(
-            -512_i32
+            RESUME_FROM_SP
                 + 4i32
                     * core::mem::size_of::<[u8; 8]>().wrapping_div(core::mem::size_of::<u8>())
                         as i32
@@ -2438,7 +2444,7 @@ unsafe extern "C" fn rv32rec_stub(
     emit(
         &raw mut g,
         s_type(
-            -512_i32
+            RESUME_FROM_SP
                 + 4i32
                     * core::mem::size_of::<[u8; 8]>().wrapping_div(core::mem::size_of::<u8>())
                         as i32
@@ -7069,7 +7075,7 @@ unsafe fn emit_cop2_inline(
             emit(
                 g,
                 i_type(
-                    (offset_of!(PsxRegisters, cp2.d) + 4 * (rd as usize)) as i32 + 64i32 + sp_push,
+                    (offset_of!(PsxRegisters, cp2.c) + 4 * (rd as usize)) as i32 + 64i32 + sp_push,
                     Register::S0.0 as i32,
                     2u32,
                     load_dest(g),
@@ -7094,7 +7100,7 @@ unsafe fn emit_cop2_inline(
             emit(
                 g,
                 s_type(
-                    (offset_of!(PsxRegisters, cp2.d) + 4 * (rd as usize)) as i32 + 64i32 + sp_push,
+                    (offset_of!(PsxRegisters, cp2.c) + 4 * (rd as usize)) as i32 + 64i32 + sp_push,
                     src,
                     Register::S0.0 as i32,
                     2u32,
@@ -7477,7 +7483,7 @@ unsafe fn emit_gte(mut g: *mut Generator, mut code: u32, mut n: u32, mut h_nf: u
         emit(
             g,
             i_type(
-                (offset_of!(PsxRegisters, cp2.d) + 4 * ((8u32).wrapping_mul(mx) as usize)) as i32
+                (offset_of!(PsxRegisters, cp2.c) + 4 * ((8u32).wrapping_mul(mx) as usize)) as i32
                     + 64i32
                     + sp_push,
                 Register::S0.0 as i32,
@@ -7507,7 +7513,7 @@ unsafe fn emit_gte(mut g: *mut Generator, mut code: u32, mut n: u32, mut h_nf: u
             emit(
                 g,
                 i_type(
-                    (offset_of!(PsxRegisters, cp2.d)
+                    (offset_of!(PsxRegisters, cp2.c)
                         + 4 * ((8u32).wrapping_mul(cv).wrapping_add(5u32) as usize))
                         as i32
                         + 64i32
@@ -17596,7 +17602,7 @@ unsafe fn pie_rows(mut g: *mut Generator) {
         emit(
             g,
             i_type(
-                (offset_of!(PsxRegisters, cp2.d) + 4 * ((h / 2i32) as usize)) as i32
+                (offset_of!(PsxRegisters, cp2.c) + 4 * ((h / 2i32) as usize)) as i32
                     + 64i32
                     + sp_push
                     + 2i32 * (h & 1i32),
@@ -17771,7 +17777,7 @@ unsafe fn emit_rtps(mut g: *mut Generator, mut env: *const rv32rec_env) {
         emit(
             g,
             i_type(
-                (offset_of!(PsxRegisters, cp2.d) + 4 * ((5i32 + row) as usize)) as i32
+                (offset_of!(PsxRegisters, cp2.c) + 4 * ((5i32 + row) as usize)) as i32
                     + 64i32
                     + sp_push,
                 Register::S0.0 as i32,
@@ -19407,7 +19413,7 @@ unsafe fn emit_rtps(mut g: *mut Generator, mut env: *const rv32rec_env) {
             emit(
                 g,
                 i_type(
-                    (offset_of!(PsxRegisters, cp2.d) + 4 * ((24i32 + i_0) as usize)) as i32
+                    (offset_of!(PsxRegisters, cp2.c) + 4 * ((24i32 + i_0) as usize)) as i32
                         + 64i32
                         + sp_push,
                     Register::S0.0 as i32,
@@ -22263,7 +22269,7 @@ unsafe fn emit_dpcs(
         emit(
             g,
             i_type(
-                (offset_of!(PsxRegisters, cp2.d) + 4 * ((21i32 + i) as usize)) as i32
+                (offset_of!(PsxRegisters, cp2.c) + 4 * ((21i32 + i) as usize)) as i32
                     + 64i32
                     + sp_push,
                 Register::S0.0 as i32,
@@ -22891,7 +22897,7 @@ unsafe fn emit_dcpl(
         emit(
             g,
             i_type(
-                (offset_of!(PsxRegisters, cp2.d) + 4 * ((21i32 + i) as usize)) as i32
+                (offset_of!(PsxRegisters, cp2.c) + 4 * ((21i32 + i) as usize)) as i32
                     + 64i32
                     + sp_push,
                 Register::S0.0 as i32,

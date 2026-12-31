@@ -90,7 +90,7 @@ impl Screen {
             );
         }
         self.last_draw = None;
-        self.menu_until = platform::now_us() + MENU_US;
+        self.menu_until = 0;
         self.pictures = (0, 0);
         self.buffers.fill((0, (Show::Nothing, 0, 0)));
     }
@@ -150,30 +150,49 @@ impl Screen {
             crate::games::controls::held(),
             width << 16 | height,
         );
-        let generation = PICTURES.generation().unwrap_or_default();
-        let key = (Some(GameSystem::Ps1), generation, overlay);
+        let Some(generation) = PICTURES.generation() else {
+            embassy_futures::select::select(
+                crate::games::ps1::wait_published(),
+                Timer::after(Duration::from_millis(16)),
+            )
+            .await;
+            return;
+        };
+        let mut key = (Some(GameSystem::Ps1), generation, overlay);
         if self.last_draw.is_none_or(|(prev, _, _)| prev != Some(GameSystem::Ps1)) {
             self.buffers.fill((0, (Show::Nothing, 0, 0)));
             self.pictures = (0, 0);
         }
-        if self.last_draw == Some(key) {
-            Timer::after(Duration::from_millis(2)).await;
+        // Defer held-button-only updates to the next PS1 picture so a press
+        // never triggers an extra full-frame scale that contends with the game.
+        if self.last_draw.is_some_and(|(prev, prev_gen, prev_overlay)| {
+            prev == Some(GameSystem::Ps1)
+                && prev_gen == generation
+                && prev_overlay.0 == overlay.0
+                && prev_overlay.2 == overlay.2
+        }) {
+            embassy_futures::select::select(
+                crate::games::ps1::wait_published(),
+                Timer::after(Duration::from_millis(16)),
+            )
+            .await;
             return;
         }
+        self.margins.update(overlay.0, overlay.1, Layout::Ps1);
         {
             let mut fb = display.back_buffer();
             let address = fb.as_mut_ptr() as usize;
             let cached = self.buffers.iter().position(|(ptr, _)| *ptr == address);
-            let margins_dirty = cached.is_none_or(|i| self.buffers[i].1 != overlay);
+            let prev_overlay = cached.map(|i| self.buffers[i].1);
+            let margins_dirty = prev_overlay.is_none_or(|prev| prev != overlay);
             if margins_dirty {
-                let previous_overlay = cached.map(|i| self.buffers[i].1);
-                // Only clear the whole framebuffer when the PS1 picture resolution changes,
-                // or clear the outer side bars (outside the 800x600 picture) when controls change.
-                if previous_overlay.is_none_or(|prev| prev.2 != overlay.2) {
-                    fb.fill(0);
+                if let Some(prev) = prev_overlay && prev.0 == overlay.0 && prev.2 == overlay.2 {
+                    self.margins.copy_changed(&mut fb, prev.1 ^ overlay.1);
                 } else {
-                    fb.fill_rect(0, 0, 112, HEIGHT, 0);
-                    fb.fill_rect(WIDTH - 112, 0, 112, HEIGHT, 0);
+                    fb.fill(0);
+                    if overlay.0 != Show::Nothing {
+                        self.margins.copy_all(&mut fb);
+                    }
                 }
                 if let Some(i) =
                     cached.or_else(|| self.buffers.iter().position(|(ptr, _)| *ptr == 0))
@@ -181,25 +200,28 @@ impl Screen {
                     self.buffers[i] = (address, overlay);
                 }
             }
-            // Always fill the full 600 px panel height (800x600 at 4:3) so the screen
-            // never resizes when controls or menu buttons are toggled.
-            PICTURES.blit_latest(&mut fb, 800).await;
-            if overlay.0 != Show::Nothing {
-                crate::games::controls::draw(
-                    &mut super::canvas(&mut fb),
-                    overlay.0,
-                    overlay.1,
-                    Layout::Ps1,
-                );
+            let blends = self.margins.ps1_blends();
+            let blocks = if overlay.0 == Show::Nothing { &[][..] } else { &blends[..] };
+            let Some((generation, blended)) = PICTURES.blit_latest(&mut fb, 800, blocks, self.margins.dirty).await else {
+                Timer::after(Duration::from_millis(2)).await;
+                return;
+            };
+            key.1 = generation;
+            if blended {
+                self.margins.dirty = false;
+            }
+            if !blended && overlay.0 != Show::Nothing {
+                self.margins.draw_ps1_overlap(&mut fb);
             }
         }
         match display.present().await {
             Ok(()) => {
                 if let Some((Some(GameSystem::Ps1), prev_gen, _)) = self.last_draw
-                    && prev_gen != generation
+                    && prev_gen != key.1
                 {
+                    crate::games::ps1::PRESENTED.fetch_add(1, Relaxed);
                     self.pictures.0 += 1;
-                    self.pictures.1 += generation.wrapping_sub(prev_gen).saturating_sub(1);
+                    self.pictures.1 += key.1.wrapping_sub(prev_gen).saturating_sub(1);
                     if self.pictures.0 == 300 {
                         info!(
                             "Ps1 display: 300 new pictures presented, {} superseded",
@@ -415,9 +437,9 @@ impl Screen {
                 frame_key.1 = generation;
                 let overlay_start = platform::now_us();
                 if !hardware || !blended {
-                    if self.overlay.state != Some((overlay.0, overlay.1)) {
+                    if self.overlay.state != Some((overlay.0, overlay.1, Layout::Gba)) {
                         let start = platform::now_us();
-                        self.overlay.rebuild(overlay.0, overlay.1);
+                        self.overlay.rebuild(overlay.0, overlay.1, Layout::Gba);
                         self.rebuilds.0 += 1;
                         self.rebuilds.1 += platform::now_us().wrapping_sub(start) as u32;
                     }

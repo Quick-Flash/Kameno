@@ -48,7 +48,6 @@ unsafe extern "C" {
     fn strlen(_: *const c_char) -> usize;
     fn strcpy(_: *mut c_char, _: *const c_char) -> *mut c_char;
     fn strchr(_: *const c_char, _: i32) -> *mut c_char;
-    fn SysPrintf(fmt: *const c_char, ...);
     static mut Config: PcsxConfig;
 
     static mut GPU_readStatus: GPUreadStatus;
@@ -1104,47 +1103,60 @@ const CARD_HARDLER_INFO: i32 = 0x5b64;
 unsafe extern "C" fn loadRam8(mut addr: u32) -> u8 {
     *psxRegs.ptrs.psx_m.offset((addr & 0x1fffff) as isize)
 }
-unsafe extern "C" fn loadRam32(mut addr: u32) -> u32 {
+#[inline(always)]
+unsafe fn loadRam32(addr: u32) -> u32 {
     *(psxRegs.ptrs.psx_m as *mut u32).offset(((addr & 0x1fffff) >> 2) as isize)
 }
-unsafe extern "C" fn castRam8ptr(mut addr: u32) -> *mut c_void {
+#[inline(always)]
+unsafe fn castRam8ptr(addr: u32) -> *mut c_void {
     psxRegs.ptrs.psx_m.offset((addr & 0x1fffff) as isize) as *mut c_void
 }
-unsafe extern "C" fn castRam32ptr(mut addr: u32) -> *mut c_void {
+#[inline(always)]
+unsafe fn castRam32ptr(addr: u32) -> *mut c_void {
     psxRegs.ptrs.psx_m.offset((addr & 0x1ffffc) as isize) as *mut c_void
 }
-unsafe extern "C" fn loadRam8ptr(mut addr: u32) -> *mut c_void {
+#[inline(always)]
+unsafe fn loadRam8ptr(addr: u32) -> *mut c_void {
     castRam8ptr(loadRam32(addr))
 }
-unsafe extern "C" fn loadRam32ptr(mut addr: u32) -> *mut c_void {
+#[inline(always)]
+unsafe fn loadRam32ptr(addr: u32) -> *mut c_void {
     castRam32ptr(loadRam32(addr))
 }
-unsafe extern "C" fn storeRam8(mut addr: u32, mut d: u8) {
+#[inline(always)]
+unsafe fn storeRam8(addr: u32, d: u8) {
     *psxRegs.ptrs.psx_m.offset((addr & 0x1fffff) as isize) = d;
 }
-unsafe extern "C" fn storeRam32(mut addr: u32, mut d: u32) {
+#[inline(always)]
+unsafe fn storeRam32(addr: u32, d: u32) {
     *(psxRegs.ptrs.psx_m as *mut u32).offset(((addr & 0x1fffff) >> 2) as isize) = d;
 }
-unsafe extern "C" fn mips_return(mut val: u32) {
+#[inline(always)]
+unsafe fn mips_return(val: u32) {
     psxRegs.gpr[2] = val;
     psxRegs.pc = psxRegs.gpr[31];
 }
-unsafe extern "C" fn mips_return_void() {
+#[inline(always)]
+unsafe fn mips_return_void() {
     psxRegs.pc = psxRegs.gpr[31];
 }
-unsafe extern "C" fn use_cycles(mut cycle: u32) {
+#[inline(always)]
+unsafe fn use_cycles(cycle: u32) {
     registers().gte_busy_refresh(cycle.wrapping_mul(2));
     psxRegs.cycle = psxRegs.cycle.wrapping_add(cycle.wrapping_mul(2));
 }
-unsafe extern "C" fn mips_return_c(mut val: u32, mut cycle: u32) {
+#[inline(always)]
+unsafe fn mips_return_c(val: u32, cycle: u32) {
     use_cycles(cycle);
     mips_return(val);
 }
-unsafe extern "C" fn mips_return_void_c(mut cycle: u32) {
+#[inline(always)]
+unsafe fn mips_return_void_c(cycle: u32) {
     use_cycles(cycle);
     psxRegs.pc = psxRegs.gpr[31];
 }
-unsafe extern "C" fn returned_from_exception() -> i32 {
+#[inline(always)]
+unsafe fn returned_from_exception() -> i32 {
     (psxRegs.pc == psxRegs.gpr[26] || psxRegs.pc == 0x80000080) as i32
 }
 #[unsafe(no_mangle)]
@@ -1752,7 +1764,7 @@ unsafe extern "C" fn psxBios_printf_n() {
         );
     }
     if Config.PsxStdOut != 0 {
-        SysPrintf(c"%s".as_ptr(), &raw mut tmp as *mut c_char);
+        let _ = &raw mut tmp;
     }
 }
 unsafe extern "C" fn psxBios_printf() {
@@ -1800,11 +1812,7 @@ unsafe extern "C" fn psxBios_format() {
 }
 unsafe extern "C" fn psxBios_SystemErrorUnresolvedException() {
     if floodchk != 0x12340a40 {
-        SysPrintf(
-            c"psxBios_%s called from %08x\n".as_ptr(),
-            biosA0n[0x40],
-            psxRegs.gpr[31],
-        );
+        let _ = biosA0n[0x40];
         floodchk = 0x12340a40;
     }
     mips_return_void_c(1000);
@@ -1813,11 +1821,7 @@ unsafe extern "C" fn psxBios__exit() {
     if Config.PsxStdOut as i32 != 0 && Config.PsxStdIn as i32 != 0 {
         psxRegs.stop = 0xf0;
     } else if floodchk != 0x12340a3a {
-        SysPrintf(
-            c"psxBios_%s called from %08x\n".as_ptr(),
-            biosA0n[0x3a],
-            psxRegs.gpr[31],
-        );
+        let _ = biosA0n[0x3a];
         floodchk = 0x12340a3a;
     }
     mips_return_void_c(1000);
@@ -1966,7 +1970,7 @@ unsafe extern "C" fn psxBios_Exec() {
     if len != 0 {
         loop {
             storeRam32(ptr, 0);
-            len = len - 4;
+            len -= 4;
             ptr = ptr.wrapping_add(4);
             if len <= 0 {
                 break;
@@ -2264,7 +2268,7 @@ unsafe extern "C" fn psxBios_get_cd_status() {
 }
 unsafe extern "C" fn psxBios_GetSystemInfo() {
     let mut ret: u32 = 0;
-    SysPrintf(c"psxBios_%s %x\n".as_ptr(), biosA0n[0xb4], psxRegs.gpr[4]);
+    let _ = biosA0n[0xb4];
     match psxRegs.gpr[4] {
         0 | 1 => {
             ret = *(psxRegs.ptrs.psx_r as *mut u32)
@@ -2364,24 +2368,27 @@ unsafe extern "C" fn DeliverEvent(mut class: u32, mut spec: u32) -> u32 {
     let mut ret: u32 = loadRam32(A_TT_EvCB as u32).wrapping_add(evcb_len);
     let mut i: u32 = 0;
     let mut lim: u32 = evcb_len.wrapping_div(0x1c);
+    let mut cyc: u32 = 0;
     i = 0;
     ev = ev_first;
     while i < lim {
-        use_cycles(8);
+        cyc = cyc.wrapping_add(8);
         if (*ev).status == EvStACTIVE as u32 {
-            use_cycles(4);
+            cyc = cyc.wrapping_add(4);
             if (*ev).class == class {
-                use_cycles(4);
+                cyc = cyc.wrapping_add(4);
                 if (*ev).spec == spec {
-                    use_cycles(6);
+                    cyc = cyc.wrapping_add(6);
                     ret = (*ev).mode;
                     if ret == EvMdMARK as u32 {
                         (*ev).status = 0x4000;
                     } else {
-                        use_cycles(8);
+                        cyc = cyc.wrapping_add(8);
                         if ret == EvMdCALL as u32 {
                             ret = (*ev).fhandler;
                             if ret != 0 {
+                                use_cycles(cyc);
+                                cyc = 0;
                                 psxRegs.gpr[2] = ret;
                                 softCall(ret);
                                 ret = psxRegs.gpr[2];
@@ -2395,7 +2402,7 @@ unsafe extern "C" fn DeliverEvent(mut class: u32, mut spec: u32) -> u32 {
         ev = ev.offset(1);
     }
     floodchk = 0;
-    use_cycles(29);
+    use_cycles(cyc.wrapping_add(29));
     ret
 }
 unsafe extern "C" fn UnDeliverEvent(mut class: u32, mut spec: u32) -> u32 {
@@ -2455,7 +2462,7 @@ unsafe extern "C" fn OpenEvent(mut class: u32, mut spec: u32, mut mode: u32, mut
         (*ev).spec = spec;
         (*ev).mode = mode;
         (*ev).fhandler = func;
-        ret = ret | 0xf1000000;
+        ret |= 0xf1000000;
     }
     ret
 }
@@ -2728,19 +2735,18 @@ unsafe extern "C" fn psxBios_PAD_dr() {
     let mut ret: u32 = psxBios_PAD_dr_();
     mips_return(ret);
 }
+#[inline(always)]
 unsafe extern "C" fn psxBios_ReturnFromException() {
-    let mut tcbPtr: u32 = loadRam32(A_TT_PCB as u32);
-    let mut tcb: *const TCB = loadRam32ptr(tcbPtr) as *const TCB;
-    let mut sr: u32 = 0;
-    let mut i: i32 = 0;
-    i = 1;
-    while i < 32 {
-        psxRegs.gpr[i as usize] = (*tcb).reg[i as usize];
-        i += 1;
-    }
+    let tcbPtr: u32 = loadRam32(A_TT_PCB as u32);
+    let tcb: *const TCB = loadRam32ptr(tcbPtr) as *const TCB;
+    core::ptr::copy_nonoverlapping(
+        (*tcb).reg.as_ptr().add(1),
+        (&raw mut psxRegs.gpr).cast::<u32>().add(1),
+        31,
+    );
     psxRegs.gpr[32] = (*tcb).lo;
     psxRegs.gpr[33] = (*tcb).hi;
-    sr = (*tcb).sr;
+    let mut sr = (*tcb).sr;
     psxRegs.gpr[26] = (*tcb).epc;
     psxRegs.pc = psxRegs.gpr[26];
     sr = sr & !0xf_u32 | (sr & 0x3c) >> 2;
@@ -2903,7 +2909,7 @@ unsafe extern "C" fn psxBios_write() {
                 while psxRegs.gpr[6] > 0 {
                     let previous2 = ptr;
                     ptr = ptr.offset(1);
-                    SysPrintf(c"%c".as_ptr(), *previous2 as i32);
+                    let _ = *previous2;
                     psxRegs.gpr[6] = psxRegs.gpr[6].wrapping_sub(1);
                 }
             }
@@ -2932,20 +2938,17 @@ unsafe extern "C" fn psxBios_write_n() {
             }
             let previous19 = ptr;
             ptr = ptr.wrapping_add(1);
-            SysPrintf(
-                c"%c".as_ptr(),
-                psxMemRead8(&raw mut psxRegs, previous19) as c_char as i32,
-            );
+            let _ = psxMemRead8(&raw mut psxRegs, previous19);
         }
     }
 }
 unsafe extern "C" fn psxBios_putchar_n() {
-    SysPrintf(c"%c".as_ptr(), psxRegs.gpr[4] as c_char as i32);
+    let _ = psxRegs.gpr[4];
 }
 unsafe extern "C" fn psxBios_puts_n() {
     let mut p: *mut c_char = psxm(psxRegs.gpr[4]) as *mut c_char;
     if !p.is_null() {
-        SysPrintf(c"%s".as_ptr(), p);
+        let _ = p;
     }
 }
 unsafe extern "C" fn psxBios_puts() {
@@ -4144,12 +4147,7 @@ pub unsafe extern "C" fn psxBiosInit() {
             0x24,
         );
         verstr[0x24] = 0 as c_char;
-        SysPrintf(
-            c"BIOS: %08x, '%s', '%c'\n".as_ptr(),
-            *rom32.offset((0x100 / 4) as isize),
-            &raw mut verstr as *mut c_char,
-            *psxRegs.ptrs.psx_r.offset(0x7ff52) as i32,
-        );
+        let _ = (&raw mut verstr, *rom32.offset((0x100 / 4) as isize));
         return;
     }
     memset(psxRegs.ptrs.psx_m as *mut c_void, 0, 0x200000);
@@ -4443,7 +4441,8 @@ pub unsafe extern "C" fn psxBiosInit() {
     *ram32.offset((A_RCNT_VBL_ACK / 4 + 2) as isize) = 1;
     *ram32.offset((A_RCNT_VBL_ACK / 4 + 3) as isize) = 1;
     *ram32.offset((A_RND_SEED / 4) as isize) = 0x24040001;
-    SysPrintf(c"HLE BIOS initialized.\n".as_ptr());
+    #[cfg(target_os = "none")]
+    log::info!("ps1: HLE BIOS initialized.");
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn psxBiosShutdown() {}
@@ -4659,18 +4658,76 @@ pub unsafe extern "C" fn psxBiosException() {
     let mut tcbPtr: u32 = loadRam32(A_TT_PCB as u32);
     let mut chains: *mut u32 = loadRam32ptr(A_TT_ExCB as u32) as *mut u32;
     let mut tcb: *mut TCB = loadRam32ptr(tcbPtr) as *mut TCB;
-    let mut ptr: u32 = 0;
-    let mut chain: *mut u32 = core::ptr::null_mut::<u32>();
-    let mut c: i32 = 0;
-    let mut lim: i32 = 0;
-    let mut i: i32 = 0;
-    i = 4;
-    while i < 31 {
-        if i != 26 {
-            (*tcb).reg[i as usize] = psxRegs.gpr[i as usize];
+    // Fast path for EnterCriticalSection (a0=1) / ExitCriticalSection (a0=2)
+    // when chain 0 holds only the built-in HLE handlers and no CD/DMA IRQ is active.
+    let cause = psxRegs.cp0.r[13];
+    let a0 = psxRegs.gpr[4];
+    if ((cause & 0x3c) >> 2) == 8 && (a0 == 1 || a0 == 2) {
+        let irq_cd_dma = *(psxRegs.ptrs.psx_h.offset((0x1074 & 0xffff) as isize) as *mut u32)
+            & *(psxRegs.ptrs.psx_h.offset((0x1070 & 0xffff) as isize) as *mut u32)
+            & 0x0c;
+        if irq_cd_dma == 0 {
+            let mut p = *chains;
+            let mut nodes = 0u32;
+            let mut hit_syscall = false;
+            while p != 0 && nodes < 8 {
+                let ch = castRam32ptr(p) as *mut u32;
+                let h2 = *ch.offset(2);
+                nodes += 1;
+                if h2 != 0 {
+                    let hp = psxm(h2);
+                    if hp.is_null() {
+                        break;
+                    }
+                    let w = *(hp as *const u32);
+                    if (w >> 26) != 0x3b {
+                        break;
+                    }
+                    let op = w & 0x03ff_ffff;
+                    if op == hle_op::hleop_exc0_2_2.0 {
+                        hit_syscall = true;
+                        break;
+                    }
+                    if op != hle_op::hleop_exc0_0_2.0 && op != hle_op::hleop_exc0_1_2.0 {
+                        break;
+                    }
+                }
+                p = *ch;
+            }
+            if hit_syscall {
+                let epc = (*tcb).epc.wrapping_add(4);
+                (*tcb).epc = epc;
+                let mut sr = psxRegs.cp0.r[12];
+                psxRegs.gpr[1] = (*tcb).reg[1];
+                psxRegs.gpr[3] = (*tcb).reg[3];
+                psxRegs.gpr[31] = (*tcb).reg[31];
+                if a0 == 1 {
+                    psxRegs.gpr[2] = u32::from((sr & 0x404) == 0x404);
+                    sr &= !0x404_u32;
+                } else {
+                    psxRegs.gpr[2] = (*tcb).reg[2];
+                    sr |= 0x404;
+                }
+                psxRegs.gpr[26] = epc;
+                psxRegs.pc = epc;
+                sr = (sr & !0xf_u32) | ((sr & 0x3c) >> 2);
+                MTC0(&raw mut psxRegs, 12, sr);
+                use_cycles(46 + 14 * nodes + 20 * nodes.saturating_sub(1) + 30 + 53);
+                psxBranchTest(&raw mut psxRegs);
+                return;
+            }
         }
-        i += 1;
     }
+    core::ptr::copy_nonoverlapping(
+        (&raw const psxRegs.gpr).cast::<u32>().add(4),
+        (*tcb).reg.as_mut_ptr().add(4),
+        22,
+    );
+    core::ptr::copy_nonoverlapping(
+        (&raw const psxRegs.gpr).cast::<u32>().add(27),
+        (*tcb).reg.as_mut_ptr().add(27),
+        4,
+    );
     (*tcb).lo = psxRegs.gpr[32];
     (*tcb).hi = psxRegs.gpr[33];
     (*tcb).sr = psxRegs.cp0.r[12];
@@ -4679,22 +4736,27 @@ pub unsafe extern "C" fn psxBiosException() {
     psxRegs.gpr[29] = psxRegs.gpr[30];
     psxRegs.gpr[28] = A_EXC_GP as u32;
     use_cycles(46);
-    lim = 0;
-    c = lim;
+    let mut ptr: u32;
+    let mut chain: *mut u32;
+    let mut lim: i32 = 0;
+    let mut c: i32 = 0;
     while c < 4 {
-        if *chains.offset((c * 2) as isize) != 0 {
-            ptr = *chains.offset((c * 2) as isize);
+        let head = *chains.offset((c * 2) as isize);
+        if head != 0 {
+            ptr = head;
             while ptr != 0 && lim < 100 {
                 chain = castRam32ptr(ptr) as *mut u32;
                 use_cycles(14);
                 lim += 1;
-                if *chain.offset(2) != 0 {
-                    softCallInException(*chain.offset(2));
+                let h2 = *chain.offset(2);
+                if h2 != 0 {
+                    softCallInException(h2);
                     if returned_from_exception() != 0 {
                         return;
                     }
-                    if !(psxRegs.gpr[2] == 0 || *chain.offset(1) == 0) {
-                        softCallInException(*chain.offset(1));
+                    let h1 = *chain.offset(1);
+                    if !(psxRegs.gpr[2] == 0 || h1 == 0) {
+                        softCallInException(h1);
                         if returned_from_exception() != 0 {
                             return;
                         }
@@ -4909,10 +4971,7 @@ pub unsafe extern "C" fn psxBiosCheckExe(mut t_addr: u32, mut t_size: u32, mut l
             && *r32.offset(i.wrapping_add(j) as isize) >> 16 == 0x3c04
         {
             if loading_state == 0 {
-                SysPrintf(
-                    c"HLE vsync @%08x\n".as_ptr(),
-                    start.wrapping_add(i.wrapping_mul(4)),
-                );
+                let _ = start.wrapping_add(i.wrapping_mul(4));
             }
             psxRegs.bios_branch_check = (t_addr & 0xa01ffffc).wrapping_add(i.wrapping_mul(4));
         }

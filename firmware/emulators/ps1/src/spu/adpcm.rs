@@ -127,22 +127,19 @@ pub fn decode_block_data(dest: &mut [i16; 28], src: &[u8; 14], predict_nr: usize
     let f1 = ADPCM_FILTER[predict_nr & 15][1];
     let mut s1 = i32::from(dest[27]);
     let mut s2 = i32::from(dest[26]);
-    let mut n = 0usize;
 
-    for &d in src {
+    for (pair, &d) in dest.as_chunks_mut::<2>().0.iter_mut().zip(src) {
         let s_lo = i32::from(((u16::from(d) & 0x0f) << 12) as i16);
         let fa = ssat16((s_lo >> shift_factor) + ((s1 * f0) >> 6) + ((s2 * f1) >> 6));
         s2 = s1;
         s1 = fa;
-        dest[n] = fa as i16;
-        n += 1;
+        pair[0] = fa as i16;
 
         let s_hi = i32::from(((u16::from(d) & 0xf0) << 8) as i16);
         let fa = ssat16((s_hi >> shift_factor) + ((s1 * f0) >> 6) + ((s2 * f1) >> 6));
         s2 = s1;
         s1 = fa;
-        dest[n] = fa as i16;
-        n += 1;
+        pair[1] = fa as i16;
     }
 }
 
@@ -156,11 +153,11 @@ pub fn fmod_change_frequency(pitch: i32, ns: usize, fmod_buf: &mut [i32]) -> i32
 
 #[inline(always)]
 fn interp_gauss(buf: &[i16; 32], sbpos: usize, spos: i32) -> i32 {
-    let vl = ((spos >> 6) & !3) as usize;
-    let vr = i32::from(GAUSS[vl]) * i32::from(buf[sbpos - 4])
-        + i32::from(GAUSS[vl + 1]) * i32::from(buf[sbpos - 3])
-        + i32::from(GAUSS[vl + 2]) * i32::from(buf[sbpos - 2])
-        + i32::from(GAUSS[vl + 3]) * i32::from(buf[sbpos - 1]);
+    let vl = ((spos >> 6) & 0x3fc) as usize;
+    let vr = i32::from(GAUSS[vl]) * i32::from(buf[sbpos.wrapping_sub(4) & 31])
+        + i32::from(GAUSS[vl + 1]) * i32::from(buf[sbpos.wrapping_sub(3) & 31])
+        + i32::from(GAUSS[vl + 2]) * i32::from(buf[sbpos.wrapping_sub(2) & 31])
+        + i32::from(GAUSS[vl + 3]) * i32::from(buf[sbpos.wrapping_sub(1) & 31]);
     vr >> 15
 }
 
@@ -193,10 +190,11 @@ pub fn do_samples_nointerp<F: FnMut(&mut SampleBuf) -> bool>(
     let mut sbpos = (*sbpos_p + 4) as usize;
     let mut spos = *spos_p;
     let mut ret = ns_to;
-    let mut fa = i32::from(sb.buf[sbpos]);
+    let mut fa = i32::from(unsafe { *sb.buf.as_ptr().add(sbpos & 31) });
+    let dst_ptr = dst.as_mut_ptr();
 
-    for (ns, slot) in dst[..ns_to].iter_mut().enumerate() {
-        *slot = fa;
+    for ns in 0..ns_to {
+        unsafe { *dst_ptr.add(ns) = fa };
         spos += sinc;
         if spos < 0x10000 {
             continue;
@@ -209,7 +207,7 @@ pub fn do_samples_nointerp<F: FnMut(&mut SampleBuf) -> bool>(
                 ret = ns;
             }
         }
-        fa = i32::from(sb.buf[sbpos]);
+        fa = i32::from(unsafe { *sb.buf.as_ptr().add(sbpos & 31) });
     }
     *spos_p = spos;
     *sbpos_p = (sbpos - 4) as i32;

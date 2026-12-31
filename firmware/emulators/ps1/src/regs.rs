@@ -252,23 +252,17 @@ mod tests {
     use super::*;
     use core::mem::{offset_of, size_of};
 
-    unsafe extern "C" {
-        fn kameno_regs_layout(out: *mut usize);
-    }
-
     #[test]
-    fn psx_registers_layout_matches_c() {
-        let mut c = [0usize; 10];
-        unsafe { kameno_regs_layout(c.as_mut_ptr()) };
-        assert_eq!(size_of::<PsxRegisters>(), c[0], "sizeof(psxRegisters)");
-        assert_eq!(offset_of!(PsxRegisters, cp0), c[1], "offsetof CP0");
-        assert_eq!(offset_of!(PsxRegisters, cp2), c[2], "offsetof CP2");
-        assert_eq!(offset_of!(PsxRegisters, pc), c[3], "offsetof pc");
-        assert_eq!(offset_of!(PsxRegisters, cycle), c[4], "offsetof cycle");
-        assert_eq!(offset_of!(PsxRegisters, interrupt), c[5], "offsetof interrupt");
-        assert_eq!(offset_of!(PsxRegisters, event_cycles), c[6], "offsetof event_cycles");
-        assert_eq!(offset_of!(PsxRegisters, next_interupt), c[7], "offsetof next_interupt");
-        assert_eq!(offset_of!(PsxRegisters, gpu_idle_after), c[8], "offsetof gpuIdleAfter");
-        assert_eq!(offset_of!(PsxRegisters, ptrs), c[9], "offsetof ptrs");
+    fn psx_registers_layout_invariants() {
+        // Offsets assumed by `jit_stack.S` and the RV32 recompiler.
+        assert_eq!(offset_of!(PsxRegisters, cp0), 136);
+        assert_eq!(offset_of!(PsxRegisters, cp2), 264);
+        assert_eq!(offset_of!(PsxRegisters, pc), 520);
+        assert_eq!(offset_of!(PsxRegisters, cycle), 528);
+        assert_eq!(offset_of!(PsxRegisters, interrupt), 532);
+        assert_eq!(offset_of!(PsxRegisters, event_cycles), 696);
+        assert_eq!(offset_of!(PsxRegisters, next_interupt), 784);
+        assert_eq!(offset_of!(PsxRegisters, gpu_idle_after), 836);
+        assert!(size_of::<PsxRegisters>() > offset_of!(PsxRegisters, ptrs));
     }
 }

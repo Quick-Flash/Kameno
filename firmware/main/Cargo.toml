@@ -23,6 +23,7 @@ gba-probe = ["kameno-app/gba-probe"]
 # Boot into PS1 emulation (GPL, needs clang): the disc image of
 # KAMENO_PS1_DISC is part of the firmware.
 ps1 = ["kameno-app/ps1"]
+ps1-profile = ["kameno-app/ps1-profile"]
 bench = ["kameno-app/bench"]
 gba-render-profile = ["kameno-app/gba-render-profile"]
 pc-profile = ["kameno-app/pc-profile"]

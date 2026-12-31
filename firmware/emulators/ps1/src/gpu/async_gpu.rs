@@ -763,15 +763,31 @@ mod imp {
         let mut dirty = false;
 
         let mut space = calc_space_for_add(agpu, pos_added);
+        let mut unpub: u32 = 0;
+        let mut unpub_rendered = false;
         while (addr & 0x800000) == 0 {
             let list = unsafe { rambase.add(((addr & 0x1fffff) / 4) as usize) };
             let hdr = unsafe { list.read() };
             let len = (hdr >> 24) as i32;
+            if len == 0 {
+                addr = hdr & 0xffffff;
+                cyc_sum += 10;
+                if addr == ld_addr {
+                    ret = 1;
+                    break;
+                }
+                if count == ld_count {
+                    ld_addr = addr;
+                    ld_count *= 2;
+                }
+                count += 1;
+                continue;
+            }
             let mut start = 0;
             let mut words = 0;
             let mut fast_done = false;
 
-            if len != 0 {
+            {
                 let c0 = unsafe { list.add(1).read() };
                 let cmd = (c0 >> 24) as usize;
                 let mut k = i32::from(NODE_CYCLES[cmd]);
@@ -789,7 +805,9 @@ mod imp {
                     }
                     let dst = unsafe { agpu.cmd_buffer.as_mut_ptr().add(ring_pos) };
                     let c = unsafe { list.add(1) };
-                    unsafe { core::ptr::copy_nonoverlapping(c, dst, len as usize) };
+                    for i in 0..(len as usize) {
+                        unsafe { dst.add(i).write(c.add(i).read()) };
+                    }
                     if k == 2 {
                         let slist = c.cast::<i16>();
                         let i = if (c0 & (4 << 24)) != 0 { 6 } else { 4 };
@@ -808,8 +826,14 @@ mod imp {
                     pos_added = pos_added.wrapping_add(len as u32);
                     space -= len;
                     dirty = true;
-                    agpu.pos_added.store(pos_added, Ordering::Release);
-                    unsafe { run_thread(agpu) };
+                    unpub += 1;
+                    unpub_rendered = true;
+                    if unpub >= 48 || space < 64 {
+                        agpu.pos_added.store(pos_added, Ordering::Release);
+                        unsafe { run_thread(agpu) };
+                        unpub = 0;
+                        unpub_rendered = false;
+                    }
                     addr = hdr & 0xffffff;
                     cyc_sum += 10 + 5 + len;
                     fast_done = true;
@@ -863,9 +887,15 @@ mod imp {
                     pos_added = pos_added.wrapping_add(words as u32);
                     space -= words;
                     dirty |= rendered != 0;
-                    agpu.pos_added.store(pos_added, Ordering::Release);
-                    if rendered != 0 {
-                        unsafe { run_thread(agpu) };
+                    unpub += 1;
+                    unpub_rendered |= rendered != 0;
+                    if unpub >= 48 || space < 64 {
+                        agpu.pos_added.store(pos_added, Ordering::Release);
+                        if unpub_rendered {
+                            unsafe { run_thread(agpu) };
+                        }
+                        unpub = 0;
+                        unpub_rendered = false;
                     }
                 }
             }
@@ -879,6 +909,13 @@ mod imp {
                 ld_count *= 2;
             }
             count += 1;
+        }
+
+        if unpub != 0 {
+            agpu.pos_added.store(pos_added, Ordering::Release);
+            if unpub_rendered {
+                unsafe { run_thread(agpu) };
+            }
         }
 
         *addr_p = addr;
@@ -1241,42 +1278,30 @@ mod imp {
                         renderer_dirty = false;
                     }
                     FAKECMD_FLIP => {
-                        if agpu
-                            .flips_added
-                            .load(Ordering::Acquire)
-                            .wrapping_sub(agpu.flips_done.load(Ordering::Relaxed))
-                            > 1
-                        {
-                            unsafe { renderer_flush_queues() };
-                            renderer_dirty = false;
-                            done += (core::mem::size_of::<CmdFlip>() / 4) as i32;
-                            flipped = 1;
-                        } else {
-                            let n = unsafe { do_flip(list, &mut pending) };
-                            renderer_dirty = false;
-                            if !pending.ops.is_null() {
-                                if done != 0 {
-                                    unsafe {
-                                        slock_lock(agpu.lock);
-                                        publish(agpu, done as u32, 0);
-                                        slock_unlock(agpu.lock);
-                                    }
-                                }
-                                let start_pos =
-                                    agpu.pos_used.load(Ordering::Relaxed).wrapping_add(n as u32);
-                                let end = unsafe {
-                                    draw_pending(agpu, start_pos, &pending, &mut renderer_dirty)
-                                };
+                        let n = unsafe { do_flip(list, &mut pending) };
+                        renderer_dirty = false;
+                        if !pending.ops.is_null() {
+                            if done != 0 {
                                 unsafe {
                                     slock_lock(agpu.lock);
-                                    let cur_used = agpu.pos_used.load(Ordering::Relaxed);
-                                    publish(agpu, end.wrapping_sub(cur_used), 1);
+                                    publish(agpu, done as u32, 0);
+                                    slock_unlock(agpu.lock);
                                 }
-                                continue;
                             }
-                            done += n;
-                            flipped = 1;
+                            let start_pos =
+                                agpu.pos_used.load(Ordering::Relaxed).wrapping_add(n as u32);
+                            let end = unsafe {
+                                draw_pending(agpu, start_pos, &pending, &mut renderer_dirty)
+                            };
+                            unsafe {
+                                slock_lock(agpu.lock);
+                                let cur_used = agpu.pos_used.load(Ordering::Relaxed);
+                                publish(agpu, end.wrapping_sub(cur_used), 1);
+                            }
+                            continue;
                         }
+                        done += n;
+                        flipped = 1;
                     }
                     _ => {
                         if done == 0 {
@@ -1448,7 +1473,12 @@ mod imp {
             return 0;
         }
         let agpu = unsafe { &*gpu.async_ctx };
-        if agpu.flips_added.load(Ordering::Relaxed) != agpu.flips_done.load(Ordering::Acquire) {
+        if agpu
+            .flips_added
+            .load(Ordering::Relaxed)
+            .wrapping_sub(agpu.flips_done.load(Ordering::Acquire))
+            >= 2
+        {
             return 1;
         }
         if agpu.idle.load(Ordering::Acquire) == 0
@@ -1456,7 +1486,7 @@ mod imp {
                 .pos_added
                 .load(Ordering::Relaxed)
                 .wrapping_sub(agpu.pos_used.load(Ordering::Acquire))
-                > (AGPU_BUF_LEN as u32 / 4)
+                > (AGPU_BUF_LEN as u32 * 3 / 4)
         {
             return 1;
         }

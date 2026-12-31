@@ -13,3 +13,4 @@ profile = []
 
 [dependencies]
 log = { workspace = true }
+kameno-pie = { path = "../../hardware/pie" }
