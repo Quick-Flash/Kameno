@@ -20,6 +20,7 @@ mod scores;
 mod settings;
 mod sleep;
 mod status;
+mod sticks;
 mod video;
 mod wifi;
 
@@ -283,6 +284,7 @@ async fn render_body(mut display: Display, spawner: Spawner) {
         let on = match mode {
             Mode::Game | Mode::Sleep => nav::On::Other,
             Mode::Settings if settings.takes_pad() => nav::On::Other,
+            Mode::Options if options.takes_pad() => nav::On::Other,
             Mode::Photo if photos.controls_up() => nav::On::PhotoControls,
             Mode::Video if video.controls_up() => nav::On::PhotoControls,
             Mode::Photo | Mode::Video => nav::On::Photo,

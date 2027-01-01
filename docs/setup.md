@@ -53,7 +53,7 @@ Controller shows each control of the one used last lit while held, and changes w
 on; the frame remembers this per controller model (the last six). The D-pad
 and left stick always steer.
 
-Sticks, on the same screen, shows where the sticks are (ring) and what games
+Sticks, on the same screen and in the menu of a PS1 game, shows where the sticks are (ring) and what games
 get (dot). "Ignore the middle" is the dead zone. "Start at" skips the one games
 have themselves: raise it until a light push does something. Both count in PS1
 games, the only ones with sticks. Some of those, such as Driver, stop listening

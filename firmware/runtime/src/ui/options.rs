@@ -11,6 +11,7 @@ use frame_ui::screens::options::{self, Model, Target};
 use frame_ui::touch::Event;
 use log::warn;
 use platform::board::Display;
+use platform::gamepad::{Port, port};
 
 use super::{Input, Mode};
 use crate::board_settings::{update_and_queue_game_settings, update_and_queue_global_settings, update_and_queue_hardware_settings};
@@ -26,10 +27,30 @@ pub struct Screen {
     seen: usize,
     /// The link cable's state last drawn.
     link: Option<options::Link>,
+    /// The controller last drawn.
+    port: Option<Port>,
+    /// Tuning its sticks.
+    sticks: Option<super::sticks::Screen>,
 }
 
 impl Screen {
+    /// The sticks are being tuned: they do nothing else.
+    pub fn takes_pad(&self) -> bool {
+        self.sticks.is_some()
+    }
+
     pub async fn touch(&mut self, input: &Input, dirty: &mut bool) -> Option<Mode> {
+        if let Some(sticks) = &mut self.sticks {
+            let stay = match port() {
+                Port::Pad(pad, _) => sticks.update(input, pad, dirty).await,
+                _ => false,
+            };
+            if !stay {
+                self.sticks = None;
+                *dirty = true;
+            }
+            return None;
+        }
         let (x, y) = input.at();
         match input.event {
             Event::Down => {
@@ -49,6 +70,10 @@ impl Screen {
             Event::Tap | Event::DragEnd => {
                 let (target, value) = (self.press.take()?, self.preview.take());
                 *dirty = true;
+                if target == Target::Sticks {
+                    self.sticks = Some(super::sticks::Screen::default());
+                    return None;
+                }
                 return apply(target, value).await;
             }
         }
@@ -58,11 +83,18 @@ impl Screen {
     pub async fn frame(&mut self, display: &mut Display, dirty: &mut bool) {
         let updates = crate::settings::storage::CACHE_UPDATE_COUNT.load(Acquire);
         let link = link();
-        if !core::mem::take(dirty) && updates == self.seen && link == self.link {
+        let port = port();
+        // Its sticks never rest quite still: they matter only while tuned.
+        let pad = |p: Port| matches!(p, Port::Pad(..));
+        let moved = self.port.replace(port).is_none_or(|before| if self.sticks.is_some() { before != port } else { pad(before) != pad(port) });
+        if !core::mem::take(dirty) && updates == self.seen && link == self.link && !moved {
             return super::tick().await;
         }
         self.seen = updates;
         self.link = link;
+        if let (Some(sticks), Port::Pad(pad, state)) = (&self.sticks, port) {
+            return sticks.frame(display, pad, state.axes).await;
+        }
         let file = crate::games::running_file();
         let mut buf = [0u8; 64];
         let game = file.as_ref().map_or("Game", |f| library::title(f.as_str().as_bytes(), &mut buf));
@@ -81,6 +113,7 @@ impl Screen {
             palette: (system == Some(GameSystem::GameBoy) && crate::games::gameboy::takes_palette()).then_some(cache.game_settings.gb_palette),
             gba_fit: (system == Some(GameSystem::Gba)).then_some(cache.hardware_settings.gba_fit == 1),
             link: link(),
+            sticks: system == Some(GameSystem::Ps1) && matches!(port(), Port::Pad(..)),
             pressed: self.press,
         })
     }
@@ -106,7 +139,7 @@ async fn apply(target: Target, value: Option<u8>) -> Option<Mode> {
             crate::games::link::set_wanted(on);
             return None;
         }
-        (Target::Brightness | Target::Volume, None) => return None,
+        (Target::Brightness | Target::Volume, None) | (Target::Sticks, _) => return None,
     };
     if result.is_err() {
         warn!("options: write rejected");

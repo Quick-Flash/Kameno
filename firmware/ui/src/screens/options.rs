@@ -33,6 +33,8 @@ pub struct Model<'a> {
     pub gba_fit: Option<bool>,
     /// The link cable to another frame, for games that have one.
     pub link: Option<Link>,
+    /// A game with sticks, and a controller to tune.
+    pub sticks: bool,
     /// The control under the finger.
     pub pressed: Option<Target>,
 }
@@ -58,6 +60,7 @@ pub enum Target {
     Palette(u8),
     GbaFit(bool),
     Link(bool),
+    Sticks,
 }
 
 const ROW_H: i32 = 88;
@@ -93,6 +96,7 @@ fn palette(i: usize) -> Rect {
 fn targets(m: &Model<'_>) -> impl Iterator<Item = (Target, Rect)> + use<> {
     let (palettes, fit) = (m.palette.is_some(), m.gba_fit.is_some());
     let link = m.link.map(|_| choice(link_row(m)));
+    let sticks = m.sticks.then_some((Target::Sticks, CHOICE));
     [
         (Target::Back, widgets::BACK),
         (Target::Resume, RESUME),
@@ -104,13 +108,14 @@ fn targets(m: &Model<'_>) -> impl Iterator<Item = (Target, Rect)> + use<> {
     .into_iter()
     .chain((0..PALETTES.len()).filter(move |_| palettes).map(|i| (Target::Palette(i as u8), palette(i))))
     .chain([false, true].into_iter().filter(move |_| fit).map(|on| (Target::GbaFit(on), widgets::segment(CHOICE, 2, i32::from(on)))))
+    .chain(sticks)
     .chain(link.into_iter().flat_map(|r| [false, true].map(|on| (Target::Link(on), widgets::segment(r, 2, i32::from(on))))))
 }
 
 pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     widgets::top_bar(c, "", "The game waits", m.pressed == Some(Target::Back));
     c.text_fit(&TITLE, 116, 62, 868, theme::TEXT, m.game);
-    let rows = link_row(m) + i32::from(m.link.is_some());
+    let rows = link_row(m) + i32::from(m.link.is_some() || m.sticks);
     widgets::card(c, Rect::new(row(0).x, row(0).y, row(0).w, rows * ROW_H));
     for i in 1..rows {
         c.fill_rect(Rect::new(row(i).x + 24, row(i).y, row(i).w - 48, 1), theme::LINE);
@@ -140,6 +145,10 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
     if let Some(fit) = m.gba_fit {
         widgets::setting_label(c, row(2), "Picture", "Under the controls, or between");
         widgets::segments(c, CHOICE, &["Large", "Fit"], usize::from(fit));
+    }
+    if m.sticks {
+        widgets::setting_label(c, row(2), "Sticks", "When a light push does nothing");
+        widgets::button(c, CHOICE, "Tune", Kind::Normal, m.pressed == Some(Target::Sticks));
     }
     if let Some(link) = m.link {
         let i = link_row(m);
@@ -191,7 +200,7 @@ pub fn slid(t: Target, x: i32) -> Option<u8> {
 mod tests {
     use super::*;
 
-    const PLAIN: Model<'static> = Model { game: "The Legend of Zelda", brightness: 70, volume: 25, palette: None, gba_fit: None, link: None, pressed: None };
+    const PLAIN: Model<'static> = Model { game: "The Legend of Zelda", brightness: 70, volume: 25, palette: None, gba_fit: None, link: None, sticks: false, pressed: None };
 
     #[test]
     fn snapshot() {
@@ -205,6 +214,7 @@ mod tests {
         save("options", &PLAIN);
         save("options-gb", &Model { palette: Some(0), link: Some(Link::Looking), ..PLAIN });
         save("options-gbc", &Model { link: Some(Link::Linked), ..PLAIN });
+        save("options-ps1", &Model { sticks: true, ..PLAIN });
         save("options-gba", &Model { gba_fit: Some(false), volume: 0, ..PLAIN });
     }
 
@@ -220,6 +230,8 @@ mod tests {
             let (x, y) = widgets::segment(choice(i), 2, 1).center();
             assert_eq!(target(&m, x, y), Some(Target::Link(true)));
         }
+        let (x, y) = CHOICE.center();
+        assert_eq!(target(&Model { sticks: true, ..PLAIN }, x, y), Some(Target::Sticks));
         let r = slider(0);
         assert_eq!(target(&PLAIN, r.x - 10, r.y + 5), Some(Target::Brightness));
         assert_eq!(slid(Target::Brightness, 0), Some(5), "never dark");

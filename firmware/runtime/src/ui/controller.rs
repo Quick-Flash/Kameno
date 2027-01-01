@@ -5,7 +5,6 @@
 //! Setting up the game controller (from the settings).
 
 use frame_ui::screens::controller::{self, Model, Target};
-use frame_ui::screens::sticks;
 use frame_ui::touch::Event;
 use hid_gamepad::map::{self, ButtonMap, Pad};
 use hid_gamepad::{Directions, GamepadState};
@@ -23,8 +22,8 @@ pub struct Screen {
     port: Port,
     /// Since when B is held, which goes back.
     back_ms: Option<u32>,
-    /// Tuning the sticks, and what the finger is on.
-    sticks: Option<Option<sticks::Target>>,
+    /// Tuning the sticks.
+    sticks: Option<super::sticks::Screen>,
 }
 
 /// How long that takes: a press only shows which button it is.
@@ -44,8 +43,10 @@ impl Screen {
             self.sticks = None;
             return self.touch(input, None, dirty).await;
         };
-        if self.sticks.is_some() {
-            self.tune(input, pad, dirty).await;
+        if let Some(sticks) = &mut self.sticks {
+            if !sticks.update(input, pad, dirty).await {
+                self.sticks = None;
+            }
             return true;
         }
         if let (Some((control, _)), Port::Pad(old, was)) = (self.choosing, before)
@@ -66,38 +67,6 @@ impl Screen {
             return false;
         }
         self.touch(input, Some(pad), dirty).await
-    }
-
-    /// Touches while tuning the sticks; a slider is saved when the finger lifts.
-    async fn tune(&mut self, input: &Input, pad: Pad, dirty: &mut bool) {
-        use crate::games::controller::{save_sticks, set_sticks, sticks};
-        let Some(pressed) = &mut self.sticks else { return };
-        let (x, y) = input.at();
-        if input.event == Event::Down {
-            *pressed = sticks::target(x, y);
-            *dirty = true;
-        }
-        let Some(target) = *pressed else { return };
-        let before = sticks(pad);
-        if input.held() {
-            let now = sticks::slide(target, x, before);
-            if now != before {
-                set_sticks(pad, now);
-                *dirty = true;
-            }
-            return;
-        }
-        *pressed = None;
-        *dirty = true;
-        match target {
-            sticks::Target::Back => {
-                self.sticks = None;
-                return;
-            }
-            sticks::Target::On => set_sticks(pad, hid_gamepad::map::Sticks { on: !before.on, ..before }),
-            _ => {}
-        }
-        save_sticks().await;
     }
 
     /// Go on to the next control, if setting up all of them.
@@ -131,7 +100,7 @@ impl Screen {
             }
             Some(Target::Sticks) => {
                 (self.pressed, self.choosing, self.back_ms) = (None, None, None);
-                self.sticks = Some(None);
+                self.sticks = Some(super::sticks::Screen::default());
             }
             None => {}
         }
@@ -139,15 +108,8 @@ impl Screen {
     }
 
     pub async fn frame(&self, display: &mut Display) {
-        if let (Some(pressed), Port::Pad(pad, state)) = (self.sticks, self.port) {
-            let model = sticks::Model {
-                sticks: crate::games::controller::sticks(pad),
-                axes: state.axes,
-                back_pressed: pressed == Some(sticks::Target::Back),
-            };
-            sticks::draw(&mut super::canvas(&mut display.back_buffer()), &model);
-            super::present(display).await;
-            return;
+        if let (Some(sticks), Port::Pad(pad, state)) = (&self.sticks, self.port) {
+            return sticks.frame(display, pad, state.axes).await;
         }
         let mut status = Summary::new();
         let mut held = 0;
