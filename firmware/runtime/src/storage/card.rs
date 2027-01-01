@@ -170,6 +170,14 @@ async fn card_task_body() {
     set_summary(format_args!("SD: {} MiB, raw {} KiB/s, FAT mounted, {} root entries", mb, kib_s, entries));
     #[cfg(not(feature = "gba-probe"))]
     crate::games::start_boot_rom(fs).await;
+    // From here on this task serves every file, a playing PS1 game's disc
+    // among them. That game holds core 0 for most of each frame, and a read
+    // waits for this task several times: it must be able to run on either core,
+    // and be next in turn.
+    // SAFETY: the file system is this task's alone, and the card's interrupt
+    // wakes it from any core.
+    unsafe { embassy_executor::raw::release_boot_pin().await };
+    embassy_executor::raw::make_urgent().await;
     crate::media::photo::run(fs).await;
 }
 

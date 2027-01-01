@@ -200,6 +200,8 @@ impl Machine {
         clear_statics();
         host::reset();
         let fail = || {
+            #[cfg(target_os = "none")]
+            rv32rec::ahead::release();
             EXISTS.store(false, Ordering::Release);
             StartError::NoMemory
         };
@@ -207,6 +209,8 @@ impl Machine {
             return Err(fail());
         }
         DONE.store(BUSY, Ordering::Relaxed);
+        #[cfg(target_os = "none")]
+        rv32rec::ahead::allocate();
         Ok(Self {
             #[cfg(target_os = "none")]
             _stack: coroutine::Stack::new(core_entry).ok_or_else(fail)?,
@@ -250,6 +254,37 @@ impl Machine {
         }
     }
 
+    /// Spends up to `idle` cycles on code that the game will run soon, so that it does not wait for it
+    /// then; or up to `least` if there is any.
+    pub fn prepare(&mut self, idle: u32, least: u32) {
+        // SAFETY: the console is not running.
+        #[cfg(target_os = "none")]
+        unsafe {
+            rv32rec::ahead::translate_ahead(idle, least);
+        }
+        #[cfg(not(target_os = "none"))]
+        let _ = (idle, least);
+    }
+
+    /// The list of code that [`Self::prepare`] goes by. The console adds to it: see
+    /// [`Self::take_code_learned`]. The host keeps it from one play of a game to the next.
+    #[cfg(target_os = "none")]
+    pub fn code_list(&mut self) -> &mut [u8] {
+        rv32rec::ahead::list()
+    }
+
+    /// The host filled the code list, or has none. Call it before the first step.
+    #[cfg(target_os = "none")]
+    pub fn code_listed(&mut self, filled: bool) {
+        rv32rec::ahead::listed(filled);
+    }
+
+    /// Whether the code list changed since the last call.
+    #[cfg(target_os = "none")]
+    pub fn take_code_learned(&mut self) -> bool {
+        rv32rec::ahead::take_learned()
+    }
+
     /// The sticks of the pad (left x, y, right x, y; 128 centred, y down), or
     /// `None` for a pad without them.
     pub fn set_sticks(&mut self, sticks: Option<[u8; 4]>) {
@@ -266,6 +301,18 @@ impl Machine {
 
     pub fn ahead_done(&mut self, read: bool) {
         disc::ahead_done(read);
+    }
+
+    /// Give up the disc's cache (3.6 MB) while the console is not run, after
+    /// any read ahead is over. [`Self::restore_memory`] before the next step.
+    pub fn free_memory(&mut self) {
+        disc::drop_cache();
+    }
+
+    /// False while there is not enough memory yet.
+    #[must_use]
+    pub fn restore_memory(&mut self) -> bool {
+        disc::fill_cache()
     }
 
     /// The last [`Step::Read`] could not be done: the console sees a disc error.
@@ -317,7 +364,10 @@ impl Drop for Machine {
         }
         disc::eject();
         #[cfg(target_os = "none")]
-        jit::release();
+        {
+            jit::release();
+            rv32rec::ahead::release();
+        }
         host::reset();
         EXISTS.store(false, Ordering::Release);
     }

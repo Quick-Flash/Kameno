@@ -141,6 +141,7 @@ pub async fn wait_for_game(audio: &mut crate::chime::EmulatorAudio) -> bool {
     }
     // The game waits off screen: the slideshow may have its pictures back
     // (the game's own memory stays put), and music may play.
+    log::info!("games: waiting off screen, {} KiB PSRAM free", platform::heap_stats().psram_free / 1024);
     crate::media::photo::resume();
     while !ending() {
         if GAME_VISIBLE.load(Ordering::Acquire) {
@@ -249,21 +250,31 @@ async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
     let mut file = dir.open_file(name).await.ok()?;
     // The ROM needs one large block: free the slideshow's pictures first.
     crate::media::photo::release_for_game().await;
-    use kameno_gba::packed::{PAGE, PREFIX, Tail};
-    use platform::gfx::PsramBuf;
+    use kameno_gba::packed::{PAGE, PREFIX, Packer, Tail};
+    use platform::{gfx::PsramBuf, offload};
     let len = len as usize;
-    let direct = if system == GameSystem::Gba && len > 16 * 1024 * 1024 { PREFIX } else { len };
-    let Some(mut buf) = PsramBuf::new(direct) else {
-        let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
-        warn!("rom: no {} KiB block for /ROMS/{}: PSRAM free {} KiB, largest {} KiB", len / 1024, name, free / 1024, largest / 1024);
+    let large = system == GameSystem::Gba && len > 16 * 1024 * 1024;
+    let whole = if large { None } else { PsramBuf::new(len) };
+    // Rarely is 16 MB free in one piece.
+    let paged = || if system == GameSystem::Gba && len > PREFIX { PsramBuf::new(PREFIX) } else { None };
+    let Some(mut buf) = whole.or_else(paged) else {
+        warn!("rom: no {} KiB block for /ROMS/{}: PSRAM free {} KiB", len / 1024, name, platform::heap_stats().psram_free / 1024);
         return None;
     };
+    let direct = buf.as_slice().len();
     let start = platform::now_us();
     file.read_exact(buf.as_mut_slice()).await.ok()?;
     let tail = if direct < len {
-        let mut tail = Tail::new(buf.as_slice())?;
+        // Deflate has 80 KB of state, which starts on the stack.
+        let prefix = buf.as_slice();
+        let (mut packer, tail) = offload::run_on(&offload::DEEP, || {
+            let packer = Packer::new(large);
+            let tail = Tail::new(prefix, &packer);
+            (packer, tail)
+        })
+        .await;
+        let mut tail = tail?;
         let mut input = PsramBuf::new(PAGE + 16)?;
-        let mut scratch = PsramBuf::new(Tail::scratch_size())?;
         let input = input.as_mut_slice();
         input.get_mut(..16)?.copy_from_slice(buf.as_slice().get(direct - 16..)?);
         for pos in (direct..len).step_by(PAGE) {
@@ -274,7 +285,8 @@ async fn read_rom(fs: &'static FatFs, name: &str, len: u32, system: GameSystem) 
                 warn!("gba: compressed cartridge exceeds available PSRAM");
                 return None;
             }
-            tail.push(input.get(..16 + size)?, scratch.as_mut_slice())?;
+            let page = input.get(..16 + size)?;
+            offload::run_on(&offload::DEEP, || tail.push(page, &mut packer)).await?;
             input.copy_within(size..size + 16, 0);
         }
         Some(tail)
@@ -425,6 +437,15 @@ async fn emulator_body() {
                 // other one draws: it stays on core 0 while it runs.
                 embassy_executor::raw::restore_boot_pin().await;
                 let result = apart!(crate::games::ps1::run(rom, &mut audio, show, save));
+                // Also after a failure.
+                crate::games::ps1::RUNNING.store(false, Ordering::Release);
+                // The next console's memory may still hold the last picture's lines.
+                for _ in 0..100 {
+                    if !platform::board::uses_line_memory() {
+                        break;
+                    }
+                    embassy_time::Timer::after_millis(3).await;
+                }
                 // SAFETY: as at the start of the task.
                 unsafe { embassy_executor::raw::release_boot_pin().await };
                 result.map_err(|e| warn!("ps1: not started: {:?}", e))
@@ -437,6 +458,9 @@ async fn emulator_body() {
         crate::games::gba::PICTURES.release().await;
         crate::games::pico8::PICTURES.release().await;
         crate::games::snes::PICTURES.release().await;
+        if system == GameSystem::Nes {
+            crate::games::nes::release_pictures().await;
+        }
         PLAYING.store(false, Ordering::Release);
         if started.is_err() {
             START_FAILED.store(true, Ordering::Release);

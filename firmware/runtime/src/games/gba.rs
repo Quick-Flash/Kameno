@@ -582,9 +582,10 @@ pub async fn run(
         let (free, largest) = (platform::heap_stats().psram_free as usize, 0usize);
         info!("gba: PSRAM free {} KiB, largest block {} KiB", free / 1024, largest / 1024);
         // 1 MiB chunks up to the limit, as many as leave room for the
-        // translator's tables and 1.5 MiB for the session's own allocations.
+        // translator's tables and 1.5 MiB for the session's own allocations:
+        // 1 MiB for the last one, as interpreting is far too slow.
         let megabytes = option_env!("KAMENO_GBA_JIT_MB").and_then(|mb| mb.parse::<usize>().ok()).unwrap_or(6);
-        let reserve = |arena: usize| kameno_gba::jit::runtime::table_bytes(arena) + (1500 << 10);
+        let reserve = |arena: usize| kameno_gba::jit::runtime::table_bytes(arena) + if arena > 1 << 20 { 1500 << 10 } else { 1 << 20 };
         let arena = (1..=megabytes).rev().map(|mb| mb << 20).find(|&arena| free >= arena + reserve(arena)).unwrap_or(1 << 20);
         match crate::games::jit_code::PsramCode::new(arena, reserve(arena)) {
             Some(code) => {

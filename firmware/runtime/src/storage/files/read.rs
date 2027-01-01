@@ -20,7 +20,6 @@ pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32
     // Pick the best open handle for `name`: exact match or closest forward seek
     // (`at <= offset`). Keeping multiple slots avoids walking a 700 MB FAT32
     // cluster chain whenever a PS1 game alternates between data and CD audio.
-    let mut known_total: Option<u32> = None;
     let mut best_idx: Option<usize> = None;
     let mut best_dist: u32 = u32::MAX;
     if video {
@@ -28,7 +27,6 @@ pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32
             if let Some(open) = slot
                 && open.path.as_str() == Some(name)
             {
-                known_total = Some(open.total);
                 if open.at <= offset {
                     let dist = offset - open.at;
                     if dist < best_dist {
@@ -53,15 +51,18 @@ pub(super) async fn serve_read_into(fs: &'static FatFs, path: &Path, offset: u32
     let (mut file, total, at) = match open {
         Some(open) => (open.file, open.total, open.at),
         None => {
-            let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
-            let (total, at) = match known_total {
-                Some(total) => (total, 0),
+            // A copy of a handle that is kept spares looking the name up in
+            // its folder again: 70 ms in `/ROMS`, seen as a stall in a game
+            // each time its disc is read somewhere else.
+            let copy = kept.iter().flatten().find(|open| video && open.path.as_str() == Some(name));
+            match copy {
+                Some(open) => (open.file.clone(), open.total, open.at),
                 None => {
+                    let mut file = fs.root_dir().open_file(name).await.map_err(|_| ErrorCode::FileNotFound)?;
                     let total = file.seek(SeekFrom::End(0)).await.map_err(|_| ErrorCode::StorageFailed)? as u32;
-                    (total, total)
+                    (file, total, total)
                 }
-            };
-            (file, total, at)
+            }
         }
     };
     let start = offset.min(total);

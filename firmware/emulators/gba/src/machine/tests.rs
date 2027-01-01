@@ -131,18 +131,18 @@ fn pending_irq_stops_the_batch_when_cpsr_unmasks_it() {
 #[cfg(feature = "jit")]
 #[test]
 fn translated_cartridge_loads_follow_cache_eviction() {
-    use crate::packed::{PAGE, PREFIX, SLOTS, Tail};
+    use crate::packed::{PAGE, PREFIX, Packer, SLOTS, Tail};
     let mut rom = alloc::vec![0; PREFIX + PAGE * (SLOTS + 1)];
     // ldr r1,[r0]; ldrb r2,[r0,#1]; ldrh r3,[r0,#2]; b start
     for (i, op) in [0xe590_1000u32, 0xe5d0_2001, 0xe1d0_30b2, 0xeaff_fffb].into_iter().enumerate() {
         rom[4 * i..4 * i + 4].copy_from_slice(&op.to_le_bytes());
     }
-    let mut tail = Tail::new(&rom[..PREFIX]).unwrap();
-    let mut scratch = alloc::vec![0; Tail::scratch_size()];
+    let mut packer = Packer::new(false);
+    let mut tail = Tail::new(&rom[..PREFIX], &packer).unwrap();
     for i in 0..=SLOTS {
         let pos = PREFIX + i * PAGE;
         rom[pos + PAGE - 4..pos + PAGE].copy_from_slice(&(0x1234_5678u32 + i as u32 * 0x10101).to_le_bytes());
-        tail.push(&rom[pos - 16..pos + PAGE], &mut scratch).unwrap();
+        tail.push(&rom[pos - 16..pos + PAGE], &mut packer).unwrap();
     }
     let mut jit = GameBoyAdvance::new(rom_words(&rom[..PREFIX]), Boot::Cartridge).unwrap();
     jit.attach_tail(tail);

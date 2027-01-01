@@ -63,7 +63,7 @@ static SPARE_STACK: AtomicPtr<u8> = AtomicPtr::new(core::ptr::null_mut());
 
 /// Run `f` on the deep stack (on another one if both cores need it at once,
 /// or in place if there is no memory for that).
-fn on_deep_stack<F: FnOnce() -> R, R>(f: F) -> R {
+pub fn on_deep_stack<F: FnOnce() -> R, R>(f: F) -> R {
     let mut stack = SPARE_STACK.swap(core::ptr::null_mut(), Ordering::Acquire);
     if stack.is_null() {
         // SAFETY: the layout has a size.

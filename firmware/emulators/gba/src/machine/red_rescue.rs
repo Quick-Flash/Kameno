@@ -6,7 +6,7 @@
 extern crate std;
 
 use super::*;
-use crate::packed::{PAGE, PREFIX, Tail};
+use crate::packed::{PAGE, PREFIX, Packer, Tail};
 use alloc::vec;
 
 // Answer the quiz, accept both names, then attack in place in Tiny Woods.
@@ -25,10 +25,10 @@ fn tiny_woods() {
     let rom = std::fs::read(std::env::var_os("RED_RESCUE_ROM").expect("RED_RESCUE_ROM")).unwrap();
     assert_eq!(rom.len(), MAX_ROM_SIZE);
     assert_eq!(&rom[0xac..0xb0], b"B24E");
-    let mut tail = Tail::new(&rom[..PREFIX]).unwrap();
-    let mut scratch = vec![0; Tail::scratch_size()];
+    let mut packer = Packer::new(true);
+    let mut tail = Tail::new(&rom[..PREFIX], &packer).unwrap();
     for pos in (PREFIX..rom.len()).step_by(PAGE) {
-        tail.push(&rom[pos - 16..pos + PAGE], &mut scratch).unwrap();
+        tail.push(&rom[pos - 16..pos + PAGE], &mut packer).unwrap();
     }
     let mut game = GameBoyAdvance::with_save_type(
         rom_words(&rom[..PREFIX]),

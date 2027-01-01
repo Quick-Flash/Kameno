@@ -147,6 +147,21 @@ impl Display {
         self.dpi.commit();
     }
 
+    /// [`Self::present`] from the frame after `count` frames are sent, without waiting for that.
+    pub fn present_at(&mut self, count: u32) {
+        self.dpi.commit_at(count);
+    }
+
+    /// [`Self::present_at`] for a picture in the first [`crate::board::LINES`] rows, which the
+    /// panel's DMA stretches to the whole height by way of `memory`.
+    ///
+    /// # Safety
+    /// As for [`DsiDpi::commit_lines_at`].
+    pub unsafe fn present_lines_at(&mut self, count: u32, memory: *mut u8) {
+        // SAFETY: per the caller.
+        unsafe { self.dpi.commit_lines_at(count, memory) };
+    }
+
     /// Waits until the last `present` is on screen. `false` means scanout
     /// did not pick it up in time (the DMA is not running).
     pub fn wait_presented(&mut self, timeout_ms: u64) -> bool {

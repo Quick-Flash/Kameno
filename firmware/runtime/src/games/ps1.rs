@@ -20,7 +20,7 @@ use crate::storage::files::{Path, SaveName};
 pub static RUNNING: AtomicBool = AtomicBool::new(false);
 pub static FRAMES: AtomicU32 = AtomicU32::new(0);
 pub static PICTURES: crate::media::pictures::Pictures =
-    crate::media::pictures::Pictures::with_count(3);
+    crate::media::pictures::Pictures::with_count(4);
 /// Wakes the task that draws, on core 1.
 static DRAW: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// Wakes the display task immediately when a new PS1 picture is published.
@@ -55,6 +55,10 @@ const SOUND_RATE: u32 = 44_100;
 const FPS: f32 = 59.94;
 /// The card is looked at this often (frames).
 const SAVE_INTERVAL: u32 = 60;
+/// From the start of a frame: until then, time that the game leaves goes to `Machine::prepare`.
+const PREPARE_US: u64 = 12_000;
+/// And so much if there is none left.
+const PREPARE_LEAST_US: u32 = 2_000;
 
 #[derive(Debug)]
 pub enum StartError {
@@ -133,7 +137,7 @@ fn publish(picture: &kameno_ps1::Picture) {
     drawing.image.pic_w = pic_w;
     picture.draw(drawing.image.pixels_mut(), pic_w as usize);
     SIZE.store(width << 16 | height, Ordering::Relaxed);
-    PICTURES.publish(drawing);
+    PICTURES.publish_frame(drawing, picture.frame());
     PUBLISHED.fetch_add(1, Ordering::Relaxed);
     PUBLISHED_SIGNAL.signal(());
     PICTURE_US.fetch_add(platform::now_us().wrapping_sub(before) as u32, Ordering::Relaxed);
@@ -203,6 +207,17 @@ impl Saver {
     }
 }
 
+/// Keeps the list of the game's code for the next time. Not while it is played: the card would be busy
+/// when the game reads its disc.
+async fn store_code(name: Option<&SaveName>, machine: &mut Machine) {
+    if let Some(name) = name
+        && machine.take_code_learned()
+        && !crate::storage::files::store_save(name, machine.code_list()).await
+    {
+        warn!("ps1: could not write {}", name.as_str());
+    }
+}
+
 /// Wait for the read ahead of the disc, if there is one.
 async fn finish_ahead(ahead: &mut Option<u64>, machine: &mut Machine) {
     if ahead.take().is_some() {
@@ -225,6 +240,7 @@ pub async fn run(
     if !PICTURES.allocate(WIDTH, HEIGHT) {
         return Err(StartError::NoMemory);
     }
+    let code = save.as_ref().and_then(SaveName::code_sidecar);
     // No card yet: the console formats a new one.
     let save = if option_env!("KAMENO_PS1_TEST").is_some() { None } else { save };
     let mut card = vec![0; CARD];
@@ -251,6 +267,11 @@ pub async fn run(
         .map_err(StartError::Core)?;
     drop(cue);
     drop(card);
+    let listed = match &code {
+        Some(name) => crate::storage::files::load_save(name, machine.code_list()).await,
+        None => false,
+    };
+    machine.code_listed(listed);
     if output
         .set_rate(EmulatorAudio::locked_rate(SOUND_RATE, FPS))
         .is_err()
@@ -260,6 +281,7 @@ pub async fn run(
 
     let mut sound = Vec::with_capacity(4096);
     let mut started = false;
+    let mut freed = false;
     let mut paced: Option<platform::dma::Paced> = None;
     let mut bench_frame = 0u32;
     // Where the disc is being read ahead. Its buffer is the machine's, so every
@@ -279,9 +301,24 @@ pub async fn run(
                 if let Some(saver) = &mut saver {
                     saver.finish(&mut machine).await;
                 }
+                // The console fills nearly all of PSRAM, and the slideshow
+                // needs some: give up what can be had again.
+                finish_ahead(&mut ahead, &mut machine).await;
+                store_code(code.as_ref(), &mut machine).await;
+                machine.free_memory();
+                PICTURES.release().await;
+                freed = true;
             }
             if !crate::games::wait_for_game(output).await {
                 break;
+            }
+            if freed {
+                // The photos are gone by now, or will be in a moment.
+                if !(machine.restore_memory() && PICTURES.allocate(WIDTH, HEIGHT)) {
+                    Timer::after_millis(20).await;
+                    continue;
+                }
+                freed = false;
             }
             paced.get_or_insert_with(platform::dma::Paced::new);
         }
@@ -469,6 +506,9 @@ pub async fn run(
         {
             saver.poll(&mut machine).await;
         }
+        // The sound of the frame is due soon after it would end.
+        let left = PREPARE_US.saturating_sub(platform::now_us().wrapping_sub(begin));
+        machine.prepare(left as u32 * 400, PREPARE_LEAST_US * 400);
         let before_audio = platform::now_us();
         sound.clear();
         machine.take_sound(&mut sound);
@@ -489,6 +529,7 @@ pub async fn run(
     if let Some(saver) = &mut saver {
         saver.finish(&mut machine).await;
     }
+    store_code(code.as_ref(), &mut machine).await;
     RUNNING.store(false, Ordering::Release);
     Ok(())
 }

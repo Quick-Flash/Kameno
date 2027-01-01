@@ -151,6 +151,43 @@ impl VdmaLinkItem {
     }
 }
 
+impl VdmaLinkItem {
+    /// Kameno: [`Self::rearm`], with an interrupt at the end of the block or without one.
+    #[inline(always)]
+    pub(super) fn arm(&self, interrupt: bool) {
+        self.ctrl_hi.set(if interrupt { CTRL_HI } else { CTRL_HI & !IOC_BLK_TFR });
+    }
+
+    /// Kameno: the DMA waits at this LLI until it is armed.
+    #[inline(always)]
+    pub(super) fn disarm(&self) {
+        self.ctrl_hi.set(CTRL_HI & !LLI_VALID);
+    }
+}
+
+/// Kameno: the channel that copies memory to memory (see [`copy`]).
+const COPY_CHANNEL: usize = 1;
+
+/// Kameno: starts copying `len` bytes, a multiple of 8, from `src` to `dst`, once the copy before
+/// is done. It does not wait for the end. Nothing else may use the VDMA.
+#[inline(always)]
+pub(super) fn copy(src: u32, dst: u32, len: u32) {
+    /// As [`CTRL_LO`], but to memory, with both addresses incremented and bursts of 64 items.
+    const CTRL: u32 = PORT_MEMORY | (PORT_MEMORY << 2) | (3 << 8) | (3 << 11) | (5 << 14) | (5 << 18);
+    let ch = VDMA::regs().ch(COPY_CHANNEL);
+    // A write to the registers of a channel that runs is a bus fault.
+    while VDMA::regs().chen0().read().bits() & (1 << COPY_CHANNEL) != 0 {}
+    unsafe {
+        ch.intclear0().write(|w| w.bits(u32::MAX));
+        ch.sar0().write(|w| w.bits(src));
+        ch.dar0().write(|w| w.bits(dst));
+        ch.block_ts0().write(|w| w.bits(len / 8 - 1));
+        ch.ctl0().write(|w| w.bits(CTRL));
+        ch.ctl1().write(|w| w.bits(CTRL_HI_BASE));
+        VDMA::regs().chen0().write(|w| w.bits(0x0101 << COPY_CHANNEL));
+    }
+}
+
 /// Handles for a single VDMA channel dedicated to the DSI bridge.
 pub(super) struct VdmaChannel {
     channel_id: u8,
@@ -189,6 +226,17 @@ impl VdmaChannel {
             w.ch1_src_osr_lmt().bits(4);
             w.ch1_dst_osr_lmt().bits(1)
         });
+
+        // Kameno: memory to memory, one block at a time, no interrupts.
+        let copy = VDMA::regs().ch(COPY_CHANNEL);
+        copy.cfg0().write(|w| unsafe { w.bits(0) });
+        copy.cfg1().write(|w| unsafe {
+            w.ch1_tt_fc().bits(0);
+            w.ch1_ch_prior().bits(0);
+            w.ch1_src_osr_lmt().bits(4);
+            w.ch1_dst_osr_lmt().bits(4)
+        });
+        unsafe { copy.intsignal_enable0().write_with_zero(|w| w) };
 
         Self { channel_id }
     }
@@ -249,11 +297,12 @@ impl VdmaChannel {
 
     /// Returns the address that the channel reads next (`SAR`).
     pub(super) fn source_address(&self) -> u32 {
-        VDMA::regs()
-            .ch(self.channel_id as usize)
-            .sar0()
-            .read()
-            .bits()
+        Self::source_address_of(self.channel_id.into())
+    }
+
+    #[inline(always)]
+    pub(super) fn source_address_of(channel_id: usize) -> u32 {
+        VDMA::regs().ch(channel_id).sar0().read().bits()
     }
 
     fn is_enabled(&self) -> bool {

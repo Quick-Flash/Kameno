@@ -240,10 +240,15 @@ pub fn set_picture_publish(publish: fn(&Picture)) {
 }
 
 #[cfg(any(test, target_os = "none"))]
-pub struct Picture(Shown);
+pub struct Picture(Shown, u32);
 
 #[cfg(any(test, target_os = "none"))]
 impl Picture {
+    /// The console's vertical blank this picture was flipped at.
+    pub fn frame(&self) -> u32 {
+        self.1
+    }
+
     pub fn size(&self) -> (u16, u16) {
         if self.0.field.is_some() {
             (self.0.width.div_ceil(2), self.0.height.div_ceil(2))
@@ -291,7 +296,7 @@ extern "C" fn kameno_flip(frame: &Flip) -> c_int {
             y: frame.y.clamp(0, 512) as u16,
             w: frame.w.clamp(0, 1024) as u16,
             h: frame.h.clamp(0, 512) as u16,
-        }));
+        }, frame.frame));
     }
     0
 }
@@ -553,7 +558,7 @@ mod tests {
                 y: 0,
                 w: 4,
                 h: 4,
-            });
+            }, 0);
             assert_eq!(picture.size(), (2, 2));
             let mut pixels = [0; 4];
             picture.draw(&mut pixels, 2);

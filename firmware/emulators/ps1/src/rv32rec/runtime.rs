@@ -1175,9 +1175,52 @@ unsafe fn block_at(regs: &PsxRegisters) -> *mut u8 {
     let code = unsafe { find_block(regs.pc) };
     if !code.is_null() {
         code
-    } else {
+    } else if unsafe { warm(regs.pc) } {
         unsafe { compile(regs.pc, word) }
+    } else {
+        ptr::null_mut()
     }
+}
+
+/// Times a block is interpreted before it is translated. Translating costs as much as
+/// interpreting a block hundreds of times, and the code a game runs when it changes screens
+/// mostly runs once: translating all of it held the game for 0.2 s.
+const COLD_RUNS: u32 = 16;
+
+const ARRIVAL_SLOTS: usize = 32768;
+#[cfg_attr(target_os = "none", unsafe(link_section = ".bss.psram"))]
+static mut ARRIVALS: [u8; ARRIVAL_SLOTS] = [0; ARRIVAL_SLOTS];
+/// Blocks that became warm since the counters were last cleared.
+static mut WARMED: u32 = 0;
+
+/// For a new game, or after a long play, which would make every new block warm.
+pub(super) fn forget_arrivals() {
+    // SAFETY: only the emulator task translates.
+    unsafe {
+        WARMED = 0;
+        (*(&raw mut ARRIVALS)).fill(0);
+    }
+}
+
+/// Counts an arrival at `pc` without a translation; `true` once it is worth translating.
+/// Blocks that share a counter are translated sooner.
+unsafe fn warm(pc: u32) -> bool {
+    let at = (((pc >> 2) ^ (pc >> 17)) as usize) % ARRIVAL_SLOTS;
+    // SAFETY: only the emulator task translates.
+    unsafe {
+        let count = &mut (*(&raw mut ARRIVALS))[at];
+        if u32::from(*count) >= COLD_RUNS {
+            return true;
+        }
+        *count += 1;
+        if u32::from(*count) == COLD_RUNS {
+            WARMED += 1;
+            if WARMED == ARRIVAL_SLOTS as u32 / 4 {
+                forget_arrivals();
+            }
+        }
+    }
+    false
 }
 
 unsafe fn interpret_block(regs: &mut PsxRegisters) {

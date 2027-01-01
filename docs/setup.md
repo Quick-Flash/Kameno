@@ -101,7 +101,8 @@ The app and the upload page put files here; copying them by hand works too.
 - `/ROMS`: games. A `.group` file here is a group of them for the Games screen:
   a text file naming files in `/ROMS`, one a line. "+ New group" and "Change"
   on that screen write these files. GBA uploads accept
-  up to 32 MiB. Above 16 MiB, Kameno keeps the first MiB directly readable
-  and compresses the rest in 32 KiB pages at launch. Games that compress
+  up to 32 MiB. Above 16 MiB, or without one free piece of memory for the
+  whole game, Kameno keeps the first MiB directly readable and compresses the
+  rest in 32 KiB pages at launch. A 32 MiB game takes 25 s to start. Games that compress
   poorly can still exceed available PSRAM. PICO-8 carts that a game loads go in a folder named like
   the game: `/ROMS/snekburd/snekburd_2.p8.png` for `/ROMS/snekburd.p8.png`.

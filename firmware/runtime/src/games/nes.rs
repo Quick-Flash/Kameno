@@ -129,6 +129,21 @@ impl Drop for LatestFrame {
     }
 }
 
+/// The game has ended: free its pictures. PS1 and large GBA games need all memory.
+pub async fn release_pictures() {
+    for _ in 0..100 {
+        let drawn = LINE_HEAD.load(Ordering::Relaxed) == LINE_TAIL.load(Ordering::Acquire);
+        // `None` while the display reads one.
+        if drawn && let Some(pictures) = SLOTS.lock(|s| s.borrow_mut().take()) {
+            FRAMES_ALLOCATED.store(false, Ordering::Relaxed);
+            SLOT_STATE.lock(|s| s.set((3, 3)));
+            drop(pictures);
+            return;
+        }
+        embassy_time::Timer::after_millis(1).await;
+    }
+}
+
 /// Hold the newest frame picture until the result is dropped.
 pub fn acquire_latest_frame() -> LatestFrame {
     let slot = SLOT_STATE.lock(|s| {
@@ -411,8 +426,11 @@ pub async fn run(
     // SAFETY: the emulator task exclusively owns this uninitialized slot.
     // It holds the machine only until it is dropped below, before context
     // goes out of scope. The cast gives the slot that shorter lifetime.
-    let nes = unsafe { Nes::init_in_place(&mut *crate::session::slot::<Nes<'static, P4NesHost>>().cast(), &context) }
-        .map_err(StartError::Init)?;
+    // The machine, 22 KB, starts on the stack: core 0's has no room for it.
+    let nes = platform::offload::on_deep_stack(|| unsafe {
+        Nes::init_in_place(&mut *crate::session::slot::<Nes<'static, P4NesHost>>().cast(), &context)
+    })
+    .map_err(StartError::Init)?;
 
     // NTSC games run at 60.1 fps: locked to the 60 Hz panel (`locked_rate`).
     // PAL games keep their 50 fps.

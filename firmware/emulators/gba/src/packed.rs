@@ -5,9 +5,13 @@
 //! Large cartridges keep executable prefix contiguous for direct JIT reads.
 //! Compress remaining pages once at load. Cache misses never touch SD.
 use crate::{SaveType, rtc::Rtc};
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec, vec::Vec};
 use core::cell::RefCell;
 use lz4_flex::block;
+use miniz_oxide::DataFormat;
+use miniz_oxide::deflate::core::{CompressorOxide, TDEFLFlush, TDEFLStatus, compress};
+use miniz_oxide::inflate::TINFLStatus;
+use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF};
 
 pub const PREFIX: usize = 1024 * 1024;
 // Tiny Woods battles repeatedly cycle through more than 16 distinct
@@ -18,6 +22,38 @@ pub(crate) const SLOTS: usize = 56;
 // otherwise slot + 1. Generated loads use the same table as the interpreter.
 pub(crate) const TABLE: usize = crate::MAX_ROM_SIZE / PAGE;
 pub(crate) const CACHE_SIZE: usize = TABLE + PAGE * SLOTS;
+
+/// Packs pages, while a cartridge is loaded.
+pub struct Packer {
+    scratch: Vec<u8>,
+    deflate: Option<Box<CompressorOxide>>,
+}
+
+impl Packer {
+    /// `dense`: pages take a quarter less memory than with LZ4, and longer to unpack. Red Rescue
+    /// Team takes 16.5 MB with LZ4, and does not fit.
+    pub fn new(dense: bool) -> Self {
+        let deflate = dense.then(|| {
+            let mut state = Box::<CompressorOxide>::default();
+            // Level 3 gains 2 % for a quarter more time.
+            state.set_format_and_level(DataFormat::Raw, 2);
+            state
+        });
+        Self { scratch: vec![0; block::get_maximum_output_size(PAGE)], deflate }
+    }
+
+    fn pack(&mut self, page: &[u8]) -> Option<&[u8]> {
+        let size = match &mut self.deflate {
+            Some(state) => {
+                state.reset();
+                let (status, _, size) = compress(state, page, &mut self.scratch, TDEFLFlush::Finish);
+                (status == TDEFLStatus::Done).then_some(size)?
+            }
+            None => block::compress_into(page, &mut self.scratch).ok()?,
+        };
+        self.scratch.get(..size)
+    }
+}
 
 pub struct Tail {
     pages: Vec<Vec<u8>>,
@@ -33,10 +69,12 @@ struct Cache {
     tags: [u16; SLOTS],
     next: usize,
     bytes: Vec<u8>,
+    /// For pages of a dense [`Packer`].
+    inflate: Option<Box<DecompressorOxide>>,
 }
 
 impl Tail {
-    pub fn new(prefix: &[u8]) -> Option<Self> {
+    pub fn new(prefix: &[u8], packer: &Packer) -> Option<Self> {
         if prefix.len() != PREFIX {
             return None;
         }
@@ -51,6 +89,7 @@ impl Tail {
                 tags: [u16::MAX; SLOTS],
                 next: 0,
                 bytes,
+                inflate: packer.deflate.is_some().then(Box::default),
             }),
             len: 0,
             rtc: Rtc::detect(prefix),
@@ -67,7 +106,7 @@ impl Tail {
     }
 
     /// Input includes last 16 bytes of preceding page for split SDK markers.
-    pub fn push(&mut self, input: &[u8], scratch: &mut [u8]) -> Option<()> {
+    pub fn push(&mut self, input: &[u8], packer: &mut Packer) -> Option<()> {
         let page = input.get(16..)?;
         if page.is_empty()
             || page.len() > PAGE
@@ -88,18 +127,14 @@ impl Tail {
         if priority(kind) > priority(self.kind) {
             self.kind = kind;
         }
-        let size = block::compress_into(page, scratch).ok()?;
+        let packed = packer.pack(page)?;
         let mut data = Vec::new();
-        data.try_reserve_exact(size).ok()?;
-        data.extend_from_slice(scratch.get(..size)?);
+        data.try_reserve_exact(packed.len()).ok()?;
+        data.extend_from_slice(packed);
         self.pages.try_reserve(1).ok()?;
         self.pages.push(data);
         self.len += page.len();
         Some(())
-    }
-
-    pub fn scratch_size() -> usize {
-        block::get_maximum_output_size(PAGE)
     }
 
     #[cfg(feature = "jit")]
@@ -128,6 +163,7 @@ impl Tail {
             tags,
             bytes,
             next,
+            inflate,
             #[cfg(test)]
             misses,
         } = &mut *cache;
@@ -150,7 +186,16 @@ impl Tail {
             let source = self.pages.get(index.checked_sub(PREFIX / PAGE)?)?;
             // Partial last page must keep bounds checks in the decoder.
             tags[slot] = u16::MAX;
-            if block::decompress_into(source, page).ok()? == PAGE {
+            let size = match inflate {
+                Some(state) => {
+                    state.init();
+                    let flags = TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+                    let (status, _, size) = decompress(state, source, page, 0, flags);
+                    (status == TINFLStatus::Done).then_some(size)?
+                }
+                None => block::decompress_into(source, page).ok()?,
+            };
+            if size == PAGE {
                 *table.get_mut(index)? = (slot + 1) as u8;
             }
             tags[slot] = index as u16;
@@ -165,18 +210,23 @@ impl Tail {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
 
     #[test]
     fn split_markers_and_cache_eviction() {
+        for dense in [false, true] {
+            check(dense);
+        }
+    }
+
+    fn check(dense: bool) {
         let mut rom = vec![0; PREFIX + (SLOTS + 1) * PAGE];
         rom[PREFIX - 4..PREFIX + 5].copy_from_slice(b"FLASH1M_V");
         rom[PREFIX + PAGE - 4..PREFIX + PAGE + 4].copy_from_slice(b"SIIRTC_V");
-        let mut tail = Tail::new(&rom[..PREFIX]).unwrap();
-        let mut scratch = vec![0; Tail::scratch_size()];
+        let mut packer = Packer::new(dense);
+        let mut tail = Tail::new(&rom[..PREFIX], &packer).unwrap();
         for pos in (PREFIX..rom.len()).step_by(PAGE) {
             rom[pos + 16..pos + 20].copy_from_slice(&(pos as u32).to_le_bytes());
-            tail.push(&rom[pos - 16..pos + PAGE], &mut scratch).unwrap();
+            tail.push(&rom[pos - 16..pos + PAGE], &mut packer).unwrap();
         }
         assert_eq!(tail.save_type(), SaveType::Flash128);
         assert!(tail.rtc);

@@ -94,15 +94,16 @@ fn set_asleep(on: bool) {
 /// The battery's voltage in millivolts, averaged over a few readings; `None`
 /// if the ADC is not available.
 pub fn millivolts() -> Option<u32> {
-    critical_section::with(|cs| {
-        let mut slot = BATTERY.borrow_ref_mut(cs);
-        let b = slot.as_mut()?;
-        let mut sum = 0u32;
-        for _ in 0..SAMPLES {
-            sum += u32::from(b.adc.read_blocking(&mut b.pin).ok()?);
-        }
-        Some(sum / SAMPLES * DIVIDER)
-    })
+    let mut sum = 0u32;
+    for _ in 0..SAMPLES {
+        // One at a time: the display's interrupt cannot wait for all.
+        sum += critical_section::with(|cs| {
+            let mut slot = BATTERY.borrow_ref_mut(cs);
+            let b = slot.as_mut()?;
+            b.adc.read_blocking(&mut b.pin).ok().map(u32::from)
+        })?;
+    }
+    Some(sum / SAMPLES * DIVIDER)
 }
 
 

@@ -5013,8 +5013,10 @@ unsafe fn spad_hint_at(mut g: *const Generator, mut i: u32, mut d: i32) -> i32 {
     ((*g).at.pc >= (*g).bpc
         && i < plan_n
         && plan_pc == (*g).bpc
-        && sp_ok[i as usize] as i32 != 0
-        && sp_val[i as usize].wrapping_add(d as u32) >> 10i32 == (0x1f800000i32 >> 10i32) as u32)
+        && (sp_ok[i as usize] == SP_SPAD
+            || sp_ok[i as usize] as i32 != 0
+                && sp_val[i as usize].wrapping_add(d as u32) >> 10i32
+                    == (0x1f800000i32 >> 10i32) as u32))
         as i32
 }
 unsafe fn spad_hint(mut g: *const Generator, mut code: u32) -> i32 {
@@ -12285,7 +12287,49 @@ unsafe fn sp_peek(
     }
     1i32
 }
-unsafe fn sp_predict(mut env: *const rv32rec_env, mut b: *const block) {
+/// What [`sp_predict`] guessed for the last block, 2 bits for each of its first 64 loads and stores.
+pub(crate) static mut sp_hints: [u32; 4] = [0; 4];
+/// The registers are not those that the next block will run with: the guesses are in `sp_hints`.
+pub(crate) static mut sp_given: bool = false;
+/// An address of each guess: none, the scratchpad, and RAM in the segments that translated code
+/// does not expect.
+const SP_GUESS: [u32; 4] = [0, 0x1f80_0000, 0x0001_0000, 0xa001_0000];
+
+/// In `sp_ok`: in the scratchpad, as are the accesses that are checked with this one. They may be below
+/// it, so an address would not do.
+const SP_SPAD: u8 = 2;
+
+unsafe fn sp_predict(env: *const rv32rec_env, b: *const block) {
+    if sp_given {
+        memset((&raw mut sp_ok).cast(), 0, plan_n as usize);
+    } else {
+        sp_evaluate(env, b);
+        sp_hints = [0; 4];
+    }
+    let accesses = (0..plan_n as usize).filter(|&i| *(*b).src.add(i) >> 31 != 0);
+    for (n, i) in accesses.take(64).enumerate() {
+        let imm = *(*b).src.add(i) as i16 as i32 as u32;
+        let (word, shift) = (n / 16, n % 16 * 2);
+        if sp_given {
+            let guess = sp_hints[word] >> shift & 3;
+            sp_ok[i] = if guess == 1 { SP_SPAD } else { (guess != 0) as u8 };
+            sp_ld[i] = 0;
+            sp_val[i] = SP_GUESS[guess as usize].wrapping_sub(imm);
+        } else if sp_ok[i] != 0 {
+            let addr = sp_val[i].wrapping_add(imm);
+            let guess = match addr >> 21 {
+                _ if addr >> 10 == SP_GUESS[1] >> 10 => 1,
+                _ if sp_ld[i] != 0 => 0,
+                0 => 2,
+                0x500 => 3,
+                _ => 0,
+            };
+            sp_hints[word] |= guess << shift;
+        }
+    }
+}
+
+unsafe fn sp_evaluate(mut env: *const rv32rec_env, mut b: *const block) {
     let mut gpr: *const u32 = (*env).gpr as *const u32;
     let mut val: [u32; 32] = [0; 32];
     let mut ok: u32 = if !gpr.is_null() { !(1u32) } else { 0u32 };

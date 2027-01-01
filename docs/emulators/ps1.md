@@ -197,7 +197,7 @@ Differences from the plan:
 
 Build with `cargo kameno --features ps1`. Put a game's `.cue` and the `.bin` it
 names in `/ROMS`; it is listed on the PS1 tab. The disc is read while it plays
-(16 blocks of 32 sectors in PSRAM). The memory card is `<name>.ps1.sav` beside it.
+(24 blocks of 32 sectors in PSRAM). The memory card is `<name>.ps1.sav` beside it.
 
 Checked on the frame with the Notris homebrew:
 
@@ -325,6 +325,60 @@ stack: keep nothing below `sp`. The registers kept for a resume are above
 `psxRegs` (`jit_stack.S`); below `sp` they were overwritten with a USB
 controller plugged in, and the frame reset. Such a crash reports itself as
 "Stack overflow detected".
+
+## Even pictures, 2026-12-31
+
+A picture was put up whenever core 1 had drawn it, so a 30 fps game at full
+speed still showed 9% of its pictures for one refresh and 9% for three. Now
+each picture is numbered by the console's vertical blank and shown with the
+SNES's `Cadence`, in order, and the display's frame interrupt swaps the buffer
+(`Display::present_at`): the emulator holds core 0 too long for the UI task to
+do it on time. In play, Crash Bandicoot, Spyro and Gran Turismo 2 keep almost
+every picture up for two refreshes; Tony Hawk's Pro Skater 2 has about 10% at
+one or three. Count it with the `Ps1 display:` log line.
+
+Tekken 3 fights are unchanged in speed: 50 to 55 shown and about 55 emulated,
+with about 13% of pictures up for two refreshes. Locking them to every other
+picture ran the game at full speed and evenly, at 30 shown; rejected as too
+few pictures.
+
+Emulated CPU cycle cost: Tekken 3 (`TEKKEN3SL`) at 240 runs at full speed but
+the game itself drops to 30 fps; rejected. At 200, Tekken fights are unchanged (17 ms a frame, 55 emulated).
+A fight profile has about half of core 0 in translated game code and no other
+large item (10 s of samples, 2026-12-31). Tony Hawk is now at the default
+instead of 175: it runs at full speed (71% of pictures on time, not 86%), which
+is preferred because below full speed the sound is stretched and lower.
+
+## Stalls, 2026-12-31
+
+- A game's disc reads waited for the file service, which ran in the picture
+  frame's task, pinned to core 0, where the emulator yields about once a frame:
+  75 KB took 20 to 350 ms instead of 6. That task now runs on either core and
+  is urgent (`storage/card.rs`).
+- Each jump around the disc opened the image again by name, 70 ms in `/ROMS`.
+  A kept handle is now copied (`storage/files/read.rs`).
+- A game paused off screen left about 600 KB of PSRAM, so videos failed to
+  start and were marked broken. It now gives up its disc cache and pictures
+  while off screen (6.7 MB free), and failed items are tried again.
+
+Still open: a long seek in the card's cluster chain takes up to 170 ms the
+first time.
+
+Also open: a few single steps take 200 to 280 ms (seen in Tekken 3, Driver and
+Tony Hawk, at the same point each run), with a gap in the sound. The time is in
+the CPU part, not disc, SPU or GPU. Measured: about 90% is block translation
+(Tekken 3 fight start: 836 blocks, 182 of 199 ms, `rv32rec_translate` 164 ms,
+about 200 us a block). The PC samples are spread thinly over the translator, no
+single hot spot. Building the crate with `opt-level = "s"` made it slower.
+
+## Memory contention, 2026-12-31
+
+A Tekken 3 fight frame takes 17.0 ms on core 0 (GPU 17.5 ms on core 1) at full
+speed, and 14.6 ms (GPU 16 ms) with a 16 ms sleep after each frame: what the
+rest of the system does costs core 0 about 2.4 ms. The build before the Rust
+port (80e3e16b, resume registers fixed) took about 15.1 ms while itself running
+at half rate, so the port is not the cause. Not measured: the screen refresh's
+share. Halving the panel clock to 26 MHz to test it gives a black screen.
 
 ## Porting to Rust
 
@@ -474,3 +528,118 @@ show no such wait.
 
 c2rust is for big, branchy, cold code. Its output is unsafe, so a module counts
 as done only after clean up. Small or hot code is ported by hand.
+
+Stripes test, same day: the panel DMA read one fixed word in internal RAM instead of the frame buffer
+(temporary patch, not kept), so that the screen refresh took no PSRAM bandwidth. Tekken 3 fights on
+frame 2: core 0 emulate 17.0 → 15.2 ms, GPU 17.4 → 16.0 ms, 52-56 → 59-60 emulated fps, no sound
+gaps in the fight. The refresh reads (1024×600×2 bytes × 60, 74 MB/s) are what keeps fights under
+full speed. Not tried: scaling band by band into internal RAM while the panel reads.
+
+Also tried on the same fights, no change (core 0 emulate stayed 17.0-17.2 ms): CPU and cache masters
+at top priority in AXI_ICM (arbitration, read and write QoS; all were 0), and panel DMA bursts with
+ARLEN 64 in place of 16.
+
+Scaling the picture strip by strip with the PPA while the panel reads is too slow: one 4-row slice to
+10 lines (260 µs on screen) took 259 µs for 184 wide and 402 µs for 320 wide; with 16-row PPA blocks
+209 and 336 µs; with the 4 rows in internal RAM 200 and 311 µs.
+Next to try: the PPA widens each picture only (240 lines into PSRAM), and the panel DMA reads lines
+copied into internal RAM, repeating each 2 or 3 times through its linked list.
+
+Line-repeat prototype (20 line LLIs over 8 lines in internal RAM, refilled by a second VDMA channel):
+core 0 emulate 13.8 ms and 60 emulated fps in Tekken 3 fights, but the panel got no picture, so that
+is the cost with no refresh at all, not a result. The DSI bridge, with the DMA as flow controller,
+takes `dma_flow_multiblk_num` blocks per refresh (4 bits, so 15 at most) when multi-block is on; with
+0 it took all 600 line blocks once and never started the next frame. Restart writes at vertical blank
+did not help.
+
+Solved the same day: the bridge starts a refresh only after a block end matched
+`dma_flow_multiblk_num`, and its block counter has 4 bits. With multi-block on and the number 0, block
+ends are ignored; writing 600 % 16 = 8 after block 590 makes block 600 end the frame, and writing 0
+after it lets the next one run. 60 Hz, 0 underruns. Tekken 3 fights with the prototype (on-screen
+buttons hidden, unlike the earlier runs): core 0 emulate 14.8-15.4 ms, 59-60 emulated and 57-60 shown
+fps, no sound gaps in the fights.
+
+## Cold code is interpreted, 2026-12-31
+
+A block is now interpreted until it has been reached 16 times, and only then translated
+(`warm` in `rv32rec/runtime.rs`). Screen changes run mostly once-only code. Same scripted runs on
+frame 2, before → after:
+
+| Game | Longest frame | Sound gaps |
+|---|---|---|
+| Tekken 3, fight load | 199 → 112 ms | 339 → 248 ms |
+| Tony Hawk 2 | 244 → 125 ms | 722 → 497 ms |
+| Gran Turismo 2 | 197 → 110 ms | 1027 → 877 ms |
+| Driver | 92 → 80 ms | 75 → 63 ms |
+
+Average emulated fps did not change. A threshold of 64 was worse (Tekken load 133 ms). In the
+112 ms Tekken frame, translation still took 55 ms (208 blocks).
+
+## Lines from internal RAM, 2026-12-31
+
+A picture of up to 240 lines is no longer stretched to 600 lines in
+PSRAM. The panel's DMA reads each line 2 or 3 times from 16 KB of internal RAM instead
+(`DsiDpi::commit_lines_at`, `Display::present_lines_at`). The RAM is the session region, which PS1
+does not use. Touch buttons are drawn into those lines, squeezed: the panel stretches them back
+(`GameMargins`). Their text and curves are 2 or 3 pixels coarse from top to bottom. A higher picture
+is sent as whole frames, as before. The change between the two comes at the end of a frame.
+
+Same scripts, in play:
+
+| Game | Emulated fps | Shown fps | Emulation per frame |
+|---|---|---|---|
+| Tekken 3 fights | 54-57 -> 59-60 | 51-55 -> 59 | 16.5 -> 14.5 ms |
+| Driver, city | 57 -> 59 | 27 -> 28 | 16.5 -> 15.5 ms |
+| Tony Hawk 2 | 59 -> 59-60 | 27-28 -> 27 | 14.4 -> 13.7 ms |
+| Gran Turismo 2 | 59 -> 59 | 29 -> 29 | no clear change |
+
+The 110-150 ms freezes when the screen changes are not affected.
+
+What to know before changing it:
+
+- The DSI bridge stops for good if it does not know the end of a frame in time, and a restart of the
+  DMA does not free it. So the last line's descriptor stays locked until the interrupt told the bridge.
+- Halves of the ring are counted from the DMA's address, not from interrupts. A late interrupt stands
+  for two halves, and the next one may come for a half that was counted already.
+- Writing to a VDMA channel that runs is a bus fault. In recompiled code it shows as "Stack overflow".
+- The interrupt may be 0.26 ms late, then the panel flashes. Three things kept interrupts off for
+  longer, 524 times in 3 minutes of Tekken and Tony Hawk: cache writeback of a whole frame (now in parts of 8 KB),
+  the 8 battery samples, and I2C for touch and sound. After that: 0 in all four games. The log line
+  "Ps1 display" counts them ("lines late since boot").
+- The interrupt has normal priority. The highest was not needed, and a timer at Priority3 crashed in
+  recompiled code before.
+
+## Code translated ahead, 2026-12-31
+
+The freezes that were left came from translation: a new screen or part of a level runs 100 to 450 new
+blocks in one frame, at 0.2 ms each. The console now remembers the blocks that a game used
+(`rv32rec/ahead.rs`): address, hash of the instructions, and where the translator guessed that the
+loads and stores go. `<name>.ps1.jit` beside the memory card keeps them (196 KB, written when the game
+is left). When a remembered block is in RAM again, it is translated in the time that a frame has left.
+The first play of a game, or of a new part of it, still freezes as before.
+
+Longest frame in play, same scripts:
+
+| Game | Before | After |
+|---|---|---|
+| Gran Turismo 2 | 70-127 ms | 20 ms |
+| Tony Hawk 2 | 130-204 ms | 26 ms |
+| Driver, city | 32 ms | 21 ms |
+
+What made it slower at first, each with the same translated code:
+
+- **Guesses.** They come from the registers at the time of translation. With other registers, Tekken 3
+  ran at 11 fps. So they are stored, as 2 bits for each load or store. One in the scratchpad has to be
+  passed on as such (`SP_SPAD`): the lowest access of its group may be below the address made up for it.
+- **The switch for fast loads and stores** (`REC_T1_OFF`) goes off for good after too many failed
+  checks in 1024 translations. With all translated ahead, few translations follow, so the count never
+  started again: Tony Hawk 2 at 9 fps. It now starts again each second, too.
+- **Room in the region.** The slow path of a load or store is built when it first runs, in its block's
+  region. In a full region it is built in a scratch area, again for each run: 1100 times a frame in
+  Driver, 20 fps. Blocks translated ahead leave 96 KB of each region free (`CURSOR_MIN`).
+- **Room in the cache.** In 4 MB, 1000 to 1700 remembered blocks found no place, and new ones dropped
+  1 MB of others in play. It is 5.5 MB now. The disc cache gave the memory (48 -> 24 blocks of 75 KB);
+  8 and 6 MB do not fit.
+
+To look for such things, count what runs: a profile (`pc-profile`) showed the translator at work in
+frames where the count of translated blocks was 0.

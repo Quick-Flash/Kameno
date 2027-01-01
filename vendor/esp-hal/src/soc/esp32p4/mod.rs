@@ -69,13 +69,26 @@ fn cache_l2_bus(addr: u32) -> u32 {
     if internal { 0 } else { CACHE_MAP_L2_CACHE }
 }
 
+/// Kameno: does `sync` on `addr..addr + size` in parts of 8 KiB. Interrupts wait for a part only: a
+/// whole frame takes longer than the DSI's interrupt can wait.
+fn sync_in_parts(addr: u32, size: u32, sync: impl Fn(u32, u32)) {
+    const PART: u32 = 8192;
+    let end = addr + size;
+    let mut at = addr;
+    while at < end {
+        let next = end.min((at / PART + 1) * PART);
+        super::CACHE_SYNC_LOCK.lock(|| sync(at, next - at));
+        at = next;
+    }
+}
+
 /// Writes back a specific range of data in the cache.
 pub(crate) unsafe fn cache_writeback_addr(addr: u32, size: u32) {
     if crate::soc::is_uncached_ram_address(addr as usize) {
         return;
     }
 
-    super::CACHE_SYNC_LOCK.lock(|| writeback_cache_addr_unprotected(addr, size));
+    sync_in_parts(addr, size, writeback_cache_addr_unprotected);
 }
 
 /// Writes back the data caches over `addr..addr + size`.
@@ -96,8 +109,9 @@ pub(crate) unsafe fn cache_invalidate_addr(addr: u32, size: u32) {
         return;
     }
 
-    super::CACHE_SYNC_LOCK
-        .lock(|| invalidate_cache_addr_unprotected(CACHE_MAP_L1_DCACHE, addr, size));
+    sync_in_parts(addr, size, |addr, size| {
+        invalidate_cache_addr_unprotected(CACHE_MAP_L1_DCACHE, addr, size)
+    });
 }
 
 pub(crate) unsafe fn cache_invalidate_icache_addr(addr: u32, size: u32) {

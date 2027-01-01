@@ -260,17 +260,24 @@ impl Pictures {
         Some((generation, success))
     }
 
-    /// Scale the newest frame onto `fb` with the PPA, off the executor
-    /// worker. The game cannot reuse that picture until this returns.
+    /// Scale the oldest frame not shown yet, or else the newest, onto `fb`
+    /// with the PPA, off the executor worker. The game cannot reuse that
+    /// picture until this returns.
     #[allow(dead_code)]
-    pub async fn blit_latest(&self, fb: &mut platform::board::FrameBuffer<'_>, max_width: u32, blends: &[platform::board::Blend], dirty: bool) -> Option<(u32, bool)> {
+    pub async fn blit_console(&self, fb: &mut platform::board::FrameBuffer<'_>, max_width: u32, lines: bool, blends: &[platform::board::Blend], dirty: bool) -> Option<(u32, bool)> {
         let (index, image, generation) = self.0.lock(|slots| {
             let mut slots = slots.borrow_mut();
-            let index = slots.latest?;
-            Some((index, slots.pictures[index].take()?, slots.generation))
+            let next = slots.presented.and_then(|p| next_pending_index(&slots.generations, slots.picture_count, p));
+            let index = next.or(slots.latest)?;
+            let generation = slots.generations[index]?;
+            Some((index, slots.pictures[index].take()?, generation))
         })?;
-        let (success, blended) = fb.blit_console(&image, max_width, blends, dirty).await;
-        self.0.lock(|slots| slots.borrow_mut().pictures[index] = Some(image));
+        let (success, blended) = fb.blit_console(&image, max_width, lines, blends, dirty).await;
+        self.0.lock(|slots| {
+            let mut slots = slots.borrow_mut();
+            slots.pictures[index] = Some(image);
+            slots.presented = Some(generation);
+        });
         success.then_some((generation, blended))
     }
 

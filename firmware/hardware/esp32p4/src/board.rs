@@ -9,8 +9,8 @@
 //! (`touch`). Fills use the AXI GDMA, and scaling and the blends after a
 //! scale the PPA (see `dma`); other blending runs on the CPU (`gfx`).
 
-use core::cell::RefCell;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::cell::{RefCell, UnsafeCell};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use critical_section::Mutex;
 use esp_hal::Blocking;
@@ -45,7 +45,16 @@ struct Parts {
 }
 
 static PARTS: Mutex<RefCell<Option<Parts>>> = Mutex::new(RefCell::new(None));
-static I2C: Mutex<RefCell<Option<I2c<'static, Blocking>>>> = Mutex::new(RefCell::new(None));
+static I2C: Bus = Bus { busy: AtomicBool::new(false), i2c: UnsafeCell::new(None) };
+
+/// The I2C bus, for the task that set `busy`.
+struct Bus {
+    busy: AtomicBool,
+    i2c: UnsafeCell<Option<I2c<'static, Blocking>>>,
+}
+
+// SAFETY: `with_i2c` is the only access, and `busy` lets in one at a time.
+unsafe impl Sync for Bus {}
 
 /// Store the board's peripherals for the drivers' `init()` calls. Call once
 /// at start-up; a second call replaces parts not yet taken.
@@ -72,17 +81,21 @@ fn take<R>(f: impl FnOnce(&mut Parts) -> Option<R>) -> Option<R> {
 }
 
 /// Run `f` on the shared I2C bus (GT911 now, ES8311 later). The bus is built
-/// on first use. `None` if the pins were never installed. Interrupts are
-/// masked for the duration of the transfer (a few hundred microseconds).
+/// on first use. `None` if the pins were never installed. The other core waits
+/// for the transfer (a few hundred microseconds), and interrupts do not: the
+/// display's cannot be that late. So not for interrupts, nor inside `f`.
 pub fn with_i2c<R>(f: impl FnOnce(&mut I2c<'static, Blocking>) -> R) -> Option<R> {
-    critical_section::with(|cs| {
-        let mut bus = I2C.borrow(cs).borrow_mut();
-        if bus.is_none() {
-            let (i2c, sda, scl) = take(|p| p.i2c.take())?;
-            *bus = Some(crate::touch::i2c_bus(i2c, sda, scl));
-        }
-        bus.as_mut().map(f)
-    })
+    while I2C.busy.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
+    }
+    // SAFETY: `busy` was not set, so nothing else has the bus until it is cleared.
+    let bus = unsafe { &mut *I2C.i2c.get() };
+    if bus.is_none() {
+        *bus = take(|p| p.i2c.take()).map(|(i2c, sda, scl)| crate::touch::i2c_bus(i2c, sda, scl));
+    }
+    let result = bus.as_mut().map(f);
+    I2C.busy.store(false, Ordering::Release);
+    result
 }
 
 /// ESP-IDF error code from a board call.
@@ -122,6 +135,17 @@ static PRESENTED: AtomicU32 = AtomicU32::new(0);
 pub fn scanout_frames() -> u32 {
     esp_hal::mipi_dsi::dpi::frames_done()
 }
+
+/// Rows of a picture shown with [`Display::present_lines_at`], and the bytes of internal RAM it takes.
+pub const LINES: u32 = 240;
+pub use esp_hal::mipi_dsi::dpi::LINE_MEMORY;
+
+/// Whether the panel uses the memory given to [`Display::present_lines_at`], or will soon.
+pub fn uses_line_memory() -> bool {
+    esp_hal::mipi_dsi::dpi::uses_line_memory()
+}
+
+pub use esp_hal::mipi_dsi::dpi::late_lines;
 
 /// Frames presented since boot by any app (renders, not panel refreshes).
 pub fn presented_frames() -> u32 {
@@ -193,6 +217,34 @@ impl Display {
             self.queued = false;
         }
         self.panel.wait_frames(count).await;
+    }
+
+    /// [`Self::present`] as if called once [`scanout_frames`] is `count` (at
+    /// most a few frames), without waiting: the display's interrupt does it.
+    /// For a task that may not run on time.
+    pub async fn present_at(&mut self, count: u32) {
+        if self.queued {
+            self.panel.wait_committed().await;
+        }
+        self.panel.present_at(count);
+        self.queued = true;
+        PRESENTED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// [`Self::present_at`] for a picture in the first [`LINES`] rows, which the panel stretches to
+    /// its height. The refresh then reads 60 % less PSRAM, which the emulator gets.
+    ///
+    /// # Safety
+    /// `memory` is [`LINE_MEMORY`] bytes of internal RAM aligned to 128. Nothing else uses it until
+    /// something is presented in another way, and then until [`uses_line_memory`] is `false`.
+    pub async unsafe fn present_lines_at(&mut self, count: u32, memory: *mut u8) {
+        if self.queued {
+            self.panel.wait_committed().await;
+        }
+        // SAFETY: per the caller.
+        unsafe { self.panel.present_lines_at(count, memory) };
+        self.queued = true;
+        PRESENTED.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Queue the buffer last returned by [`Display::back_buffer`] to be
@@ -495,14 +547,16 @@ impl FrameBuffer<'_> {
     }
 
     /// Centre a 4:3 console picture using separate PPA scales in sixteenths.
-    pub async fn blit_console(&mut self, image: &crate::gfx::Image, max_width: u32, blends: &[Blend], dirty: bool) -> (bool, bool) {
+    pub async fn blit_console(&mut self, image: &crate::gfx::Image, max_width: u32, lines: bool, blends: &[Blend], dirty: bool) -> (bool, bool) {
         if self.stride != usize::from(self.width) || image.width == 0 || image.height == 0 {
             return (false, false);
         }
         let (dw, dh) = (u32::from(self.width), u32::from(self.height));
         let target = max_width.min(dw).min(dh * 4 / 3);
         let mut sx = target * 16 / image.width;
-        let mut sy = target * 12 / image.height;
+        // The panel stretches the lines itself.
+        let mut sy = if lines { 16 } else { target * 12 / image.height };
+        let rows = if lines { LINES } else { dh };
         // The PPA writes complete 2×2 blocks.
         while image.width * sx / 16 % 2 != 0 {
             sx -= 1;
@@ -511,7 +565,7 @@ impl FrameBuffer<'_> {
             sy -= 1;
         }
         let (w, h) = (image.width * sx / 16, image.height * sy / 16);
-        let (x, y) = (((dw - w) / 2) & !1, ((dh - h) / 2) & !1);
+        let (x, y) = (((dw - w) / 2) & !1, ((rows - h) / 2) & !1);
         // SAFETY: foreground strips stay live and unchanged until the job ends.
         let queued = unsafe { crate::dma::blend_queue(blends, self.pixels, (dw, dh), true, dirty) };
         if crate::dma::srm_stretch(image, self.pixels, (dw, dh), x, y, (sx, sy)).await {
@@ -534,7 +588,7 @@ impl FrameBuffer<'_> {
         let pixels = image.pixels();
         for row in 0..h {
             let src = (row * 16 / sy * image.pic_w) as usize;
-            let dest = ((dh - 1 - y - row) * dw + dw - x - w) as usize;
+            let dest = ((rows - 1 - y - row) * dw + dw - x - w) as usize;
             for (i, out) in self.pixels[dest..dest + w as usize].iter_mut().rev().enumerate() {
                 *out = pixels[src + i * 16 / sx as usize];
             }

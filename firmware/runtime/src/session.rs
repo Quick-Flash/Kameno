@@ -151,6 +151,16 @@ pub unsafe fn slot<T>() -> *mut MaybeUninit<T> {
     REGION.0.get().cast()
 }
 
+/// Internal RAM for the panel to show a PS1 game with (`Display::present_lines_at`): that console
+/// does not use the region. `games` waits until the panel is done with it after the game.
+#[cfg(feature = "ps1")]
+pub fn panel_lines() -> *mut u8 {
+    const LINE: usize = 128;
+    const { assert!(SIZE >= platform::board::LINE_MEMORY + LINE) };
+    let start = REGION.0.get().cast::<u8>();
+    start.wrapping_add(start.align_offset(LINE))
+}
+
 /// The GBA's internal work RAM, in the session region.
 pub struct GbaIwram(&'static mut [u32; IWRAM_WORDS]);
 

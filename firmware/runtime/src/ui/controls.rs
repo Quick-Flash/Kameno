@@ -473,6 +473,11 @@ pub(super) struct GameMargins {
     state: Option<(Show, u16, Layout)>,
     #[cfg(feature = "ps1")]
     overlap: [alloc::vec::Vec<(u16, u16, u16)>; 10],
+    /// The panel stretches the picture (`Display::present_lines_at`), so the buttons are in its
+    /// lines too. Then `pixels` has those of `overlap`.
+    lines: bool,
+    #[cfg(feature = "ps1")]
+    pixels: [alloc::vec::Vec<u16>; 10],
     #[cfg(feature = "ps1")]
     pub(super) dirty: bool,
     #[cfg(feature = "ps1")]
@@ -488,6 +493,9 @@ impl Default for GameMargins {
             state: None,
             #[cfg(feature = "ps1")]
             overlap: Default::default(),
+            lines: false,
+            #[cfg(feature = "ps1")]
+            pixels: Default::default(),
             #[cfg(feature = "ps1")]
             dirty: true,
             #[cfg(feature = "ps1")]
@@ -526,9 +534,10 @@ impl GameMargins {
         }
     }
 
-    pub(super) fn update(&mut self, show: Show, held: u16, layout: Layout) {
+    pub(super) fn update(&mut self, show: Show, held: u16, layout: Layout, lines: bool) {
         #[cfg(feature = "ps1")]
-        let previous = self.state;
+        let previous = self.state.filter(|_| self.lines == lines);
+        self.lines = lines;
         #[cfg(feature = "ps1")]
         if previous != Some((show, held, layout)) {
             self.dirty = true;
@@ -578,6 +587,23 @@ impl GameMargins {
                 spans.clear();
                 let rect = turned(rect);
                 let end = rect.right().min(912);
+                if lines {
+                    let pixels = &mut self.pixels[index];
+                    pixels.clear();
+                    for row in Self::line_rows(rect) {
+                        let mut start = None;
+                        for x in rect.x.max(112)..=end {
+                            let pixel = if x < end { Self::line_pixel(strip, row, (x - origin) as usize) } else { 0 };
+                            if pixel != 0 {
+                                start.get_or_insert(x);
+                                pixels.push(pixel);
+                            } else if let Some(start) = start.take() {
+                                spans.push((row as u16, start as u16, (x - start) as u16));
+                            }
+                        }
+                    }
+                    continue;
+                }
                 for row in rect.y..rect.bottom() {
                     let mut x = rect.x.max(112);
                     while x < end {
@@ -628,6 +654,22 @@ impl GameMargins {
     pub(super) fn draw_ps1_overlap(&self, fb: &mut FrameBuffer<'_>) {
         let (target, stride) = fb.pixels_mut();
         let side = frame_ui::screens::gamepad::SIDE as usize;
+        if self.lines {
+            for (spans, pixels) in self.overlap.iter().zip(&self.pixels) {
+                let mut pixels = pixels.as_slice();
+                for &(row, x, len) in spans {
+                    let to = usize::from(row) * stride + usize::from(x);
+                    let (Some(out), Some((src, rest))) =
+                        (target.get_mut(to..to + usize::from(len)), pixels.split_at_checked(usize::from(len)))
+                    else {
+                        break;
+                    };
+                    out.copy_from_slice(src);
+                    pixels = rest;
+                }
+            }
+            return;
+        }
         for &(row, x, len) in self.overlap.iter().flatten() {
             let (row, x, len) = (row as usize, x as usize, len as usize);
             let (strip, origin) = if x < side { (&self.right, 0) } else { (&self.left, 1024 - side) };
@@ -686,6 +728,27 @@ impl GameMargins {
         }
     }
 
+    /// The lines of the picture that the panel stretches over the stored rows of `rect`.
+    fn line_rows(rect: Rect) -> core::ops::Range<usize> {
+        rect.y as usize * 2 / 5..(rect.bottom() as usize * 2).div_ceil(5)
+    }
+
+    /// A pixel of a line: the mean of those in the 2 or 3 rows of `strip` that it stands for. Black
+    /// is left out, as the picture shows through it.
+    fn line_pixel(strip: &[u16], line: usize, x: usize) -> u16 {
+        let side = frame_ui::screens::gamepad::SIDE as usize;
+        let rows = (line * 5).div_ceil(2)..((line + 1) * 5).div_ceil(2);
+        let all = rows.len();
+        let (mut red, mut green, mut blue, mut n) = (0, 0, 0, 0);
+        for pixel in rows.filter_map(|row| strip.get(row * side + x)).filter(|&&pixel| pixel != 0) {
+            red += pixel >> 11;
+            green += pixel >> 5 & 63;
+            blue += pixel & 31;
+            n += 1;
+        }
+        if usize::from(n) * 2 < all { 0 } else { (red / n) << 11 | (green / n) << 5 | blue / n }
+    }
+
     fn copy_rect(&self, fb: &mut FrameBuffer<'_>, rect: Rect) {
         let (target, stride) = fb.pixels_mut();
         let side = frame_ui::screens::gamepad::SIDE as usize;
@@ -702,6 +765,16 @@ impl GameMargins {
         // Both stored turned: the same stored rectangle in each.
         let stored = turned(rect);
         let source_x = (stored.x - (Self::WIDTH - x_origin - side as i32)) as usize;
+        if self.lines {
+            for row in Self::line_rows(stored) {
+                let start = row * stride + stored.x as usize;
+                let Some(out) = target.get_mut(start..start + rect.w as usize) else { break };
+                for (x, out) in out.iter_mut().enumerate() {
+                    *out = Self::line_pixel(source_surface, row, source_x + x);
+                }
+            }
+            return;
+        }
         for row in stored.y as usize..stored.bottom() as usize {
             let source = row * side + source_x;
             let destination = row * stride + stored.x as usize;

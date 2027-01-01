@@ -1551,6 +1551,7 @@ dependencies = [
  "bitflags 2.13.2",
  "kameno-pie",
  "lz4_flex",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]

@@ -25,9 +25,9 @@ fn custom_pre_backtrace() {
     platform_p4::logger::flush();
 }
 
-/// Core 1 runs the executor and any task stolen onto it. 48 KiB: it peaks
+/// Core 1 runs the executor and any task stolen onto it. 44 KiB: it peaks
 /// at ~38 KiB in GBA and ~16 KiB in PS1.
-static APP_STACK: ConstStaticCell<Stack<49152>> = ConstStaticCell::new(Stack::new());
+static APP_STACK: ConstStaticCell<Stack<45056>> = ConstStaticCell::new(Stack::new());
 
 /// Kameno app: platform start-up, core 1 executor, core 0 executor.
 #[cfg(not(any(feature = "bringup", feature = "sched-probe")))]

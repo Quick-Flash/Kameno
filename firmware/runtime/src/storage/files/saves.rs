@@ -71,14 +71,18 @@ impl SaveName {
         self.gba_sidecar(b".gba.rtc")
     }
 
-    /// The list of code a GBA game has used (`name.gba.jit`).
+    /// The list of code a GBA or PS1 game has used (`name.gba.jit`).
     pub fn code_sidecar(&self) -> Option<Self> {
-        self.gba_sidecar(b".gba.jit")
+        self.gba_sidecar(b".gba.jit").or_else(|| self.sidecar(".ps1.sav", b".ps1.jit"))
     }
 
     fn gba_sidecar(&self, suffix: &[u8; 8]) -> Option<Self> {
+        self.sidecar(".gba.sav", suffix)
+    }
+
+    fn sidecar(&self, of: &str, suffix: &[u8; 8]) -> Option<Self> {
         let mut sidecar = *self;
-        let suffix_start = self.as_str().strip_suffix(".gba.sav")?.len();
+        let suffix_start = self.as_str().strip_suffix(of)?.len();
         sidecar.buf.get_mut(suffix_start..self.len)?.copy_from_slice(suffix);
         Some(sidecar)
     }

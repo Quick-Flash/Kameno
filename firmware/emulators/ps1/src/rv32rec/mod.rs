@@ -9,6 +9,8 @@
 #![cfg_attr(not(target_os = "none"), allow(dead_code))]
 
 #[cfg(target_os = "none")]
+pub(crate) mod ahead;
+#[cfg(target_os = "none")]
 mod cache;
 #[cfg(target_os = "none")]
 mod ff;
@@ -53,7 +55,7 @@ pub(super) const PAGES: usize = RAM_WORDS / PAGE_WORDS as usize;
 pub(super) const DGROUP_WORDS: usize = 64;
 pub(super) const DGROUPS: usize = RAM_WORDS / DGROUP_WORDS;
 
-const RV32REC_CODE_KB: usize = 4096;
+const RV32REC_CODE_KB: usize = 5632;
 const CODE_SIZE: usize = RV32REC_CODE_KB * 1024;
 pub(super) const LINKS: usize = if RV32REC_CODE_KB * 7 / 2 > 16384 {
     RV32REC_CODE_KB * 7 / 2
@@ -84,7 +86,10 @@ const RV32REC_SPAN_BYTES: usize = 512;
 const SPANS_MAX: usize = 0xffff;
 pub(super) const GRAN_SHIFT: u32 = 8;
 pub(super) const BINS: usize = 16;
-pub(super) const CURSOR_MIN: u32 = 64 * 1024;
+/// What blocks translated ahead leave free of each region. A block's slow loads and stores are only
+/// built when it runs, and in its region: without room there, again each time. Driver went from 59
+/// to 20 fps. They take about 5 % of the blocks' size.
+pub(super) const CURSOR_MIN: u32 = 96 * 1024;
 pub(super) const RV32REC_INSN_ROOM: usize = 384;
 pub(super) const HOLE_SLACK: usize = 3 * RV32REC_INSN_ROOM + BLOCK_ALIGN;
 pub(super) const HINTS: usize = 4096;
@@ -130,7 +135,8 @@ pub(super) const RV32REC_T1_ALL: u32 = 1;
 pub(super) const T1_COUNT_N: usize = 256;
 pub(super) const T1_FAIL_MAX: u32 = 4;
 pub(super) const T1_SIG_N: usize = 4096;
-pub(super) const T1_FLUSH_FAILS: u32 = 32;
+/// In a second, or in `T1_WINDOW` translations. A block fails 4 times at most.
+pub(super) const T1_FLUSH_FAILS: u32 = 256;
 pub(super) const T1_WINDOW: u32 = 1024;
 
 pub(super) const RV32REC_JRC_SLOT: usize = 12;
@@ -1615,6 +1621,7 @@ unsafe fn jit_init() {
     }
     rec.enabled = 1;
     unsafe { flush_all() };
+    runtime::forget_arrivals();
     log::info!("RV32 recompiler: {} KiB code cache", CODE_SIZE / 1024);
 }
 

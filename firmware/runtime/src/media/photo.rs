@@ -82,8 +82,13 @@ pub async fn release_for_game() {
     warn!("photo: pictures still held after 1 s");
 }
 
-/// The emulator is done: photos may load again.
+/// Photos that did not load may only have lacked the memory a game held:
+/// try them again.
+static RETRY_FAILED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The emulator is done, or waits off screen: photos may load again.
 pub fn resume() {
+    RETRY_FAILED.store(true, core::sync::atomic::Ordering::Release);
     RELEASE.store(false, core::sync::atomic::Ordering::Release);
     GALLERY_CHANGED.signal(());
 }
@@ -493,6 +498,11 @@ pub async fn run(fs: &'static FatFs) {
                 save_album().await;
                 start_from(0, count);
                 continue;
+            }
+        }
+        if RETRY_FAILED.swap(false, core::sync::atomic::Ordering::AcqRel) {
+            for name in names.iter_mut().take(count) {
+                name.failed = false;
             }
         }
         note_showing(names.get(..count).unwrap_or(&[]));

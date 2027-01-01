@@ -656,6 +656,15 @@ unsafe fn cursor_find() -> u32 {
     best
 }
 
+/// Whether a block can be translated ahead without dropping others.
+pub(super) unsafe fn room_ahead() -> bool {
+    // SAFETY: the cursor is a span.
+    unsafe {
+        let rec = &*(&raw const REC);
+        (*rec.spans.add(rec.cursor as usize)).size >= CURSOR_MIN || cursor_find() != 0
+    }
+}
+
 unsafe fn take(id: u32, used: u32) -> u32 {
     let rec = unsafe { &mut *(&raw mut REC) };
     if id != rec.cursor as u32 {
@@ -1046,7 +1055,14 @@ unsafe fn victim_region() -> u32 {
 
 unsafe fn room_take(need: usize, fit: u32) -> u32 {
     let rec = unsafe { &mut *(&raw mut REC) };
-    let mut reserve = if rec.env.lazy != 0 { BUILD_RESERVE } else { 0 };
+    let ahead = unsafe { crate::rv32_gen::sp_given };
+    let mut reserve = if ahead {
+        CURSOR_MIN as usize - need
+    } else if rec.env.lazy != 0 {
+        BUILD_RESERVE
+    } else {
+        0
+    };
     for _ in 0..=rec.regions {
         if rec.failed != 0 {
             break;
@@ -1055,7 +1071,7 @@ unsafe fn room_take(need: usize, fit: u32) -> u32 {
             if (unsafe { (*rec.spans.add(rec.cursor as usize)).size } as usize) >= need + reserve {
                 return rec.cursor as u32;
             }
-            if fit != 0 {
+            if fit != 0 && !ahead {
                 let id = unsafe { bin_fit(-1, fit) };
                 if id != 0 {
                     return id;
@@ -1905,6 +1921,7 @@ unsafe fn compile_inner(pc: u32, word: u32) -> *mut u8 {
         e += 1;
     }
     unsafe { link_to(pc, body) };
+    unsafe { super::ahead::remember(pc, word, words) };
     rec.block_count += 1;
     rec.guest_words += words;
     rec.covered_words += covered;

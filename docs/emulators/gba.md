@@ -6,6 +6,22 @@
 
 [Reproduce benchmarks](../../tools/emulators/gba/README.md).
 
+## Large cartridges load again (2027-01-01)
+
+Since the firmware runs from PSRAM (5 MB), games of 16 and 32 MB did not start: about 19.5 MB is
+free, 15 of it in one piece.
+
+- 16 MB: paged with LZ4 when it does not fit in one piece. Emerald packs to 8 MB, loads in 5 s and
+  runs at full speed.
+- 32 MB: pages are packed with deflate. Red Rescue Team takes 12 MB, not the 16.5 of LZ4. Packing
+  makes it load in 25 s. The PS1 list of blocks (224 KB) is on the heap now, only while
+  a PS1 game runs.
+- Code arena for Red Rescue Team: 1 MiB is left. The Tiny Woods replay still ran at full speed over
+  16,200 frames: no frame undrawn, no sound gaps after the first 300. The longest frame, when new
+  code is translated, was 75 ms.
+- The packer's state starts on the stack: it runs on the deep stack (`offload::DEEP`), as on core
+  0's it crashed.
+
 ## Red Rescue Team at full speed (2026-12-23)
 
 The game counted 60 fps but showed about 36 pictures a second, then 53 with

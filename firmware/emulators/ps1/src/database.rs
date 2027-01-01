@@ -66,9 +66,10 @@ const NEEDS_INTERLACE_DB: &[&str] = &["SLES00483"];
 const KEEP_STALLS_DB: &[&str] = &["TEKKEN3SL", "SLUS00402", "SCES01237", "SLPS01300"];
 
 const CYCLE_MULTIPLIER_OVERRIDES: &[(i32, &[&str])] = &[
-    // Gran Turismo 2 Arcade (US) & Tony Hawk's Pro Skater 2 (US): 1.75 cycles/insn
-    // so both games maintain their native 30 fps target in 3D gameplay.
-    (175, &["SCUS94455", "SLUS01066"]),
+    // Gran Turismo 2 Arcade (US): 1.75 cycles/insn keeps its 30 fps in races.
+    // Tony Hawk's Pro Skater 2 had it too, but then runs below full speed, and
+    // the sound is stretched and lower for it.
+    (175, &["SCUS94455"]),
     (202, &["SLPS01868"]),
     (190, &["SLPS02528", "SLPS02636"]),
     (174, &["SLES00477"]),

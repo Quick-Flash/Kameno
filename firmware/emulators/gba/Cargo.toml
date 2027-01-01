@@ -22,6 +22,7 @@ bitfield = "0.19"
 bitflags = "2"
 kameno-pie = { path = "../../hardware/pie" }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 
 [[example]]

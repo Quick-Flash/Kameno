@@ -43,10 +43,320 @@ const FIFO_EMPTY_THRESHOLD: u32 = 1024 - DMA_BURST_LEN;
 
 // ── Static link-list storage ──────────────────────────────────────────────────
 
-static LLI_STORAGE: NonReentrantMutex<InternalMemory<[VdmaLinkItem; NUM_LLIS]>> =
-    NonReentrantMutex::new(InternalMemory::new(
-        [const { VdmaLinkItem::zeroed() }; NUM_LLIS],
-    ));
+/// LLIs for whole frames, and for the lines of [`DsiDpi::commit_lines_at`].
+struct Lists {
+    frames: [VdmaLinkItem; NUM_LLIS],
+    lines: [VdmaLinkItem; RING_LINES],
+}
+
+static SCAN: NonReentrantMutex<Scan> = NonReentrantMutex::new(Scan {
+    lists: InternalMemory::new(Lists {
+        frames: [const { VdmaLinkItem::zeroed() }; NUM_LLIS],
+        lines: [const { VdmaLinkItem::zeroed() }; RING_LINES],
+    }),
+    mode: Mode::Frames,
+    pending: None,
+    fb_size: 0,
+    shown: 0,
+    slots: 0,
+    half: 0,
+});
+
+// ── Lines from internal RAM ───────────────────────────────────────────────────
+
+// Kameno: a picture of 240 lines fills the 600 of the panel without 600 lines in PSRAM. Each of its
+// lines is copied to internal RAM once for each refresh, and the DMA reads it there 2 or 3 times.
+// This leaves 60 % of the refresh's reads out of PSRAM, and as much of the drawing.
+//
+// The lines go through 8 slots, and the ring of 20 LLIs shows each slot as often as its line: 0 0 0
+// 1 1 2 2 2 3 3. An interrupt after each half of the ring fills the 4 slots that it leaves.
+
+/// Bytes of a line: 1024 RGB565 pixels.
+const LINE: usize = 2048;
+/// Lines of the picture, and of the panel.
+const PICTURE_LINES: usize = 240;
+const PANEL_LINES: usize = 600;
+const RING_LINES: usize = 20;
+const HALF: usize = RING_LINES / 2;
+/// Lines of the picture in half a ring.
+const HALF_SLOTS: usize = HALF * PICTURE_LINES / PANEL_LINES;
+/// Halves of the ring in a frame.
+const HALVES: u8 = (PANEL_LINES / HALF) as u8;
+/// Bytes of internal RAM that [`DsiDpi::commit_lines_at`] needs.
+pub const LINE_MEMORY: usize = 2 * HALF_SLOTS * LINE;
+/// The block of the last line, in 4 bits as the bridge counts.
+const LAST_BLOCK: u8 = (PANEL_LINES % 16) as u8;
+/// Lines of the ring that wait for the interrupt: the last one of a frame until the bridge knows that
+/// the frame ends there, and one of the next frame before the bridge would take it for the end. The
+/// bridge never goes on after a frame whose end it missed.
+const END_GATE: usize = RING_LINES - 1;
+const START_GATE: usize = LAST_BLOCK as usize - 1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Each block is a frame.
+    Frames,
+    /// The last whole frame is being sent, then come lines.
+    ToLines,
+    /// Each block is a line.
+    Lines,
+    /// The last lines are being sent, then come whole frames.
+    ToFrames,
+}
+
+/// A commit that waits for its frame.
+#[derive(Clone, Copy)]
+struct Pending {
+    count: u32,
+    source: u32,
+    /// The internal RAM for its lines, or 0 for a whole frame.
+    slots: u32,
+}
+
+/// What the DMA sends. Changed by the commits and by the interrupt.
+struct Scan {
+    lists: InternalMemory<Lists>,
+    mode: Mode,
+    pending: Option<Pending>,
+    fb_size: usize,
+    /// The picture whose lines are shown, and its slots.
+    shown: u32,
+    slots: u32,
+    /// The half of the ring that is being sent, counted from the start of the frame.
+    half: u8,
+}
+
+/// Tells the bridge which blocks end a frame. It starts a frame only after the last one ended.
+///
+/// The bridge counts the blocks of a frame in 4 bits and compares them with `count` at the end of
+/// each. 0 is never reached. `None`: each block is a frame.
+#[inline(always)]
+fn frame_ends_at(count: Option<u8>) {
+    let bridge = MIPI_DSI_BRIDGE::regs();
+    bridge
+        .dma_flow_ctrl()
+        .modify(|_, w| unsafe { w.dma_flow_multiblk_num().bits(count.unwrap_or(1)) });
+    bridge
+        .dma_frame_interval()
+        .modify(|_, w| w.dma_multiblk_en().bit(count.is_some()));
+}
+
+impl Scan {
+    /// A commit whose frame comes after `done` frames.
+    #[inline(always)]
+    fn take_pending(&mut self, done: u32) -> Option<Pending> {
+        self.pending
+            .take_if(|pending| done.wrapping_sub(pending.count).cast_signed() >= 0)
+    }
+
+    /// After a block. `done`: it was complete, `stopped`: the DMA waits for an LLI to be armed.
+    #[inline(always)]
+    fn block_done(&mut self, channel_id: usize, done: bool, stopped: bool) {
+        match self.mode {
+            Mode::Frames => {
+                let pending = if done {
+                    let count = FRAMES_DONE.fetch_add(1, atomic::Ordering::Release).wrapping_add(1);
+                    self.take_pending(count)
+                } else {
+                    None
+                };
+                if let Some(pending) = pending {
+                    if pending.slots == 0 {
+                        self.show_frame(pending.source);
+                    } else if stopped {
+                        // `start_lines` needs the DMA to send a frame now.
+                        self.pending = Some(pending);
+                        self.rearm_frames();
+                    } else {
+                        self.start_lines(pending);
+                    }
+                } else {
+                    self.rearm_frames();
+                }
+            }
+            Mode::ToLines => {
+                if done {
+                    FRAMES_DONE.fetch_add(1, atomic::Ordering::Release);
+                    frame_ends_at(Some(0));
+                    self.mode = Mode::Lines;
+                    // The DMA waits at the first line for this.
+                    let mut lists = self.lists.get_mut();
+                    for lli in lists.frames.iter() {
+                        lli.arm(false);
+                    }
+                    lists.writeback();
+                }
+            }
+            Mode::Lines | Mode::ToFrames => {
+                // The position counts, not the interrupts: a late one stands for two halves, or comes
+                // for a half that was already seen here.
+                let mut halves = 0;
+                while self.is_half_sent(channel_id, done, stopped, halves == 0) {
+                    self.half_done();
+                    halves += 1;
+                    if self.mode == Mode::Frames || halves == 2 {
+                        break;
+                    }
+                }
+                if halves == 2 {
+                    LATE.fetch_add(1, atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn rearm_frames(&mut self) {
+        let mut lists = self.lists.get_mut();
+        for lli in lists.frames.iter() {
+            lli.rearm();
+        }
+        lists.writeback();
+    }
+
+    /// Whole frames from `source`, for a DMA that does not run.
+    fn set_up_frames(&mut self, source: u32) {
+        self.mode = Mode::Frames;
+        self.pending = None;
+        let fb_size = self.fb_size;
+        let mut lists = self.lists.get_mut();
+        for i in 0..NUM_LLIS {
+            let next = &raw const lists.frames[(i + 1) % NUM_LLIS];
+            lists.frames[i].configure(source, fb_size, next);
+        }
+        // Flush the LLI descriptors from CPU cache → SRAM so the DMA sees them.
+        lists.writeback();
+    }
+
+    /// Shows `source` from the next frame that the DMA loads.
+    #[inline(always)]
+    fn show_frame(&mut self, source: u32) {
+        let mut lists = self.lists.get_mut();
+        for lli in lists.frames.iter() {
+            lli.set_source(source);
+            lli.rearm();
+        }
+        lists.writeback();
+    }
+
+    /// Lets lines follow the frame that is being sent.
+    fn start_lines(&mut self, pending: Pending) {
+        self.shown = pending.source;
+        self.slots = pending.slots;
+        self.half = 0;
+        self.mode = Mode::ToLines;
+        let slots = self.slots;
+        let mut lists = self.lists.get_mut();
+        for i in 0..RING_LINES {
+            let slot = i * PICTURE_LINES / PANEL_LINES;
+            let next = &raw const lists.lines[(i + 1) % RING_LINES];
+            lists.lines[i].configure(slots + (slot * LINE) as u32, LINE, next);
+            lists.lines[i].arm(i % HALF == HALF - 1);
+        }
+        // The DMA has loaded all of the LLI that it uses, and its next one becomes the first line.
+        let second = &raw const lists.lines[1];
+        for lli in lists.frames.iter() {
+            lli.configure(slots, LINE, second);
+            lli.disarm();
+        }
+        lists.writeback();
+        super::vdma::copy(self.shown, slots, LINE_MEMORY as u32);
+    }
+
+    /// Whether the DMA has sent all of [`Self::half`]. `first`: none was counted since the interrupt.
+    #[inline(always)]
+    fn is_half_sent(&self, channel_id: usize, done: bool, stopped: bool, first: bool) -> bool {
+        const HALF_BYTES: u32 = (HALF_SLOTS * LINE) as u32;
+        let at = VdmaChannel::source_address_of(channel_id).wrapping_sub(self.slots);
+        if at > LINE_MEMORY as u32 {
+            // At a whole frame: the one after the lines, or the one before them.
+            return self.mode == Mode::ToFrames;
+        }
+        let half = u32::from(self.half % 2);
+        if at % HALF_BYTES != 0 {
+            return at / HALF_BYTES != half;
+        }
+        // Between two halves.
+        let sent = at == (half + 1) * HALF_BYTES || (half == 1 && at == 0);
+        // It stops at the last line of a frame, or at a half that was not filled since it was sent.
+        // Then it also sent the one after that.
+        let stopped = stopped && self.half != HALVES - 1;
+        if sent { stopped || (done && first) } else { stopped && first }
+    }
+
+    /// The DMA has sent half a ring of lines: fills it with those after the next half.
+    #[inline(always)]
+    fn half_done(&mut self) {
+        let half = self.half;
+        self.half = (half + 1) % HALVES;
+        if half == HALVES - 2 {
+            frame_ends_at(Some(LAST_BLOCK));
+            self.next_picture();
+            self.arm_line(END_GATE);
+        } else if half == HALVES - 1 {
+            FRAMES_DONE.fetch_add(1, atomic::Ordering::Release);
+            if self.mode == Mode::ToFrames {
+                frame_ends_at(None);
+                self.mode = Mode::Frames;
+                return;
+            }
+            frame_ends_at(Some(0));
+            self.arm_line(START_GATE);
+        }
+        if self.mode == Mode::ToFrames {
+            return;
+        }
+        // The half after the next one goes where this one was.
+        let fill = (half + 2) % HALVES;
+        let ring_half = usize::from(half % 2);
+        let gate = if fill == 0 {
+            START_GATE
+        } else if fill == HALVES - 1 {
+            END_GATE
+        } else {
+            RING_LINES
+        };
+        let mut lists = self.lists.get_mut();
+        for (i, lli) in lists.lines.iter().enumerate().skip(ring_half * HALF).take(HALF) {
+            if i != gate {
+                lli.arm(i % HALF == HALF - 1);
+            }
+        }
+        lists.writeback();
+        let bytes = (HALF_SLOTS * LINE) as u32;
+        super::vdma::copy(self.shown + u32::from(fill) * bytes, self.slots + ring_half as u32 * bytes, bytes);
+    }
+
+    #[inline(always)]
+    fn arm_line(&mut self, line: usize) {
+        let mut lists = self.lists.get_mut();
+        lists.lines[line].arm(line % HALF == HALF - 1);
+        lists.writeback();
+    }
+
+    /// The last half of a frame begins: chooses what the next frame shows.
+    #[inline(always)]
+    fn next_picture(&mut self) {
+        let next = FRAMES_DONE.load(atomic::Ordering::Relaxed).wrapping_add(1);
+        let Some(Pending { source, slots, .. }) = self.take_pending(next) else {
+            return;
+        };
+        if slots != 0 {
+            self.shown = source;
+            return;
+        }
+        self.mode = Mode::ToFrames;
+        let fb_size = self.fb_size;
+        let mut lists = self.lists.get_mut();
+        let [first, second] = lists.frames.each_ref().map(|lli| &raw const *lli);
+        lists.lines[0].configure(source, fb_size, second);
+        lists.frames[1].configure(source, fb_size, first);
+        lists.frames[0].configure(source, fb_size, second);
+        // The interrupt arms it, with the picture to show by then.
+        lists.frames[0].disarm();
+        lists.writeback();
+    }
+}
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -168,28 +478,33 @@ fn vdma_block_done_isr() {
     let status = ch.intstatus0().read();
     let stopped = status.ch1_shadowreg_or_lli_invalid_err_intstat().bit_is_set();
     let is_done = status.ch1_block_tfr_done_intstat().bit_is_set();
-    ch.intclear0().write(|w| unsafe { w.bits(0xFFFFFFFF) });
+    // Kameno: only what was seen, or one that comes now would be lost.
+    ch.intclear0().write(|w| unsafe { w.bits(status.bits()) });
 
-    LLI_STORAGE.with(|storage| {
-        let mut storage = storage.get_mut();
-        for lli in storage.iter() {
-            lli.rearm();
-        }
-
-        storage.writeback();
-    });
+    SCAN.with(|scan| scan.block_done(channel_id, is_done, stopped));
 
     if stopped {
         VdmaChannel::resume_at(channel_id);
-    }
-    if is_done {
-        FRAMES_DONE.fetch_add(1, atomic::Ordering::Release);
     }
     WAKER.wake();
 }
 
 /// Frame blocks that the VDMA completed, counted by `vdma_block_done_isr`.
 static FRAMES_DONE: atomic::AtomicU32 = atomic::AtomicU32::new(0);
+
+/// Kameno: how often the interrupt came too late for lines.
+static LATE: atomic::AtomicU32 = atomic::AtomicU32::new(0);
+
+/// Kameno: times since the start that the interrupt came late for lines of
+/// [`DsiDpi::commit_lines_at`].
+pub fn late_lines() -> u32 {
+    LATE.load(atomic::Ordering::Relaxed)
+}
+
+/// Kameno: whether the DMA reads the internal RAM of [`DsiDpi::commit_lines_at`], or will soon.
+pub fn uses_line_memory() -> bool {
+    SCAN.with(|scan| scan.mode != Mode::Frames || scan.pending.is_some_and(|pending| pending.slots != 0))
+}
 
 /// Kameno: frame blocks that the DMA has sent to the panel since the start.
 pub fn frames_done() -> u32 {
@@ -420,15 +735,9 @@ impl<'d> DsiDpi<'d> {
         let vdma_channel_id = bus.guard.vdma_channel_id;
         VDMA_ISR_CHANNEL.store(vdma_channel_id, atomic::Ordering::Relaxed);
 
-        LLI_STORAGE.with(|storage| {
-            let mut storage = storage.get_mut();
-            for i in 0..NUM_LLIS {
-                let next = &raw const storage[(i + 1) % NUM_LLIS];
-                storage[i].configure(fb_ptrs[0] as u32, fb_size, next);
-            }
-
-            // Flush the LLI descriptors from CPU cache → SRAM so the DMA sees them.
-            storage.writeback();
+        SCAN.with(|scan| {
+            scan.fb_size = fb_size;
+            scan.set_up_frames(fb_ptrs[0] as u32);
         });
 
         // ── VDMA block-done interrupt ──────────────────────────────────────
@@ -436,7 +745,7 @@ impl<'d> DsiDpi<'d> {
         interrupt::bind_handler(Interrupt::DMA, vdma_block_done_isr);
 
         let mut channel = VdmaChannel::new(vdma_channel_id);
-        LLI_STORAGE.with(|storage| channel.start(&storage.get_mut()[0]));
+        SCAN.with(|scan| channel.start(&scan.lists.get_mut().frames[0]));
 
         // ── Enable video mode ──────────────────────────────────────────────
         host.mode_cfg()
@@ -517,28 +826,58 @@ impl<'d> DsiDpi<'d> {
     /// interrupt handler, which fires after every frame block and keeps the
     /// DMA channel running indefinitely without software restarts.
     pub fn commit(&mut self) {
+        self.commit_at(frames_done());
+    }
+
+    /// Kameno: [`Self::commit`] once [`frames_done`] is `count`, from the
+    /// interrupt, so that the frame on screen does not depend on when this
+    /// task runs. At once if it is that already.
+    pub fn commit_at(&mut self, count: u32) {
+        self.commit_from(count, self.fb_size, 0);
+    }
+
+    /// Kameno: [`Self::commit_at`] for a picture in the first 240 lines of the back buffer, which
+    /// the DMA stretches to the 600 of the panel. It goes through `memory` ([`LINE_MEMORY`] bytes of
+    /// internal RAM), so that the refresh reads less PSRAM. Only for 1024 x 600 RGB565.
+    ///
+    /// # Safety
+    /// `memory` is internal RAM aligned to 128 bytes, and nothing else uses it until another commit,
+    /// with [`Self::commit_at`], and then until [`uses_line_memory`] is `false`.
+    pub unsafe fn commit_lines_at(&mut self, count: u32, memory: *mut u8) {
+        debug_assert!(self.fb_size == PANEL_LINES * LINE);
+        // What the CPU wrote there before must not land on the lines later.
+        unsafe { crate::soc::cache_writeback_addr(memory as u32, LINE_MEMORY as u32) };
+        self.commit_from(count, PICTURE_LINES * LINE, memory as u32);
+    }
+
+    fn commit_from(&mut self, count: u32, len: usize, slots: u32) {
         let back = (self.current_fb + 1) % self.num_fbs;
 
         // Flush back buffer: CPU cache → PSRAM.
         unsafe {
-            crate::soc::cache_writeback_addr(self.fb_ptrs[back] as u32, self.fb_size as u32);
+            crate::soc::cache_writeback_addr(self.fb_ptrs[back] as u32, len as u32);
         }
 
-        // Update sar_lo in every LLI to point at the new front buffer.
-        // The DMA latches sar_lo at the start of each block, so an in-progress
-        // block is unaffected; the new pixels appear on the next block boundary.
-        let src = self.fb_ptrs[back] as u32;
-        // The ISR runs only once for each frame, so write the LLIs back here.
-        LLI_STORAGE.with(|storage| {
-            let mut storage = storage.get_mut();
-            for lli in storage.iter() {
-                lli.set_source(src);
+        let source = self.fb_ptrs[back] as u32;
+        SCAN.with(|scan| {
+            let now = FRAMES_DONE.load(atomic::Ordering::Acquire);
+            if slots == 0 && scan.mode == Mode::Frames && count.wrapping_sub(now).cast_signed() <= 0 {
+                // The DMA latches sar_lo at the start of each block, so an in-progress block is
+                // unaffected; the new pixels appear on the next block boundary.
+                scan.pending = None;
+                let mut lists = scan.lists.get_mut();
+                for lli in lists.frames.iter() {
+                    lli.set_source(source);
+                }
+                lists.writeback();
+                self.commit_frame = now;
+            } else {
+                scan.pending = Some(Pending { count, source, slots });
+                self.commit_frame = if count.wrapping_sub(now).cast_signed() > 0 { count } else { now };
             }
-            storage.writeback();
         });
 
         self.current_fb = back;
-        self.commit_frame = FRAMES_DONE.load(atomic::Ordering::Acquire);
     }
 
     /// Returns `true` when the DMA reads the frame buffer of the last
@@ -553,6 +892,13 @@ impl<'d> DsiDpi<'d> {
         if self.num_fbs < 2 {
             return true;
         }
+        // Kameno: the last copy of the lines before is done well before the frame ends.
+        let (is_pending, mode) = SCAN.with(|scan| (scan.pending.is_some(), scan.mode));
+        match mode {
+            Mode::Lines | Mode::ToFrames => return !is_pending,
+            Mode::ToLines => return false,
+            Mode::Frames => {}
+        }
         let front = self.fb_ptrs[self.current_fb] as u32;
         // The address one past the previous buffer can equal the start of this
         // one, so only an address inside it shows that a block reads it.
@@ -561,6 +907,7 @@ impl<'d> DsiDpi<'d> {
             || FRAMES_DONE
                 .load(atomic::Ordering::Acquire)
                 .wrapping_sub(self.commit_frame)
+                .cast_signed()
                 >= 2
     }
 
@@ -621,14 +968,13 @@ impl<'d> DsiDpi<'d> {
         .await
     }
 
-    /// Kameno: arms all LLIs and tells the DMA to go on, if it stopped at one that was not.
+    /// Kameno: arms the LLIs of whole frames and tells the DMA to go on, if it stopped at one that was
+    /// not.
     pub fn resume(&mut self) {
-        LLI_STORAGE.with(|storage| {
-            let mut storage = storage.get_mut();
-            for lli in storage.iter() {
-                lli.rearm();
+        SCAN.with(|scan| {
+            if scan.mode == Mode::Frames {
+                scan.rearm_frames();
             }
-            storage.writeback();
         });
         self.channel.resume();
     }

@@ -17,7 +17,7 @@ const SYNC: usize = 12;
 /// The image is read a block of sectors at a time: 75 KB, a multiple of a
 /// cache line, so that the card's driver can read straight into it.
 const BLOCK: usize = 32 * SECTOR;
-const BLOCKS: usize = 48;
+const BLOCKS: usize = 24;
 
 #[repr(C, align(128))]
 struct Block([u8; BLOCK]);
@@ -88,15 +88,28 @@ pub fn insert(length: u64, sheet: &[u8]) -> bool {
     // A sheet with no index is one data track.
     drive.tracks = parse_tracks(sheet, &mut drive.starts).max(1);
     drive.sectors = (length / SECTOR as u64) as usize;
+    drop_cache();
+    fill_cache()
+}
+
+/// Give the cache's memory back, for as long as the console does not run.
+/// No read ahead may be going on.
+pub fn drop_cache() {
+    let drive = drive();
     drive.held = [usize::MAX; BLOCKS];
     drive.next = 0;
     drive.last = usize::MAX;
     drive.ahead = None;
     drive.cache.clear();
-    if drive.cache.try_reserve_exact(BLOCKS).is_err() {
+}
+
+/// Take the cache's memory; false while there is not enough.
+pub fn fill_cache() -> bool {
+    let drive = drive();
+    if drive.cache.try_reserve_exact(BLOCKS - drive.cache.len()).is_err() {
         return false;
     }
-    for _ in 0..BLOCKS {
+    while drive.cache.len() < BLOCKS {
         // SAFETY: the layout has a size.
         let block = unsafe { alloc_zeroed(Layout::new::<Block>()) }.cast::<Block>();
         if block.is_null() {

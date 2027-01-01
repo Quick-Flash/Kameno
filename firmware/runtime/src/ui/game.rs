@@ -57,6 +57,9 @@ pub struct Screen {
     pictures: (u32, u32),
     /// When the SNES's pictures are shown.
     cadence: kameno_snes::Cadence,
+    /// PS1: the refresh of the last picture, and how long pictures stayed.
+    shown_at: u32,
+    held: [u32; 5],
     pico_pictures: (u32, u32),
 }
 
@@ -74,6 +77,8 @@ impl Screen {
             blits: (0, 0, 0),
             pictures: (0, 0),
             cadence: kameno_snes::Cadence::new(),
+            shown_at: 0,
+            held: [0; 5],
             pico_pictures: (0, 0),
         }
     }
@@ -178,7 +183,9 @@ impl Screen {
             .await;
             return;
         }
-        self.margins.update(overlay.0, overlay.1, Layout::Ps1);
+        // The panel can stretch a low picture itself, with the buttons in its lines.
+        let lines = height <= platform::board::LINES && height % 2 == 0;
+        self.margins.update(overlay.0, overlay.1, Layout::Ps1, lines);
         {
             let mut fb = display.back_buffer();
             let address = fb.as_mut_ptr() as usize;
@@ -201,8 +208,8 @@ impl Screen {
                 }
             }
             let blends = self.margins.ps1_blends();
-            let blocks = if overlay.0 == Show::Nothing { &[][..] } else { &blends[..] };
-            let Some((generation, blended)) = PICTURES.blit_latest(&mut fb, 800, blocks, self.margins.dirty).await else {
+            let blocks = if lines || overlay.0 == Show::Nothing { &[][..] } else { &blends[..] };
+            let Some((generation, blended)) = PICTURES.blit_console(&mut fb, 800, lines, blocks, self.margins.dirty).await else {
                 Timer::after(Duration::from_millis(2)).await;
                 return;
             };
@@ -214,25 +221,45 @@ impl Screen {
                 self.margins.draw_ps1_overlap(&mut fb);
             }
         }
-        match display.present().await {
-            Ok(()) => {
+        // Each picture stays as long as the console showed it, however long it took to draw.
+        // The emulator leaves this task little time on this core, so the display
+        // puts the picture up when it is due.
+        let now = platform::board::scanout_frames();
+        let due = if self.last_draw.is_none_or(|(_, last, _)| last != key.1) {
+            self.cadence.refresh_for(key.1, now, PICTURES.pending_count())
+        } else {
+            now
+        };
+        if lines {
+            // SAFETY: a PS1 game runs, so the region is free for the panel, and `games` waits for
+            // the panel before it gives the region to another console.
+            unsafe { display.present_lines_at(due, crate::session::panel_lines()).await };
+        } else {
+            display.present_at(due).await;
+        }
+        {
                 if let Some((Some(GameSystem::Ps1), prev_gen, _)) = self.last_draw
                     && prev_gen != key.1
                 {
                     crate::games::ps1::PRESENTED.fetch_add(1, Relaxed);
+                    let shown = if due.wrapping_sub(now).cast_signed() > 0 { due } else { platform::board::scanout_frames() };
+                    let held = shown.wrapping_sub(self.shown_at).clamp(1, 5) as usize;
+                    if let Some(count) = self.held.get_mut(held - 1) {
+                        *count += 1;
+                    }
+                    self.shown_at = shown;
                     self.pictures.0 += 1;
                     self.pictures.1 += key.1.wrapping_sub(prev_gen).saturating_sub(1);
                     if self.pictures.0 == 300 {
                         info!(
-                            "Ps1 display: 300 new pictures presented, {} superseded",
-                            self.pictures.1
+                            "Ps1 display: 300 new pictures presented over {} vblanks, on screen 1/2/3/4/5+ refreshes {:?}, lines late since boot {:?}",
+                            self.pictures.1 + 300, self.held, platform::board::late_lines()
                         );
+                        self.held = [0; 5];
                         self.pictures = (0, 0);
                     }
                 }
                 self.last_draw = Some(key);
-            }
-            Err(e) => warn!("present failed: {:?}", e),
         }
     }
 
@@ -240,6 +267,13 @@ impl Screen {
         #[cfg(feature = "ps1")]
         if crate::games::ps1::RUNNING.load(Relaxed) {
             self.ps1_frame(display).await;
+            return;
+        }
+        // The PS1 game is over: give back the memory its last picture is shown with.
+        #[cfg(feature = "ps1")]
+        if platform::board::uses_line_memory() {
+            display.back_buffer().fill(0);
+            display.present_at(platform::board::scanout_frames()).await;
             return;
         }
         let system = crate::games::running_system();
@@ -329,7 +363,7 @@ impl Screen {
                         crate::games::controls::draw(&mut super::canvas(&mut fb), overlay.0, overlay.1, Layout::Gba);
                     }
                 } else {
-                    self.margins.update(overlay.0, overlay.1, layout(system));
+                    self.margins.update(overlay.0, overlay.1, layout(system), false);
                     let redraw_all = crop_dirty
                         || previous_overlay.is_none_or(|previous| {
                             previous.0 != overlay.0 && !GameMargins::only_menu(previous.0, overlay.0)
