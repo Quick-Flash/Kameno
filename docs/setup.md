@@ -53,6 +53,12 @@ Controller shows each control of the one used last lit while held, and changes w
 on; the frame remembers this per controller model (the last six). The D-pad
 and left stick always steer.
 
+Sticks, on the same screen, shows where the sticks are (ring) and what games
+get (dot). "Ignore the middle" is the dead zone. "Start at" skips the one games
+have themselves: raise it until a light push does something. Both count in PS1
+games, the only ones with sticks. Some of those, such as Driver, stop listening
+to the D-pad once the pad has sticks; turn "Sticks in PS1 games" off for them.
+
 In a game, Home on the pad, or Select and Start together, opens the game's
 menu, and the game waits: brightness, volume, the colors of black and white
 Game Boy games, the size of a GBA picture, and the ways to Games and Home.

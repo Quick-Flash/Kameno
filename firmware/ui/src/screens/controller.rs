@@ -21,6 +21,8 @@ pub enum Target {
     All,
     /// Back to the pad's defaults; while choosing, leave this one as it is.
     Defaults,
+    /// Tune the sticks.
+    Sticks,
 }
 
 pub struct Model<'a> {
@@ -39,6 +41,8 @@ const ORDER: [usize; CONTROLS] = [A, B, L, R, SELECT, START, MENU, UP, DOWN, LEF
 /// Those "Set up all" asks for; the D-pad steers already.
 pub const BUTTONS: [usize; 7] = [A, B, L, R, SELECT, START, MENU];
 
+/// The free cell beside the buttons.
+const STICKS: Rect = Rect::new(757, 244, 227, 116);
 const ALL: Rect = Rect::new(40, 514, 300, 64);
 const DEFAULTS: Rect = Rect::new(360, 514, 220, 64);
 
@@ -107,6 +111,9 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
         };
         c.text_fit(&SMALL, r.x + 20, r.y + 86, r.w - 40, muted, label);
     }
+    c.round_rect(STICKS, widgets::RADIUS, if m.pressed == Some(Target::Sticks) { theme::CARD_HI } else { theme::CARD }, 255);
+    c.text(&BODY, STICKS.x + 20, STICKS.y + 48, theme::TEXT, "Sticks");
+    c.text(&SMALL, STICKS.x + 20, STICKS.y + 86, theme::MUTED, "Tune them");
     let (all, defaults) = if m.choosing.is_some() { ("Stop", "Skip") } else { ("Set up all", "Defaults") };
     widgets::button(c, ALL, all, Kind::Primary, m.pressed == Some(Target::All));
     widgets::button(c, DEFAULTS, defaults, Kind::Normal, m.pressed == Some(Target::Defaults));
@@ -120,7 +127,7 @@ pub fn draw(c: &mut Canvas<'_>, m: &Model<'_>) {
 /// What is at (x, y); without a pad only the way back.
 pub fn target(pad: bool, x: i32, y: i32) -> Option<Target> {
     let cells = ORDER.iter().enumerate().map(|(i, &control)| (Target::Control(control), cell(i)));
-    [(Target::Back, widgets::BACK), (Target::All, ALL), (Target::Defaults, DEFAULTS)]
+    [(Target::Back, widgets::BACK), (Target::All, ALL), (Target::Defaults, DEFAULTS), (Target::Sticks, STICKS)]
         .into_iter()
         .chain(cells)
         .find(|(t, r)| (pad || *t == Target::Back) && r.contains(x, y))
@@ -164,6 +171,8 @@ mod tests {
             assert_eq!(target(true, x, y), Some(Target::Control(control)));
             assert_eq!(target(false, x, y), None);
         }
+        let (x, y) = STICKS.center();
+        assert_eq!(target(true, x, y), Some(Target::Sticks));
         let (x, y) = ALL.center();
         assert_eq!(target(true, x, y), Some(Target::All));
         let (x, y) = widgets::BACK.center();

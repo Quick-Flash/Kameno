@@ -121,29 +121,82 @@ pub fn button_name(pad: Pad, n: u8) -> Option<&'static str> {
     names.get(usize::from(n).checked_sub(1)?).copied()
 }
 
+/// How a pad's sticks reach the games that have sticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sticks {
+    /// How far from the middle a stick does nothing, percent.
+    pub dead: u8,
+    /// What the lightest push past that gives, percent: games ignore the
+    /// middle too, and this skips it.
+    pub start: u8,
+    /// Off, the pad has none, and the left one is a D-pad.
+    pub on: bool,
+}
+
+impl Default for Sticks {
+    fn default() -> Self {
+        Self { dead: 5, start: 0, on: true }
+    }
+}
+
+impl Sticks {
+    /// The sticks' positions as games get them.
+    pub fn tune(self, axes: [i16; 4]) -> [i16; 4] {
+        const FULL: i64 = 32_767;
+        let [dead, start] = [self.dead, self.start].map(|percent| FULL * i64::from(percent.min(99)) / 100);
+        let one = |x: i16, y: i16| {
+            let (x, y) = (i64::from(x), i64::from(y));
+            let far = (x * x + y * y).isqrt();
+            if far <= dead {
+                return [0; 2];
+            }
+            let to = start + (FULL - start) * (far - dead) / (FULL - dead);
+            [x, y].map(|axis| (axis * to / far).clamp(-FULL - 1, FULL) as i16)
+        };
+        let [lx, ly, rx, ry] = axes;
+        let ([lx, ly], [rx, ry]) = (one(lx, ly), one(rx, ry));
+        [lx, ly, rx, ry]
+    }
+
+    fn to_bytes(self) -> [u8; STICKS] {
+        [self.dead, self.start, u8::from(self.on)]
+    }
+
+    fn from_bytes([dead, start, on]: [u8; STICKS]) -> Self {
+        Self { dead, start, on: on != 0 }
+    }
+}
+
+const STICKS: usize = 3;
+
 /// Models remembered; the one set longest ago makes room.
 const SAVED: usize = 6;
+/// The longest entry: a map.
 const ENTRY: usize = 4 + CONTROLS;
 
-/// The maps changed from their defaults, newest first, as stored.
+pub type MapTable = Table<CONTROLS>;
+pub type StickTable = Table<STICKS>;
+
+/// What was changed from its default, `N` bytes for a model, newest first,
+/// as stored.
 #[derive(Clone, Copy)]
-pub struct MapTable {
-    bytes: [u8; Self::SIZE],
+pub struct Table<const N: usize> {
+    bytes: [u8; SIZE],
     len: usize,
 }
 
-impl MapTable {
-    /// Most bytes stored.
-    pub const SIZE: usize = SAVED * ENTRY;
+/// Most bytes stored.
+pub const SIZE: usize = SAVED * ENTRY;
 
+impl<const N: usize> Table<N> {
     pub const fn new() -> Self {
-        Self { bytes: [0; Self::SIZE], len: 0 }
+        Self { bytes: [0; SIZE], len: 0 }
     }
 
     /// From stored bytes; an entry cut short is dropped.
     pub fn from_bytes(stored: &[u8]) -> Self {
         let mut table = Self::new();
-        table.len = stored.len().min(Self::SIZE) / ENTRY * ENTRY;
+        table.len = stored.len().min(SAVED * (4 + N)) / (4 + N) * (4 + N);
         for (to, from) in table.bytes.iter_mut().zip(stored).take(table.len) {
             *to = *from;
         }
@@ -154,18 +207,16 @@ impl MapTable {
         self.bytes.get(..self.len).unwrap_or(&[])
     }
 
-    /// The pad's map: saved, or its default.
-    pub fn get(&self, pad: Pad) -> ButtonMap {
+    fn saved(&self, pad: Pad) -> Option<[u8; N]> {
         let id = id(pad);
-        let saved = self.as_bytes().as_chunks::<ENTRY>().0.iter().find_map(|e| e.strip_prefix(&id));
-        saved.and_then(|map| map.try_into().ok()).map_or(ButtonMap::default_for(pad), ButtonMap)
+        self.as_bytes().chunks_exact(4 + N).find_map(|e| e.strip_prefix(&id))?.try_into().ok()
     }
 
-    pub fn set(&mut self, pad: Pad, map: ButtonMap) {
+    fn save(&mut self, pad: Pad, value: [u8; N]) {
         let old = *self;
         let id = id(pad);
-        let others = old.as_bytes().as_chunks::<ENTRY>().0.iter().filter(|e| !e.starts_with(&id));
-        let entries = id.iter().chain(&map.0).chain(others.flatten());
+        let others = old.as_bytes().chunks_exact(4 + N).filter(|e| !e.starts_with(&id)).take(SAVED - 1);
+        let entries = id.iter().chain(&value).chain(others.flatten());
         self.len = 0;
         for (to, from) in self.bytes.iter_mut().zip(entries) {
             *to = *from;
@@ -174,7 +225,28 @@ impl MapTable {
     }
 }
 
-impl Default for MapTable {
+impl MapTable {
+    /// The pad's map: saved, or its default.
+    pub fn get(&self, pad: Pad) -> ButtonMap {
+        self.saved(pad).map_or(ButtonMap::default_for(pad), ButtonMap)
+    }
+
+    pub fn set(&mut self, pad: Pad, map: ButtonMap) {
+        self.save(pad, map.0);
+    }
+}
+
+impl StickTable {
+    pub fn get(&self, pad: Pad) -> Sticks {
+        self.saved(pad).map_or(Sticks::default(), Sticks::from_bytes)
+    }
+
+    pub fn set(&mut self, pad: Pad, sticks: Sticks) {
+        self.save(pad, sticks.to_bytes());
+    }
+}
+
+impl<const N: usize> Default for Table<N> {
     fn default() -> Self {
         Self::new()
     }
@@ -207,6 +279,31 @@ mod tests {
     }
 
     #[test]
+    fn sticks_are_tuned() {
+        let s = Sticks { dead: 10, start: 40, on: true };
+        assert_eq!(s.tune([3000, 0, 0, -3200]), [0; 4], "in the middle");
+        let [x, _, _, y] = s.tune([3400, 0, 0, i16::MIN]);
+        assert!((13_000..13_400).contains(&x), "{x}");
+        assert!(y <= -32_767, "{y}");
+        let [x, y, ..] = s.tune([10_000, 10_000, 0, 0]);
+        assert_eq!(x, y, "keeps its direction");
+        let raw = [12_345, -20_000, 1, i16::MAX];
+        assert_eq!(Sticks { dead: 0, start: 0, on: true }.tune(raw).map(|v| v / 10), raw.map(|v| v / 10));
+    }
+
+    #[test]
+    fn sticks_are_kept_per_model() {
+        let mut t = StickTable::new();
+        for p in 0..8 {
+            t.set(pad(p), Sticks { dead: p as u8 + 20, start: 7, on: false });
+        }
+        let t = StickTable::from_bytes(t.as_bytes());
+        assert_eq!(t.get(pad(7)), Sticks { dead: 27, start: 7, on: false });
+        assert_eq!(t.get(pad(2)).dead, 22);
+        assert_eq!(t.get(pad(1)), Sticks::default(), "dropped");
+    }
+
+    #[test]
     fn table_keeps_the_newest() {
         let mut t = MapTable::new();
         assert_eq!(t.get(pad(1)), ButtonMap::default_for(pad(1)));
@@ -215,7 +312,7 @@ mod tests {
         }
         t.set(pad(3), ButtonMap([99; CONTROLS]));
         let t = MapTable::from_bytes(t.as_bytes());
-        assert_eq!(t.as_bytes().len(), MapTable::SIZE);
+        assert_eq!(t.as_bytes().len(), SIZE);
         assert_eq!(t.get(pad(3)).get(A), 99);
         assert_eq!(t.get(pad(2)).get(A), 3);
         assert_eq!(t.get(pad(1)), ButtonMap::default_for(pad(1)), "dropped");

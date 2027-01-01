@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Timer};
-use hid_gamepad::map::{self, ButtonMap, MENU, MapTable, Pad, SELECT, START};
+use hid_gamepad::map::{self, ButtonMap, MENU, MapTable, Pad, SELECT, START, StickTable, Sticks};
 use log::{info, warn};
 use platform::gamepad::{self, PadEvent};
 
@@ -39,8 +39,11 @@ pub fn held() -> bool {
 
 /// The [`MapTable`] in flash, beside `storage::WIFI_KEY`.
 const MAPS_KEY: u16 = 0xF1F3;
-const _: () = assert!(MapTable::SIZE <= storage::WIFI_MAX);
+/// The [`StickTable`] beside it.
+const STICKS_KEY: u16 = 0xF1F4;
+const _: () = assert!(map::SIZE <= storage::WIFI_MAX);
 static MAPS: Mutex<CriticalSectionRawMutex, Cell<MapTable>> = Mutex::new(Cell::new(MapTable::new()));
+static STICKS: Mutex<CriticalSectionRawMutex, Cell<StickTable>> = Mutex::new(Cell::new(StickTable::new()));
 
 pub fn map(pad: Pad) -> ButtonMap {
     MAPS.lock(Cell::get).get(pad)
@@ -57,10 +60,31 @@ pub async fn save_map(pad: Pad, map: ButtonMap) {
 }
 
 /// Pass what is held to the games.
+pub fn sticks(pad: Pad) -> Sticks {
+    STICKS.lock(Cell::get).get(pad)
+}
+
+/// Use `sticks` for this model; [`save_sticks`] keeps it.
+pub fn set_sticks(pad: Pad, sticks: Sticks) {
+    let mut table = STICKS.lock(Cell::get);
+    table.set(pad, sticks);
+    STICKS.lock(|s| s.set(table));
+}
+
+pub async fn save_sticks() {
+    let table = STICKS.lock(Cell::get);
+    if storage::store_blob(STICKS_KEY, table.as_bytes()).await.is_err() {
+        warn!("controller: sticks not saved");
+    }
+}
+
 pub async fn run() {
     let mut saved = [0u8; storage::WIFI_MAX];
     if let Some(n) = storage::load_blob(MAPS_KEY, &mut saved).await {
         MAPS.lock(|m| m.set(MapTable::from_bytes(saved.get(..n).unwrap_or(&[]))));
+    }
+    if let Some(n) = storage::load_blob(STICKS_KEY, &mut saved).await {
+        STICKS.lock(|s| s.set(StickTable::from_bytes(saved.get(..n).unwrap_or(&[]))));
     }
     let mut was_menu = false;
     loop {
@@ -105,11 +129,12 @@ fn ps1_pad(pad: Option<(Pad, hid_gamepad::GamepadState)>) {
     };
     // The console sees sticks once one has moved; from then on only the D-pad
     // presses directions.
-    let moved = state.axes.iter().any(|axis| axis.unsigned_abs() > 16_000);
-    let analog = moved || STICKS.load(Ordering::Relaxed) != 0;
-    if analog {
-        STICKS.store(u32::from_le_bytes(state.axes.map(|axis| ((axis >> 8) + 128) as u8)), Ordering::Relaxed);
-    }
+    let tuning = sticks(pad);
+    let axes = tuning.tune(state.axes);
+    let moved = axes.iter().any(|axis| axis.unsigned_abs() > 16_000);
+    let analog = tuning.on && (moved || STICKS.load(Ordering::Relaxed) != 0);
+    let positions = if analog { u32::from_le_bytes(axes.map(|axis| ((axis >> 8) + 128) as u8)) } else { 0 };
+    STICKS.store(positions, Ordering::Relaxed);
     let buttons = if analog { hid_gamepad::GamepadState { axes: [0; 4], ..state } } else { state };
     // L2 and R2 are buttons 7 and 8 on the pads known; the sticks' own differ.
     let [l3, r3] = if matches!(pad.kind, Kind::SwitchPro | Kind::Xbox360 | Kind::XboxOne) { [13, 14] } else { [11, 12] };

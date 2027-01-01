@@ -21,4 +21,5 @@ pub mod settings;
 pub mod shelf;
 pub mod sleep;
 pub mod status;
+pub mod sticks;
 pub mod wifi;
