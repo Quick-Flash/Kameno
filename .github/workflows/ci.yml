@@ -16,6 +16,9 @@ defaults:
     working-directory: firmware
 env:
   ESPFLASH_VERSION: v4.7.0
+  # Assembles the PS1 emulator's vector code.
+  ESP_GCC: 16.2.0_20261109
+  ESP_GCC_SHA256: 3d2c4207421b46e0b442ec294b4fed6ab8019f82e6d0c61d7e02b962c75cbcc0
 jobs:
   firmware:
     runs-on: ubuntu-latest
@@ -33,6 +36,13 @@ jobs:
       - name: Host tests
         working-directory: .
         run: cargo xtask test-firmware
+      - name: Install Espressif's GCC
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/gcc.tar.xz" "https://github.com/espressif/crosstool-NG/releases/download/esp-$ESP_GCC/riscv32-esp-elf-$ESP_GCC-x86_64-linux-gnu.tar.xz"
+          echo "$ESP_GCC_SHA256  $RUNNER_TEMP/gcc.tar.xz" | sha256sum --check
+          mkdir -p ~/.espressif/tools
+          tar -xJf "$RUNNER_TEMP/gcc.tar.xz" -C ~/.espressif/tools
       - name: Build firmware
         working-directory: .
         # The build number the frame reports matches build.json on Pages.
@@ -69,6 +79,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: companion
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libxcb1-dev libxcursor-dev libxi-dev libxrandr-dev libfontconfig1-dev
       - name: Clippy (xtask, firmware host crates and companion)
         working-directory: .
         run: cargo xtask clippy

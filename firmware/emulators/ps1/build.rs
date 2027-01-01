@@ -10,7 +10,8 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-const PIE_ASM: &[&str] = &[
+const ASM: &[&str] = &[
+    "jit_stack.S",
     "unai/unai_poly_esp_pie.S",
     "unai/unai_poly_esp_pie_b0.S",
     "unai/unai_poly_esp_pie_a2.S",
@@ -44,6 +45,7 @@ const FRAME_DEFINES: &[&str] = &[
 ];
 
 /// Espressif's GCC: clang does not know the ESP32-P4 PIE vector instructions.
+/// Its `ar` is beside it.
 fn esp_gcc() -> PathBuf {
     println!("cargo:rerun-if-env-changed=KAMENO_RISCV_ESP_GCC");
     env::var_os("KAMENO_RISCV_ESP_GCC")
@@ -73,24 +75,7 @@ fn main() {
 
     let mut objects = Vec::new();
 
-    // Assemble `jit_stack.S` with clang.
-    let jit_obj = out.join("jit_stack_S.o");
-    let mut clang = Command::new("clang");
-    clang.args([
-        "--target=riscv32-unknown-elf",
-        "-march=rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb",
-        "-mtune=rocket",
-        "-mabi=ilp32f",
-        "-ffreestanding",
-        "-ffunction-sections",
-        "-fdata-sections",
-    ]);
-    clang.args(FRAME_DEFINES.iter().map(|d| format!("-D{d}")));
-    run(clang.arg("-c").arg("jit_stack.S").arg("-o").arg(&jit_obj));
-    objects.push(jit_obj);
-
-    // Assemble ESP32-P4 PIE vector kernels with Espressif GCC.
-    for &source in PIE_ASM {
+    for &source in ASM {
         let object = out.join(source.replace(['/', '.'], "_") + ".o");
         let mut gcc = Command::new(esp_gcc());
         // 2.2: the vector instructions of chip v3, as `hardware/pie` writes them.
@@ -106,7 +91,7 @@ fn main() {
 
     let library = out.join("libps1core.a");
     let _ = std::fs::remove_file(&library);
-    run(Command::new("llvm-ar")
+    run(Command::new(esp_gcc().with_file_name("riscv32-esp-elf-ar"))
         .arg("crs")
         .arg(&library)
         .args(&objects));
