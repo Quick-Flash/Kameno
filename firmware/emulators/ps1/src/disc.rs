@@ -3,7 +3,7 @@
 //! The disc drive's side of `cdriso.h`, for one image read through a cache:
 //! a data track, and any audio tracks after it.
 
-use alloc::alloc::{Layout, alloc_zeroed};
+use alloc::alloc::{Layout, alloc, alloc_zeroed, dealloc};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
@@ -18,8 +18,10 @@ const SYNC: usize = 12;
 /// cache line, so that the card's driver can read straight into it.
 const BLOCK: usize = 32 * SECTOR;
 const BLOCKS: usize = 24;
-/// Enough to go on with after a break, when other memory lies between the free pieces.
+/// Enough to start with, and to go on with after a break.
 const LEAST_BLOCKS: usize = 12;
+/// What the cache leaves free in one piece for everything else.
+const SPARE: Layout = Layout::new::<[u8; 192 * 1024]>();
 
 #[repr(C, align(128))]
 struct Block([u8; BLOCK]);
@@ -91,7 +93,8 @@ pub fn insert(length: u64, sheet: &[u8]) -> bool {
     drive.tracks = parse_tracks(sheet, &mut drive.starts).max(1);
     drive.sectors = (length / SECTOR as u64) as usize;
     drop_cache();
-    fill_cache()
+    // The console takes its memory next; the rest of the cache comes when it has started.
+    grow_cache(LEAST_BLOCKS)
 }
 
 /// Give the cache's memory back, for as long as the console does not run.
@@ -105,17 +108,31 @@ pub fn drop_cache() {
     drive.cache.clear();
 }
 
-/// Take the cache's memory, or most of it; false while there is not enough.
+/// Take the cache's memory, as much as there is to spare; false while there is
+/// not enough.
 pub fn fill_cache() -> bool {
+    // Used for nothing, so the compiler would leave it out.
+    // SAFETY: the layout has a size.
+    let spare = core::hint::black_box(unsafe { alloc(SPARE) });
+    if !spare.is_null() {
+        grow_cache(BLOCKS);
+        // SAFETY: allocated above with this layout.
+        unsafe { dealloc(spare, SPARE) };
+    }
+    drive().cache.len() >= LEAST_BLOCKS
+}
+
+/// Up to `blocks`; false if they are not all there.
+fn grow_cache(blocks: usize) -> bool {
     let drive = drive();
-    if drive.cache.try_reserve_exact(BLOCKS - drive.cache.len()).is_err() {
+    if drive.cache.try_reserve_exact(blocks.saturating_sub(drive.cache.len())).is_err() {
         return false;
     }
-    while drive.cache.len() < BLOCKS {
+    while drive.cache.len() < blocks {
         // SAFETY: the layout has a size.
         let block = unsafe { alloc_zeroed(Layout::new::<Block>()) }.cast::<Block>();
         if block.is_null() {
-            return drive.cache.len() >= LEAST_BLOCKS;
+            return false;
         }
         // SAFETY: allocated with `Block`'s layout, and zero bytes are a `Block`.
         drive.cache.push(unsafe { Box::from_raw(block) });

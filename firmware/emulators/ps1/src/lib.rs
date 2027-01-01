@@ -244,6 +244,7 @@ impl Machine {
             STARTED => {
                 self.started = true;
                 self.put_card();
+                disc::fill_cache();
                 Step::Started
             }
             step => {
