@@ -263,6 +263,10 @@ async fn render_body(mut display: Display, spawner: Spawner) {
             if mode == Mode::Video {
                 mode = Mode::Photo;
             }
+            // Not one just opened over a game.
+            if crate::storage::library::starting() {
+                crate::storage::library::release();
+            }
         }
         let brightness = BRIGHTNESS.load(Relaxed);
         if applied_brightness != Some(brightness) {
@@ -386,6 +390,7 @@ async fn render_body(mut display: Display, spawner: Spawner) {
             match mode {
                 Mode::Music => music.open(),
                 Mode::Library => library_stale = true,
+                Mode::Game => crate::storage::library::release(),
                 Mode::Groups(of) => groups.open(of, &mut recipes),
                 _ => {}
             }
@@ -449,7 +454,11 @@ async fn library_touch(input: &Input, dirty: &mut bool) -> Option<Mode> {
 async fn library_frame(display: &mut Display, stale: &mut bool, dirty: &mut bool) {
     let failed = crate::games::START_FAILED.swap(false, AcqRel);
     let regrouped = crate::storage::library::GROUPS_CHANGED.swap(false, AcqRel);
-    *stale |= regrouped;
+    *stale |= regrouped || failed;
+    // Its lists are gone: what is shown stays until the game comes up.
+    if crate::storage::library::starting() && crate::media::photo::releasing() && !*stale {
+        return tick().await;
+    }
     if !core::mem::take(dirty) && !failed && !regrouped {
         return tick().await;
     }

@@ -282,6 +282,8 @@ pub async fn run(
     let mut sound = Vec::with_capacity(4096);
     let mut started = false;
     let mut freed = false;
+    // Tries to get the memory back.
+    let mut waits = 0u32;
     let mut paced: Option<platform::dma::Paced> = None;
     let mut bench_frame = 0u32;
     // Where the disc is being read ahead. Its buffer is the machine's, so every
@@ -317,10 +319,15 @@ pub async fn run(
                 // pictures first: the disc's small blocks would lie in the
                 // large pieces they need, and the game stayed frozen.
                 if !(PICTURES.allocate(WIDTH, HEIGHT) && machine.restore_memory()) {
+                    waits += 1;
+                    if waits == 100 {
+                        warn!("ps1: no memory to go on, {} KiB PSRAM free", platform::heap_stats().psram_free / 1024);
+                    }
                     Timer::after_millis(20).await;
                     continue;
                 }
                 freed = false;
+                waits = 0;
             }
             paced.get_or_insert_with(platform::dma::Paced::new);
         }
@@ -415,6 +422,14 @@ pub async fn run(
             RUNNING.store(true, Ordering::Release);
             if show {
                 crate::games::SHOW_UPLOADED_GAME.store(true, Ordering::Release);
+                // Its screen comes up in a moment. Until then it is off screen, where it would
+                // give up memory, and not always get it back.
+                for _ in 0..50 {
+                    if crate::games::game_visible() {
+                        break;
+                    }
+                    Timer::after_millis(5).await;
+                }
             }
             continue;
         }

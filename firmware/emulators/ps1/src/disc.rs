@@ -18,6 +18,8 @@ const SYNC: usize = 12;
 /// cache line, so that the card's driver can read straight into it.
 const BLOCK: usize = 32 * SECTOR;
 const BLOCKS: usize = 24;
+/// Enough to go on with after a break, when other memory lies between the free pieces.
+const LEAST_BLOCKS: usize = 12;
 
 #[repr(C, align(128))]
 struct Block([u8; BLOCK]);
@@ -103,7 +105,7 @@ pub fn drop_cache() {
     drive.cache.clear();
 }
 
-/// Take the cache's memory; false while there is not enough.
+/// Take the cache's memory, or most of it; false while there is not enough.
 pub fn fill_cache() -> bool {
     let drive = drive();
     if drive.cache.try_reserve_exact(BLOCKS - drive.cache.len()).is_err() {
@@ -113,7 +115,7 @@ pub fn fill_cache() -> bool {
         // SAFETY: the layout has a size.
         let block = unsafe { alloc_zeroed(Layout::new::<Block>()) }.cast::<Block>();
         if block.is_null() {
-            return false;
+            return drive.cache.len() >= LEAST_BLOCKS;
         }
         // SAFETY: allocated with `Block`'s layout, and zero bytes are a `Block`.
         drive.cache.push(unsafe { Box::from_raw(block) });
@@ -143,9 +145,9 @@ pub fn wanted() -> (u64, &'static mut [u8]) {
 fn replace(drive: &mut Drive) -> usize {
     let mut entry = drive.next;
     if drive.ahead.is_some_and(|(ahead, _)| ahead == entry) {
-        entry = (entry + 1) % BLOCKS;
+        entry = (entry + 1) % drive.cache.len();
     }
-    drive.next = (entry + 1) % BLOCKS;
+    drive.next = (entry + 1) % drive.cache.len();
     entry
 }
 

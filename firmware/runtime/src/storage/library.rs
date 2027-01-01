@@ -318,6 +318,20 @@ fn with_model<R>(state: &State, use_model: impl FnOnce(&Model<'_>) -> R) -> R {
     })
 }
 
+/// A game was chosen here, and has not come up yet.
+pub fn starting() -> bool {
+    library().starting
+}
+
+/// Free the lists for a game, which may need all memory: they grow with the
+/// card. [`refresh`] reads them again.
+pub fn release() {
+    let state = library();
+    state.games = [const { Vec::new() }; TABS.len()];
+    // At its most from the start (`init`): it only fills what it has.
+    state.shown.clear();
+}
+
 /// The game that was loading did not start.
 pub fn start_failed() {
     let state = library();
