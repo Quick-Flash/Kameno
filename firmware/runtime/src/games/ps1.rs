@@ -313,8 +313,10 @@ pub async fn run(
                 break;
             }
             if freed {
-                // The photos are gone by now, or will be in a moment.
-                if !(machine.restore_memory() && PICTURES.allocate(WIDTH, HEIGHT)) {
+                // The photos are gone by now, or will be in a moment. The
+                // pictures first: the disc's small blocks would lie in the
+                // large pieces they need, and the game stayed frozen.
+                if !(PICTURES.allocate(WIDTH, HEIGHT) && machine.restore_memory()) {
                     Timer::after_millis(20).await;
                     continue;
                 }
