@@ -53,7 +53,7 @@ pub fn disc(file: File, name: &str) -> Result<Game, String> {
     let mut chd = Chd::open(file, None).map_err(|e| format!("Cannot open CHD: {e}"))?;
     let header = chd.header();
     let hunk_size = header.hunk_size() as usize;
-    if header.unit_bytes() as usize != FRAME || hunk_size == 0 || hunk_size > 1024 * 1024 || hunk_size % FRAME != 0 {
+    if header.unit_bytes() as usize != FRAME || hunk_size == 0 || hunk_size > 1024 * 1024 || !hunk_size.is_multiple_of(FRAME) {
         return Err("Invalid CD hunk size".into());
     }
     let units = header.unit_count();

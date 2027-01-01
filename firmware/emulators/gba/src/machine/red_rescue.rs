@@ -7,7 +7,6 @@ extern crate std;
 
 use super::*;
 use crate::packed::{PAGE, PREFIX, Packer, Tail};
-use alloc::vec;
 
 // Answer the quiz, accept both names, then attack in place in Tiny Woods.
 fn buttons(frame: u32) -> u16 {
